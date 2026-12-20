@@ -1,0 +1,417 @@
+# LightShow — 3D Christmas-tree light platform: design
+
+Date: 2026-12-20
+Branch: `feature/light-platform` (worktree, branched from `copilot/implement-api-endpoints-client` @ 3fd3c8d)
+
+## Intent
+
+Turn a Christmas tree wrapped in addressable Twinkly lights into a 3D display.
+Scan where every LED sits in space with a handheld phone, fix what the scan got
+wrong, then design layered effects (reactive and timeline-based, optionally synced
+to music) that use those 3D positions, play them live, or bake them onto the
+controller.
+
+The existing repo is a starting guide: `TwinklyClient` (REST + UDP v3 frames,
+auth, ~39 endpoints) and a Windows-only Avalonia 2D scanner (FlashCap capture,
+base-3 RGB flash codes, brightest-blob per LED). Neither is modified; new code
+lives in `src/`.
+
+## Goals
+
+Three parts, one .NET solution:
+
+1. **Light control library**: drives Twinkly devices across firmware
+   generations, behind a device-neutral API so other light brands can be added
+   later without touching the effects or the app.
+2. **Scanner app** (Windows, Linux, sideloaded Android): finds each LED's 3D
+   position from a handheld, shaky phone camera walked around the tree (or a
+   webcam), merges all controllers into one installation, flags uncertain LEDs,
+   allows manual correction, and verifies positions with slice checks. 2D mode
+   for wall installations.
+3. **Effects library + player UI** (inside the same app): composable effects
+   with layer priority and blend mode, reactive and timeline modes, effect
+   groups with linked copies, music loading/visualization/sync, latency
+   calibration, play to the real lights or a 3D preview, bake to Twinkly movies.
+
+## Non-goals
+
+- App store publishing (sideload APK only); iOS/macOS (may work via Avalonia, not targeted or tested).
+- A background service / HTTP API: the app controls the lights directly. Nothing runs when the app is closed except baked movies.
+- Live microphone input (music comes from loaded files).
+- A second light-brand driver (only the abstraction that makes one possible).
+- Merging separate partial scans: adding a chain means rescanning the whole tree.
+- Music sync for baked movies (baked movies are silent loops).
+
+## Anti-goals (failure even if it "works")
+
+- Scanning that needs printed markers, a tripod, or a turntable.
+- App that only really works on Windows (the current scanner's problem).
+- Effects that know about Twinkly bytes/protocols.
+- Rescanning the tree destroying the user's effects, groups or timelines.
+- A tree that visibly lags behind the music after calibration.
+
+## Constraints
+
+- C# / .NET 10 (current LTS; the repo's net9.0 is out of support) for everything.
+- Avalonia (latest stable) for the UI on all three platforms.
+- No OpenCV / native vision libraries: Android has no OpenCvSharp runtime and
+  Emgu CV's Android build needs a GPL/commercial license. Vision is plain C#;
+  linear algebra via MathNet.Numerics.
+- Phone and controllers on the same Wi-Fi. Live frames go over UDP (port 7777),
+  control over the Twinkly HTTP API.
+- Twinkly hardware limits: realistic live frame rate roughly 15–30 fps
+  (device-dependent), limited movie memory, real-time mode times out if frames stop.
+
+## Approaches considered
+
+- **A. One Avalonia app, pure C# vision, LED-ID multi-view reconstruction — chosen.**
+  Single codebase for all platforms; one small per-platform camera adapter; the
+  3D solve (camera poses + LED positions) is self-written on MathNet. Trade-off:
+  we own the reconstruction math. It is well-known math and gets built first,
+  test-driven against synthetic trees.
+- B. Same app with Emgu CV. Ready-made pose/alignment functions, but GPL/commercial
+  license on Android, heavy native payload, and it still doesn't provide the
+  multi-view bundle adjustment. Little gain.
+- C. Browser/PWA (Blazor + browser APIs). Ruled out: browsers can't send UDP to
+  the controller or call its HTTP API (CORS), so live control would need a service.
+- AR tracking (ARCore) for camera poses: Android-only, second code path. Rejected.
+
+## Platform roles (my call)
+
+- The full app runs on every platform. Layouts adapt: scanning, correction,
+  reactive play and timeline playback are designed for phone screens; the
+  timeline/group editor is designed for desktop/tablet and only has to be usable
+  (not comfortable) on a phone.
+- A project is a folder (`installation.json`, `*.show.json`, stop captures,
+  analysis caches). Moving it between devices: "Export package" / "Import
+  package" as a single `.lightshow` zip through the platform file picker / share
+  sheet. No sync service.
+
+## Test rig
+
+The user has a webcam and a Twinkly string hung on the side of a cabinet. That
+exercises the real driver, live frames, 2D mode, slice check, effects and music
+sync on real hardware. The 3D solve is validated on synthetic trees plus a webcam
+moved by hand between stops. The device's actual model/generation is read from
+its gestalt during development; protocol variants the rig can't exercise are
+covered by encoding tests against xled-docs only.
+
+## Solution layout
+
+```
+src/
+  LightShow.Core/          shared model + device abstraction (part 1, brand-neutral)
+  LightShow.Twinkly/       Twinkly driver (part 1)
+  LightShow.Scanning/      vision + reconstruction, no UI (part 2 logic)
+  LightShow.Effects/       effects engine, timeline, music analysis (part 3)
+  LightShow.App/           Avalonia shared UI (scanner + editor + player)
+  LightShow.App.Desktop/   Windows/Linux head (FlashCap camera)
+  LightShow.App.Android/   Android head (Camera2 camera)
+  LightShow.Tests/         xUnit: reconstruction on synthetic trees, engine, protocol encoding
+```
+
+Scanning and Effects are UI-free so they can be tested headless. The old
+`Twinkly.Net/` folder stays untouched as reference.
+
+## Part 1 — Light control library
+
+### Device-neutral API (`LightShow.Core`)
+
+- `ILightDevice`: `Id`, `Name`, `PixelCount`, `ColorFormat` (Rgb / Rgbw / Aww),
+  `Capabilities` (realtime, movie upload, max movie frames for a given pixel
+  count, recommended max fps), `ConnectAsync`, `SendFrameAsync(ReadOnlySpan<Rgb>)`,
+  `UploadMovieAsync(frames, fps)`, `PlayMovieAsync`, `SetOffAsync`, `IdentifyAsync`
+  (blink).
+- Frames are always linear RGB floats or bytes at this boundary; the driver
+  converts to the device format (RGBW: white = min(r,g,b) extraction; AWW: best
+  approximation). Effects never see device formats.
+- `IDeviceDiscovery`: finds devices on the LAN.
+- `VirtualDevice`: in-memory device that records frames; used by tests and by
+  the 3D preview path.
+- `Installation`: list of devices + list of LEDs. Each LED has a global index,
+  `(DeviceId, LocalIndex)`, position (x, y, z), status
+  (`Measured` / `Uncertain` / `Interpolated` / `Manual`), confidence 0–1, and
+  observation count. Coordinate system: origin at tree base center, +Y up,
+  units in meters scaled by user-entered tree height (default 2.0 m). 2D mode: z = 0.
+- `FrameRouter`: splits one global frame (all LEDs of the installation) into
+  per-device frames and sends them in parallel.
+
+### Twinkly driver (`LightShow.Twinkly`)
+
+- Port auth, DTOs and UDP sending from the existing `TwinklyClient`.
+- **Firmware generations:** on connect, read gestalt + firmware version and pick
+  a protocol profile: real-time UDP frame format (v1 single packet / v2 / v3
+  fragmented — current code only does v3), movie upload flow (legacy
+  `led/movie/full` vs newer `movies` endpoints), and color format. Exact
+  version cut-offs from the community xled-docs reference.
+- Discovery: Twinkly UDP broadcast discovery on port 5555.
+- Frame pacing: per-device `MinTimeBetweenFrames`, adjustable in the app.
+- Keep the real-time session alive while playing (resend frames / re-enter RT mode on timeout).
+
+## Part 2 — Scanner
+
+### Scan flow (3D, tree)
+
+1. Connect/discover all controllers; they form one installation.
+2. User walks around the tree, stopping at ~6–10 positions ("stops"), holding
+   the phone roughly still for a few seconds at each. The app guides: stop
+   count, coverage around the tree, "too shaky, retake" warnings.
+3. At each stop the app plays a pattern sequence and captures frames:
+   - all-on reference frame (at start and end, to measure drift);
+   - binary on/off code frames: each LED gets a code word of
+     ceil(log2 N) + parity/check bits, chosen with minimum Hamming distance
+     ≥ 3 and balanced on/off so every LED is seen in several frames;
+   - all-off frame for background.
+   **My call:** binary on/off instead of the existing base-3 RGB codes, because
+   phone auto white balance makes color unreliable. Builder may test the RGB
+   variant as a speed-up (fewer frames) if it decodes reliably.
+4. Camera exposure, focus and white balance are locked for the duration of a stop
+   (Android Camera2 supports this; desktop as far as FlashCap allows).
+5. Pattern frames are held long enough for the camera to see them (sync by
+   detecting the change, not by timing assumptions).
+
+### Per-stop image processing
+
+- Detect blobs in the all-on frame (threshold over all-off background, cluster
+  centers — reuse ideas from existing `ClusterFinder` / `ChannelProcessor`).
+- **Shake compensation:** align every pattern frame to the all-on reference
+  using the blob positions themselves (lit blobs in a pattern frame are a subset
+  of reference blobs → robust similarity/homography fit with RANSAC). No feature
+  detector needed.
+- Read each blob's on/off sequence → decode LED ID; reject blobs whose code
+  doesn't decode (reflections, merged LEDs). Result per stop: `{ledId → pixel, quality}`.
+- If drift between start/end reference exceeds a threshold, ask to retake the stop.
+
+### 3D reconstruction (`LightShow.Scanning`)
+
+- LED IDs give exact correspondences across stops — no image matching.
+- Camera model: pinhole, principal point at image center, one unknown focal
+  length shared by all stops (same phone, fixed zoom), optional radial k1.
+  Initial focal guess from the camera's reported field of view.
+- Init from the stop pair with most shared LEDs and wide enough angle
+  (fundamental/essential matrix, RANSAC), triangulate, add remaining stops by
+  PnP, then bundle adjustment (Levenberg–Marquardt with Schur complement over
+  points) with a robust loss.
+- Orientation: up = average camera "up" vector (people hold phones level),
+  cross-checked with the tree's long axis. Origin = base center of the LED cloud.
+  Scale = user-entered tree height.
+- **Uncertainty per LED:** observation count, reprojection residual,
+  triangulation angle → confidence and status. Seen from only one stop or
+  inconsistent → `Uncertain`.
+- **String-order check:** LEDs on a chain are physically adjacent; an LED far
+  from its chain neighbors compared to typical spacing is flagged `Uncertain`.
+- **Missing LEDs** (never decoded): position interpolated between nearest measured
+  chain neighbors, status `Interpolated`.
+- "Add stop" re-runs the solve with an extra view — the main fix for uncertain areas.
+
+### 2D mode (wall)
+
+One stop (or several from about the same viewpoint, averaged); image coordinates
+mapped onto a plane, z = 0, scaled by user-entered width. Assumes the camera faces
+the wall roughly straight on.
+
+### Correction UI
+
+- 3D point view colored by status/confidence; list filterable by status.
+- Select an LED (tap in 3D or list) → it blinks on the real tree.
+- Drag in the view's screen plane, nudge per axis, "interpolate from neighbors",
+  "mark as correct". Corrected LEDs become `Manual`.
+- Undo for corrections.
+
+### Slice check
+
+- **Manual:** choose axis X/Y/Z, slice thickness, slider moves the slice through
+  the tree; LEDs inside the slice light up live. A light visibly outside the
+  plane is misplaced → tap it in 3D to fix.
+- **Automatic (my call on how):** a *verification stop* — capture from a new
+  viewpoint not used in the solve, locate the camera via PnP on the known
+  positions, compare every LED's detected pixel with its predicted pixel, flag
+  mismatches as `Uncertain`. This catches everything a slice sweep would,
+  per LED, in one stop. The app can also run the slice sweep while the camera
+  watches and show lit-where-not-expected pixels as a visual overlay.
+
+### Rescan safety
+
+Effects reference LEDs by 3D position (masks, regions, math) or by stable
+`(DeviceId, LocalIndex)` / device-relative chain ranges — never by a global index,
+which shifts when chains are added or reordered. So after a rescan every saved
+reference still hits the same physical LEDs, and position-based effects simply
+adapt to the new positions. Manual corrections are lost on full rescan; the user
+is warned. (My call.)
+
+## Part 3 — Effects, player and music
+
+### Engine model (`LightShow.Effects`)
+
+- Each frame at time t, every layer renders into a buffer of RGBA floats (one
+  per LED; alpha = coverage), given an `EffectContext`: t, dt, LED positions
+  (meters and normalized 0–1 to bounding box), cylindrical coords (radius,
+  angle, height), chain order, music features at t, seeded RNG.
+- **Layers** are ordered by priority. Blend modes: `Replace` (alpha-over) and
+  `Add`; each layer has opacity. (Multiply/Max can be added later if wanted.)
+- **Masks:** any layer can be limited to a region (slice, box, sphere, cone,
+  height band, angle sector, chain range).
+- **Modifiers** take the composite of the layers below them (or a chosen source
+  layer/group) and transform it over time:
+  - `Fade/Trail`: buffer = max(input, previous × decay).
+  - `Gravity/Fall`: lit LEDs emit particles that fall (velocity, acceleration,
+    bounce at floor) and splat onto nearby LEDs (k-nearest neighbors in 3D).
+  - `Drift`: same particle mechanism, constant direction or rotation around the trunk.
+  - `Spread/Blur`: diffuse light to 3D neighbors.
+- All effects are deterministic given seed + time inputs (so preview, live and bake match).
+  Stateful modifiers (trail, gravity, drift, spread) run on a fixed internal
+  simulation step (e.g. 60 Hz) independent of output fps; seeking on the timeline
+  re-simulates from the start of the affected clip (clips are short, so this is
+  cheap; add state checkpoints only if it proves slow). (My call.)
+
+### Effect catalog
+
+Math:
+- `Expression`: user formula for r,g,b or h,s,v from x, y, z, r, angle, h, t,
+  index, bass, mid, treble, level, beat. Compiled to delegates (not interpreted
+  per LED).
+- Presets: plane sweep, spiral/helix around trunk, rainbow rotate by angle,
+  expanding sphere/shell pulse, ripples, 3D noise (aurora/plasma), fire (noise
+  rising, height-based palette), color wheel by angle, rotating lighthouse beam,
+  height gradient.
+
+Random:
+- Sparkle (random LEDs light and decay), random fill (light random until full,
+  then clear), confetti (random colors), meteors (random start, falling with
+  trail), fireworks (sphere burst from a random point).
+
+Classic / other:
+- Solid color, chase along chain order, snowfall, rain, twinkle (slow random
+  brightness), strobe.
+
+Music-oriented:
+- Beat pulse (flash on beat), spectrum by height (bass bottom → treble top),
+  VU fill (fills tree from bottom by loudness), beat-triggered bursts.
+
+Shared: named color palettes usable by any effect.
+
+### Parameters and music binding
+
+Every effect parameter is one of: constant, keyframed (timeline), or bound to a
+music input (bass / mid / treble / loudness / beat pulse / onset) with range
+mapping and smoothing. Beat/onset events can trigger one-shot effects.
+
+### Groups (linked copies)
+
+- A group is a reusable definition: a layer stack of effects (and nested groups)
+  with chosen parameters exposed.
+- Copies are instances that reference the definition; each instance may override
+  exposed parameters (e.g. color, speed) plus its own start/length/fade on the
+  timeline.
+- Editing the definition updates every copy. "Make independent" detaches a copy
+  into its own definition.
+- Groups work in both reactive and timeline mode.
+- A definition has its own internal mini-timeline (length L, its own clips and
+  keyframes). A copy longer than L loops it, a shorter copy crops it; per copy
+  a "stretch" option time-scales instead. An overridden exposed parameter
+  replaces the definition's value or keyframes for that copy entirely. (My call.)
+
+### Reactive mode
+
+A "scene" is a layer stack. Play scenes live, switch manually or auto-cycle, with
+parameters bound to the currently playing song's features.
+
+### Timeline mode
+
+- Tracks (each track = a layer with priority and blend mode), clips (effect or
+  group instance) with start, duration, fade in/out, parameter keyframes.
+- Waveform + spectrum view with detected beats; playhead, scrub, zoom, snap to
+  beats; one music file per timeline.
+
+### Music
+
+- Load mp3 / wav / ogg (flac nice-to-have). Cross-platform decode + playback
+  with accurate playback-position query — library choice left to the builder
+  (must run on Windows, Linux, Android; e.g. a miniaudio-based .NET library or
+  ManagedBass). NAudio is out (Windows-only).
+- Offline analysis on load, cached next to the project: mono mix, STFT, band
+  energies (bass ~20–150 Hz, mid ~150 Hz–2 kHz, treble 2 kHz+), RMS loudness,
+  spectral-flux onsets, tempo + beat grid.
+- Visualization: waveform, spectrum, beat markers on the timeline; live meters
+  in reactive mode.
+
+### Latency calibration
+
+Calibration mode: speakers play alternating high/low beeps (e.g. every 500 ms);
+the tree switches fully on/off at the same moments. The user drags an offset
+slider until light and sound line up. Offset saved per audio output device
+(phone speaker, Bluetooth, PC audio differ). Render time = audio position −
+offset (sign handled by the slider).
+
+### Outputs
+
+- **Live:** engine → `FrameRouter` → devices over UDP at configured fps.
+- **Preview:** same frames rendered in the 3D view (rotatable point cloud with
+  glow, dark background). Same renderer as the scanner view. Live and preview
+  can run together.
+- **Bake:** render a scene or timeline range at chosen fps into frames, check
+  against device movie capacity (frames × pixels), upload as Twinkly movie per
+  device, optionally add to the device playlist. No music.
+  With several controllers: all movies share one frame count and fps that fits
+  the smallest device's capacity, and bake configures the devices' sync group
+  (Twinkly master/slave sync) so they loop together. If a firmware can't sync,
+  the app says so before baking. (My call.)
+
+## Persistence
+
+JSON (System.Text.Json, polymorphic effect types):
+- `installation.json`: devices (address, type, generation), LEDs (positions,
+  status, confidence), scan metadata (stops, focal length, tree height).
+- `*.show.json`: palettes, group definitions, scenes, timelines (music file path +
+  hash), per-audio-device latency offsets kept in app settings.
+- Stop captures (decoded observations, not raw video) saved so the solve can be
+  rerun or extended with "add stop".
+
+## Build order
+
+Each step leaves something usable:
+
+1. Core + Twinkly driver (generation detection, discovery) + virtual device.
+2. Reconstruction math, test-driven on synthetic trees (spiral chain on a cone,
+   noise, occlusion, simulated shaky cameras) — riskiest part, first.
+3. Scanner app on desktop (webcam): capture, decode, solve, 3D view.
+4. Android head: camera adapter with locked exposure, sideload APK.
+5. Correction UI, uncertainty display, slice check (manual), verification stop.
+6. Effects engine + catalog + reactive mode + preview.
+7. Music load/analysis/visualization + latency calibration.
+8. Timeline + groups.
+9. Bake to Twinkly movies.
+
+## Decided by the user
+
+- Christmas tree, walked around with a phone; 2D mode for walls.
+- App-only control (library, no service); baking effects to the controller.
+- One scan covers all controllers; adding a chain = full rescan.
+- Latency calibration via alternating beeps + on/off lights, saved.
+- Manual slice check with axis + slider, plus an automated check.
+- Both reactive and timeline effects.
+- Groups with copies that are edited together.
+- Approach A (Avalonia, pure C#).
+
+## My calls (correct if wrong)
+
+- Name `LightShow`, new code in `src/`, old code left as reference.
+- .NET 10, latest Avalonia.
+- "API versions" = Twinkly firmware generations.
+- Binary on/off scan codes instead of RGB codes.
+- Automated check = verification stop (+ optional visual slice sweep).
+- Blend modes limited to Replace and Add for now.
+- Platform roles and `.lightshow` package export/import (see Platform roles).
+- Stable LED references, fixed-step modifiers, synced multi-controller bake,
+  group mini-timelines (marked in their sections).
+- Coordinates in meters from user-entered tree height, +Y up, origin at base center.
+
+## Left to the builder
+
+- Audio library choice (subject to the platform requirement).
+- Exact Twinkly firmware cut-offs and protocol details (xled-docs).
+- Expression compilation method.
+- Code-word construction details, thresholds, frame hold times, stop guidance UX.
+- 3D view rendering technique (Avalonia drawing vs OpenGL control), as long as it
+  handles a few thousand glowing points smoothly on a phone.
+- Project/solution structure beyond the layout above.
