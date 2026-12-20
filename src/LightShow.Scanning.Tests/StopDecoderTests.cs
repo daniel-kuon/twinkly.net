@@ -1,0 +1,177 @@
+using System.Diagnostics;
+using System.Numerics;
+using LightShow.Scanning.Simulation;
+
+namespace LightShow.Scanning.Tests;
+
+public class StopDecoderTests(ITestOutputHelper output)
+{
+    private static readonly SyntheticTree Tree = SyntheticTree.Cone();
+    private static readonly CodeBook Codes = CodeBook.Create(400);
+    private static readonly IReadOnlyList<SimCamera> Cams = SimCamera.Ring(8);
+
+    /// <summary>A decoded id is wrong if it is not where that LED really is in the AllOnStart frame.</summary>
+    private const float WrongIdPx = 2f;
+
+    private sealed record Score(int Visible, int Decoded, int Wrong, float MaxError, double MeanError)
+    {
+        public double Rate => (double)Decoded / Visible;
+    }
+
+    /// <summary>
+    /// "Visible" = drawn at least <paramref name="margin"/> px inside the AllOnStart image and at least
+    /// <paramref name="minSeparation"/> px from every other drawn LED (closer ones are one optical blob).
+    /// </summary>
+    private static Score Evaluate(StopObservations obs, Vector2?[] truth, float margin, float minSeparation)
+    {
+        bool Inside(Vector2 p) => p.X >= margin && p.Y >= margin && p.X <= obs.Width - 1 - margin && p.Y <= obs.Height - 1 - margin;
+
+        int visible = 0, decoded = 0, wrong = 0;
+        float maxError = 0;
+        double sumError = 0;
+        for (var id = 0; id < truth.Length; id++)
+        {
+            if (truth[id] is not { } p || !Inside(p)) continue;
+            var crowded = false;
+            for (var other = 0; other < truth.Length && !crowded; other++)
+                crowded = other != id && truth[other] is { } q && Vector2.Distance(p, q) < minSeparation;
+            if (crowded) continue;
+            visible++;
+            if (obs.ById.ContainsKey(id)) decoded++;
+        }
+        foreach (var (id, o) in obs.ById)
+        {
+            var error = truth[id] is { } p ? Vector2.Distance(p, o.Pixel) : float.PositiveInfinity;
+            if (error > WrongIdPx) wrong++;
+            else
+            {
+                maxError = Math.Max(maxError, error);
+                sumError += error;
+            }
+        }
+        return new Score(visible, decoded, wrong, maxError, sumError / Math.Max(1, obs.ById.Count - wrong));
+    }
+
+    [Fact]
+    public void Decode_NoShake_AllVisibleDecoded()
+    {
+        for (var stop = 0; stop < Cams.Count; stop++)
+        {
+            var capture = SyntheticFrames.Render(Tree, Cams[stop], Codes, 0, 0, seed: stop, out var truth);
+            var obs = StopDecoder.Decode(capture, Codes);
+            var all = Evaluate(obs, truth, margin: 6, minSeparation: 0);
+            var s = Evaluate(obs, truth, margin: 6, minSeparation: 3);
+            output.WriteLine($"stop {stop}: {s} rate {s.Rate:P1}; incl. merged pairs {all.Decoded}/{all.Visible} = {all.Rate:P1}");
+
+            Assert.Equal(0, s.Wrong);
+            Assert.True(s.Rate >= 0.98, $"stop {stop}: decoded {s.Decoded}/{s.Visible}");
+            Assert.True(s.MaxError < 0.5f, $"stop {stop}: max pixel error {s.MaxError}");
+            Assert.Equal(0f, obs.DriftPixels, 0.2f);
+        }
+    }
+
+    [Fact]
+    public void Decode_Shake8px1deg_NoWrongIds()
+    {
+        for (var stop = 0; stop < Cams.Count; stop++)
+        {
+            var capture = SyntheticFrames.Render(Tree, Cams[stop], Codes, 8, 1, seed: 100 + stop, out var truth);
+            var obs = StopDecoder.Decode(capture, Codes);
+            // Margin: an LED must stay in view in every frame. Two frames differ by up to 16 px of
+            // translation plus 2 degrees about the center (~26 px at the corners).
+            var all = Evaluate(obs, truth, margin: 48, minSeparation: 0);
+            var s = Evaluate(obs, truth, margin: 48, minSeparation: 3);
+            output.WriteLine($"stop {stop}: {s} rate {s.Rate:P1}; incl. merged pairs {all.Decoded}/{all.Visible} = {all.Rate:P1}; drift {obs.DriftPixels:F1}");
+
+            Assert.Equal(0, s.Wrong);
+            Assert.True(s.Rate >= 0.95, $"stop {stop}: decoded {s.Decoded}/{s.Visible}");
+        }
+    }
+
+    [Fact]
+    public void Decode_MergedBlobs_Rejected()
+    {
+        // 6 x 4 grid of LEDs 40 px apart, facing the camera. For every pair (a, b), b is moved to 1 px
+        // beside a: their blobs merge and blink with the OR of both codes, which may look like a third LED.
+        const int n = 24;
+        var codes = CodeBook.Create(n);
+        var cam = SimCamera.LookAt(new Vector3(0, 1, -2.5f), new Vector3(0, 1, 0), 1000, 320, 240);
+        var normals = Enumerable.Repeat(-Vector3.UnitZ, n).ToArray();
+        var grid = Enumerable.Range(0, n).Select(i => new Vector3((i % 6 - 2.5f) * 0.1f, 1 + (i / 6 - 1.5f) * 0.1f, 0)).ToArray();
+
+        int pairs = 0, mergedReturned = 0, orLooksLikeThird = 0;
+        for (var a = 0; a < n; a++)
+            for (var b = a + 1; b < n; b++)
+            {
+                var positions = (Vector3[])grid.Clone();
+                positions[b] = positions[a] + new Vector3(0.0025f, 0, 0); // 2.5 mm at 2.5 m, f = 1000 -> 1 px
+                var capture = SyntheticFrames.Render(new SyntheticTree(positions, normals), cam, codes, 0, 0, seed: pairs, out var truth);
+                Assert.Equal(1f, Vector2.Distance(truth[a]!.Value, truth[b]!.Value), 0.05f);
+
+                var obs = StopDecoder.Decode(capture, codes);
+
+                foreach (var (id, o) in obs.ById)
+                    Assert.True(Vector2.Distance(truth[id]!.Value, o.Pixel) <= WrongIdPx, $"pair ({a},{b}): id {id} reported at {o.Pixel}");
+                var missing = Enumerable.Range(0, n).Where(id => id != a && id != b && !obs.ById.ContainsKey(id)).ToArray();
+                Assert.True(missing.Length == 0, $"pair ({a},{b}): undisturbed LEDs {string.Join(",", missing)} not decoded");
+
+                pairs++;
+                if (obs.ById.ContainsKey(a) || obs.ById.ContainsKey(b)) mergedReturned++;
+                var or = Enumerable.Range(0, codes.Bits).Select(bit => codes.IsOn(a, bit) || codes.IsOn(b, bit)).ToArray();
+                if (codes.Decode(or) is { } third && third != a && third != b) orLooksLikeThird++;
+            }
+        output.WriteLine($"{pairs} pairs; merged pair reported as one of its own ids {mergedReturned}x; OR code equals a third LED's code (within 1 bit) for {orLooksLikeThird} pairs");
+    }
+
+    [Fact]
+    public void Decode_ReportsDrift()
+    {
+        var c = SyntheticFrames.Render(Tree, Cams[0], Codes, 0, 0, seed: 7);
+        var shifted = c with { AllOnEnd = Shift(c.AllOnEnd, 12, 16) };
+
+        var obs = StopDecoder.Decode(shifted, Codes);
+
+        Assert.Equal(20f, obs.DriftPixels, 1f);
+        Assert.NotEmpty(obs.ById);
+    }
+
+    [Fact]
+    public void Decode_1280x720_WellUnderTwoSeconds()
+    {
+        var capture = SyntheticFrames.Render(Tree, Cams[3], Codes, 8, 1, seed: 5);
+        StopDecoder.Decode(capture, Codes); // JIT
+        var sw = Stopwatch.StartNew();
+        StopDecoder.Decode(capture, Codes);
+        output.WriteLine($"{capture.PatternFrames.Count + 3} frames decoded in {sw.ElapsedMilliseconds} ms");
+        Assert.True(sw.ElapsedMilliseconds < 1000, $"{sw.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void Align_RecoversSimilarity_FromSubsetWithOutliers()
+    {
+        var rng = new Random(3);
+        Vector2 Random() => new(rng.NextSingle() * 1280, rng.NextSingle() * 720);
+        var reference = Enumerable.Range(0, 200).Select(_ => Random()).ToArray();
+        var truth = new Similarity2D(1.03f, 2f * MathF.PI / 180, new Vector2(15, -9));
+        var toMoving = truth.Inverse();
+        var moving = reference.Where((_, i) => i % 2 == 0).Select(toMoving.Apply)
+            .Concat(Enumerable.Range(0, 8).Select(_ => Random())).ToArray();
+
+        var found = FrameAligner.Align(reference, moving);
+
+        Assert.NotNull(found);
+        foreach (var p in new[] { new Vector2(0, 0), new Vector2(1279, 0), new Vector2(0, 719), new Vector2(1279, 719) })
+            Assert.True(Vector2.Distance(truth.Apply(p), found.Value.Apply(p)) < 0.05f);
+        Assert.Null(FrameAligner.Align(reference, Enumerable.Range(0, 100).Select(_ => Random()).ToArray()));
+    }
+
+    private static GrayImage Shift(GrayImage image, int dx, int dy)
+    {
+        var pixels = new byte[image.Pixels.Length];
+        Array.Fill(pixels, (byte)10);
+        for (var y = Math.Max(0, dy); y < Math.Min(image.Height, image.Height + dy); y++)
+            for (var x = Math.Max(0, dx); x < Math.Min(image.Width, image.Width + dx); x++)
+                pixels[y * image.Width + x] = image[x - dx, y - dy];
+        return new GrayImage(image.Width, image.Height, pixels);
+    }
+}

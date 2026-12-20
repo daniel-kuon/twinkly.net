@@ -123,14 +123,23 @@ public static class SyntheticFrames
     /// then translation uniform in ±<paramref name="shakePx"/> per axis.
     /// </para>
     /// </summary>
-    public static StopCapture Render(SyntheticTree tree, SimCamera cam, CodeBook codes, double shakePx, double shakeDeg, int seed)
+    public static StopCapture Render(SyntheticTree tree, SimCamera cam, CodeBook codes, double shakePx, double shakeDeg, int seed) =>
+        Render(tree, cam, codes, shakePx, shakeDeg, seed, out _);
+
+    /// <summary>
+    /// As the other overload (same frames for the same seed), plus the ground truth a decoder is measured
+    /// against: <paramref name="referencePixels"/>[id] is where LED id was drawn in the (itself shaken)
+    /// AllOnStart frame, or null if occluded / behind the camera. Not clipped to the image.
+    /// </summary>
+    public static StopCapture Render(SyntheticTree tree, SimCamera cam, CodeBook codes, double shakePx, double shakeDeg, int seed,
+        out Vector2?[] referencePixels)
     {
         var rng = new Random(seed);
         var pixels = new Vector2?[tree.Positions.Length];
         for (var id = 0; id < pixels.Length; id++) pixels[id] = SyntheticObservations.VisiblePixel(tree, cam, id);
         var noiseBytes = new byte[4 * cam.Width * cam.Height];
 
-        GrayImage Frame(Func<int, bool> isOn)
+        GrayImage Frame(Func<int, bool> isOn, Vector2?[]? drawnAt = null)
         {
             var (sin, cos) = Math.SinCos((rng.NextDouble() * 2 - 1) * shakeDeg * Math.PI / 180);
             double tx = (rng.NextDouble() * 2 - 1) * shakePx, ty = (rng.NextDouble() * 2 - 1) * shakePx;
@@ -147,9 +156,11 @@ public static class SyntheticFrames
 
             for (var id = 0; id < pixels.Length; id++)
             {
-                if (pixels[id] is not { } p || !isOn(id)) continue;
+                if (pixels[id] is not { } p) continue;
                 double dx = p.X - cx, dy = p.Y - cy;
                 double u = cx + cos * dx - sin * dy + tx, v = cy + sin * dx + cos * dy + ty;
+                if (drawnAt is not null) drawnAt[id] = new Vector2((float)u, (float)v);
+                if (!isOn(id)) continue;
                 int x0 = (int)Math.Round(u), y0 = (int)Math.Round(v);
                 for (var y = Math.Max(0, y0 - BlobRadius); y <= Math.Min(cam.Height - 1, y0 + BlobRadius); y++)
                     for (var x = Math.Max(0, x0 - BlobRadius); x <= Math.Min(cam.Width - 1, x0 + BlobRadius); x++)
@@ -162,7 +173,8 @@ public static class SyntheticFrames
             return new GrayImage(cam.Width, cam.Height, img);
         }
 
-        var allOnStart = Frame(_ => true);
+        referencePixels = new Vector2?[pixels.Length];
+        var allOnStart = Frame(_ => true, referencePixels);
         var allOff = Frame(_ => false);
         var patterns = new GrayImage[codes.Bits];
         for (var bit = 0; bit < patterns.Length; bit++)
