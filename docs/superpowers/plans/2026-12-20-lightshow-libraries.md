@@ -402,6 +402,15 @@ Twinkly: find the download endpoint(s) in xled-docs and VERIFY on the real devic
 - [ ] **Step 1: Failing tests:** `Hash_SameContentDifferentName_Equal`; `Hash_OneByteChanged_Differs`; `Backup_SecondRun_AlreadyPresent` (VirtualDevice with 2 movies: run 1 Saved=2, run 2 AlreadyPresent=2, no file rewritten — check timestamps); `Backup_RenamedMovie_NotDuplicated_IndexHasAlias`; `Backup_CorruptStoredFile_Rewritten`; `Backup_NotDownloadable_Reported`; `Index_RoundTrip_AndRejectsNewerVersion`; Twinkly fake-handler tests for list/download parsing; hardware test (env-gated, read-only) lists movies.
 - [ ] **Steps 2–4:** fail → implement → pass. **Step 5: Commit** `feat: back up device movies to PC with hash dedup`.
 
+---
+
+### Tasks 16–18 (added 2026-12-20, round 3 user requests)
+Briefs live in the plan workspace (`task-16-brief.md`, `task-17-brief.md`, `task-18-brief.md`):
+- **Task 16** Sphere shapes + coordinate units (Effects).
+- **Task 17** Solid-color output path, frame cost model, frame limiter, FPS probe (Core + Twinkly).
+- **Task 18** Backup hardening + backup at upload (Core) + MusicAnalysisStore exception fix.
+Tasks 16–18 touch disjoint files and run in parallel with pathspec commits.
+
 ## Execution order / parallelism
 
 Task 1 first. Then three independent tracks (separate projects, no shared files): **Twinkly** 2 → 3; **Scanning** 5 → 4 → 6 → 7 → 8; **Effects** 9 → 10 → 11 → 12. Task 13 last; Task 14 after the final-review fix wave.

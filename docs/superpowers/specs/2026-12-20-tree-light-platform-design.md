@@ -407,6 +407,51 @@ movie that is already saved in that exact version.
   firmware cannot export individual movies, backup does what it can and reports
   the rest instead of failing.
 
+## Additions, round 3 (2026-12-20, user requests)
+
+### Shapes placed in the installation
+- `SphereEffect`: a sphere placed in the installation (center x/y/z, radius, color
+  or palette, solid or shell, edge softness). The engine lights the LEDs inside
+  (soft edge = falloff by distance). Every parameter can be constant, keyframed or
+  music-bound, so spheres can move, grow and pulse. Several spheres = several
+  layers or a group. (My call: one sphere per effect; other shapes later.)
+
+### Units: meters or percent
+- Positions and sizes in shapes and spatial masks carry a unit: `Meters` (physical,
+  from the scan) or `Percent` (of the installation's bounding box, portable across
+  installations). The app has a global toggle for how coordinates are shown and
+  entered; switching converts the displayed numbers, stored values keep their unit.
+
+### Fast output for uniform frames (strobe)
+- Devices may offer a solid-color path (Twinkly: color mode + `led/color`), much
+  cheaper for the controller than a full real-time frame.
+- Output stage, per device: when a frame is uniform (all LEDs of that device the
+  same color), send it via the solid-color path; stay in color mode while uniform
+  frames continue; switch back to real-time frames when not. Setting per device:
+  `Auto` (default) or `FramesOnly`. Strobe and solid flashes benefit automatically.
+
+### Frame-rate test tool and frame limiter
+- The user's model: the controller needs time per frame that grows with the number
+  of LEDs that change. Cost model per device: `time = Base + PerChangedLed × changed`
+  (+ mode-switch cost for the solid-color path).
+- Test tool (app, visual): plays test sequences at increasing frame rates for
+  several change levels (e.g. 5 %, 25 %, 50 %, 100 % of LEDs) and for solid-color
+  flashes. The user marks the highest rate that still looks correct for each level;
+  the app fits Base and PerChangedLed and stores them with the device.
+- Frame limiter in the output stage: counts changed LEDs against the last frame
+  actually sent, waits until the modelled time has passed, and if a newer frame
+  arrives meanwhile, sends only the newest (show time never slows down, so music
+  stays in sync). Bake caps movie fps from the same model.
+
+### Live preview in the editor
+- The currently selected effect or group can be previewed on the real lights
+  and/or the 3D view, either looping endlessly or once per Preview press. While a
+  preview runs it replaces the normal show output; stopping it restores the show.
+
+### Movie backup at upload
+- Since the controller cannot export movies, every movie LightShow uploads is
+  saved to the backup store first (same hash dedup), so it can be restored.
+
 ## Persistence
 
 JSON (System.Text.Json, polymorphic effect types):
