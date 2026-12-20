@@ -6,7 +6,9 @@ namespace LightShow.Effects;
 public sealed class Show
 {
     /// <summary>File format version, for migrating shows saved by older releases. Files without it count as 1.</summary>
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = CurrentVersion;
+    /// <summary>The newest file format this release reads and the one it writes.</summary>
+    public const int CurrentVersion = 1;
     public List<Palette> Palettes { get; set; } = [];
     public List<GroupDefinition> Groups { get; set; } = [];
     public List<Scene> Scenes { get; set; } = [];
