@@ -1,0 +1,164 @@
+using System.Diagnostics;
+using System.Numerics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Threading;
+using LightShow.App.Controls;
+using LightShow.Core;
+using LightShow.Effects;
+
+namespace LightShow.App.Tests;
+
+public sealed class PointCloudViewTests(ITestOutputHelper output)
+{
+    private sealed class TimedView : PointCloudView
+    {
+        public readonly List<double> RenderMs = new(64);
+        public long RenderBytes;
+        public override void Render(DrawingContext context)
+        {
+            long start = Stopwatch.GetTimestamp(), bytes = GC.GetAllocatedBytesForCurrentThread();
+            base.Render(context);
+            RenderBytes += GC.GetAllocatedBytesForCurrentThread() - bytes;
+            RenderMs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+    }
+
+    /// <summary>A cone-shaped spiral, like a string wound round a 2 m tree.</summary>
+    private static Vector3[] Tree(int count) => Enumerable.Range(0, count).Select(i =>
+    {
+        float t = i / (float)count, radius = 0.8f * (1f - t), angle = t * 60f;
+        return new Vector3(radius * MathF.Cos(angle), 2f * t, radius * MathF.Sin(angle));
+    }).ToArray();
+
+    private static (Window, T) Show<T>(T view) where T : PointCloudView
+    {
+        var window = new Window { Width = 800, Height = 600, Content = view };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, view);
+    }
+
+    private static void RenderFrame()
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static Point ScreenOf(PointCloudView view, Window window, int index)
+    {
+        Assert.True(view.Camera.Projection((float)view.Bounds.Width, (float)view.Bounds.Height).Project(view.Positions![index], out var s, out _));
+        return view.TranslatePoint(new Point(s.X, s.Y), window)!.Value;
+    }
+
+    [AvaloniaFact]
+    public void Renders_2000_points_within_50_ms()
+    {
+        var colors = new Rgb[2000];
+        var (_, view) = Show(new TimedView
+        {
+            Positions = Tree(2000), Colors = colors, SelectedIndex = 7, DisplayUnit = CoordinateUnit.Percent,
+            SlicePlane = new SlicePlane(SliceAxis.Y, 1f, 1.5f),
+            Frustums = [new CameraFrustum(new Vector3(0, 1, 3), -Vector3.UnitZ, Vector3.UnitY, 1f, 0.75f)],
+        });
+        for (int frame = 0; frame < 30; frame++)
+        {
+            // What the effect preview does: new colors every frame.
+            for (int i = 0; i < colors.Length; i++) colors[i] = Rgb.FromHsv((i + frame * 7) / 2000f, 1f, i % 10 == 0 ? 0f : 1f);
+            view.InvalidateVisual();
+            RenderFrame();
+        }
+        Assert.True(view.RenderMs.Count >= 20, $"only {view.RenderMs.Count} renders happened");
+        var warm = view.RenderMs.Skip(5).Order().ToList(); // the first frames fill the brush cache and JIT
+        output.WriteLine($"2000 points, {view.RenderMs.Count} renders: first {view.RenderMs[0]:0.00} ms, " +
+                         $"median {warm[warm.Count / 2]:0.00} ms, max after warm-up {warm[^1]:0.00} ms");
+        // The very first render is dominated by JIT and filling the brush cache; it is reported, not asserted.
+        Assert.True(warm[^1] < 50, $"slowest warm render took {warm[^1]:0.0} ms");
+    }
+
+    [AvaloniaFact]
+    public void Warm_render_does_not_allocate_per_point()
+    {
+        var colors = Enumerable.Range(0, 2000).Select(i => Rgb.FromHsv(i / 2000f, 1f, 1f)).ToArray();
+        var (_, view) = Show(new TimedView { Positions = Tree(2000), Colors = colors });
+        for (int i = 0; i < 5; i++) { view.InvalidateVisual(); RenderFrame(); }
+        int rendersBefore = view.RenderMs.Count;
+        view.RenderBytes = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 10; i++) { view.InvalidateVisual(); RenderFrame(); }
+        long total = (GC.GetAllocatedBytesForCurrentThread() - before) / 10, inRender = view.RenderBytes / 10;
+        output.WriteLine($"per frame: {inRender} bytes allocated inside Render, {total} including the headless compositor");
+        Assert.Equal(rendersBefore + 10, view.RenderMs.Count);
+        // Avalonia's draw-call recording costs about 40 kB for the 4000 ellipses; a brush per point would add 100 kB or more.
+        Assert.True(inRender < 80_000, $"{inRender} bytes per frame");
+    }
+
+    [AvaloniaFact]
+    public void First_positions_frame_the_camera_later_ones_keep_it()
+    {
+        var (_, view) = Show(new PointCloudView());
+        view.Positions = [new(10, 10, 10), new(12, 11, 10)];
+        Assert.Equal(new Vector3(11, 10.5f, 10), view.Camera.Target);
+        var camera = view.Camera;
+        view.Positions = [new(10, 10, 10), new(12, 11, 10), new(0, 0, 0)];
+        Assert.Equal(camera, view.Camera);
+        view.FitToPoints();
+        Assert.Equal(new Vector3(6, 5.5f, 5), view.Camera.Target);
+    }
+
+    [AvaloniaFact]
+    public void Tap_selects_the_point_under_the_pointer()
+    {
+        var (window, view) = Show(new PointCloudView { Positions = Tree(200) });
+        var tapped = new List<int>();
+        view.PointTapped += (_, i) => tapped.Add(i);
+
+        var at = ScreenOf(view, window, 150) + new Avalonia.Vector(2, 1);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Assert.Equal(150, view.SelectedIndex);
+
+        window.MouseDown(new Point(3, 3), MouseButton.Left);
+        window.MouseUp(new Point(3, 3), MouseButton.Left);
+        Assert.Equal(-1, view.SelectedIndex);
+        Assert.Equal([150, -1], tapped);
+    }
+
+    [AvaloniaFact]
+    public void Drag_orbits_around_the_target_without_selecting()
+    {
+        var (window, view) = Show(new PointCloudView { Positions = Tree(200), SelectedIndex = 5 });
+        var before = view.Camera;
+        var start = ScreenOf(view, window, 150);
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start + new Avalonia.Vector(60, 0));
+        window.MouseMove(start + new Avalonia.Vector(120, 30));
+        window.MouseUp(start + new Avalonia.Vector(120, 30), MouseButton.Left);
+
+        Assert.Equal(before.Target, view.Camera.Target);
+        Assert.Equal(before.Distance, view.Camera.Distance);
+        Assert.True(view.Camera.Yaw < before.Yaw && view.Camera.Pitch > before.Pitch);
+        Assert.Equal(5, view.SelectedIndex);
+    }
+
+    [AvaloniaFact]
+    public void Right_drag_pans_and_wheel_zooms()
+    {
+        var (window, view) = Show(new PointCloudView { Positions = Tree(200) });
+        var before = view.Camera;
+        window.MouseDown(new Point(400, 300), MouseButton.Right);
+        window.MouseMove(new Point(450, 320));
+        window.MouseUp(new Point(450, 320), MouseButton.Right);
+        Assert.NotEqual(before.Target, view.Camera.Target);
+        Assert.Equal((before.Yaw, before.Pitch, before.Distance), (view.Camera.Yaw, view.Camera.Pitch, view.Camera.Distance));
+
+        window.MouseWheel(new Point(400, 300), new Avalonia.Vector(0, 1));
+        Assert.True(view.Camera.Distance < before.Distance);
+        Assert.Equal(-1, view.SelectedIndex);
+    }
+}
