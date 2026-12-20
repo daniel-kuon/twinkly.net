@@ -1,0 +1,322 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LightShow.Core;
+using LightShow.Twinkly;
+
+namespace LightShow.App.ViewModels;
+
+/// <summary>One registry device on the devices screen. Every change is saved at once.</summary>
+public sealed partial class DeviceItemViewModel : ObservableObject
+{
+    private readonly DevicesViewModel _owner;
+
+    internal DeviceItemViewModel(DevicesViewModel owner, DeviceInfo info, string status)
+    {
+        _owner = owner;
+        Info = info;
+        Status = status;
+    }
+
+    public DeviceInfo Info { get; private set; }
+
+    internal void Set(DeviceInfo info)
+    {
+        Info = info;
+        OnPropertyChanged(string.Empty); // every property reads from Info
+    }
+
+    /// <summary>Setting an empty name changes nothing.</summary>
+    public string Name
+    {
+        get => Info.Name;
+        set
+        {
+            string n = (value ?? "").Trim();
+            if (n.Length > 0 && n != Info.Name) _owner.Put(Info with { Name = n });
+            OnPropertyChanged(); // also after a refused name, so the text box shows the kept one again
+        }
+    }
+
+    /// <summary>Setting something that is not a host name or IP address changes nothing.</summary>
+    public string Address
+    {
+        get => Info.Address;
+        set
+        {
+            string a = (value ?? "").Trim();
+            if (a != Info.Address && DevicesViewModel.IsAddress(a)) _owner.ChangeAddress(this, a);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Always send real-time frames (on), or use the solid-color path for uniform frames (off).</summary>
+    public bool FramesOnly
+    {
+        get => Info.Output == OutputMode.FramesOnly;
+        set => _owner.Put(Info with { Output = value ? OutputMode.FramesOnly : OutputMode.Auto });
+    }
+
+    public string Summary => $"{Info.PixelCount} LEDs · {Info.Format} · {Info.Address}";
+
+    public string TimingText => Info.Timing is not { } t
+        ? "Not measured: frames are sent without a limit. Run the frame-rate test."
+        : $"{t.BaseMs:0.#} ms per frame + {t.PerChangedLedMs:0.###} ms per changed LED" +
+          (t.FrameMs(Info.PixelCount) > 0 ? $" (about {1000 / t.FrameMs(Info.PixelCount):0.#} fps when every LED changes)" : "") +
+          (t.SolidColorMs > 0 ? $"; solid color {t.SolidColorMs:0.#} ms (about {1000 / t.SolidColorMs:0.#} fps)" : "");
+
+    /// <summary>"Connected", "Not connected" or why it could not be reached.</summary>
+    [ObservableProperty] public partial string Status { get; internal set; }
+
+    /// <summary>Something is talking to the device; device calls must not overlap.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(IdentifyCommand), nameof(TestCommand), nameof(RemoveCommand))]
+    public partial bool IsBusy { get; internal set; }
+
+    private bool IsFree => !IsBusy;
+
+    [RelayCommand(CanExecute = nameof(IsFree))] private Task ConnectAsync() => _owner.ConnectAsync(this);
+    [RelayCommand(CanExecute = nameof(IsFree))] private Task IdentifyAsync() => _owner.IdentifyAsync(this);
+    [RelayCommand(CanExecute = nameof(IsFree))] private Task TestAsync() => _owner.OpenTestAsync(this);
+    [RelayCommand(CanExecute = nameof(IsFree))] private Task RemoveAsync() => _owner.RemoveAsync(this);
+}
+
+/// <summary>The devices screen: the registry of known controllers, finding new ones, and the frame-rate test.
+/// Nothing here lights a device except Identify and the frame-rate test's Start.</summary>
+public sealed partial class DevicesViewModel : PageViewModel
+{
+    private static readonly TimeSpan DiscoveryTime = TimeSpan.FromSeconds(3), Blink = TimeSpan.FromMilliseconds(300);
+    private const int Blinks = 3;
+
+    private readonly Workspace _workspace;
+    private readonly DeviceSession _session;
+    private readonly IDeviceDiscovery _discovery;
+    private readonly TimeProvider _time;
+    private DeviceRegistry _registry = new();
+
+    public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices")
+    {
+        _workspace = workspace;
+        _session = session;
+        _discovery = discovery;
+        _time = time ?? TimeProvider.System;
+        Entered();
+    }
+
+    public ObservableCollection<DeviceItemViewModel> Items { get; } = [];
+
+    [ObservableProperty] public partial DeviceItemViewModel? Selected { get; set; }
+    /// <summary>What went wrong last, or null.</summary>
+    [ObservableProperty] public partial string? Notice { get; private set; }
+    /// <summary>Progress and outcome of the search.</summary>
+    [ObservableProperty] public partial string? Status { get; private set; }
+    /// <summary>IP address or host name for <see cref="AddCommand"/>.</summary>
+    [ObservableProperty] public partial string NewAddress { get; set; } = "";
+
+    /// <summary>The open frame-rate test; while it is open it replaces the list.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsListShown))] public partial FrameRateTestViewModel? Test { get; private set; }
+    public bool IsListShown => Test == null;
+
+    /// <summary>Reads the registry again (another screen may have changed it).</summary>
+    public override void Entered()
+    {
+        string? selected = Selected?.Info.Id;
+        try
+        {
+            _registry = _workspace.LoadRegistry();
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            _registry = new DeviceRegistry();
+            Notice = $"The device list could not be read. {e.Message}";
+            // The next change saves devices.json, so a damaged file is moved aside instead of being lost.
+            if (e is InvalidDataException)
+                try
+                {
+                    File.Move(_workspace.DevicesPath, _workspace.DevicesPath + ".bad", overwrite: true);
+                    Notice += " The unreadable file was kept as devices.json.bad.";
+                }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* then it is overwritten */ }
+        }
+
+        Items.Clear();
+        foreach (var d in _registry.Devices)
+            Items.Add(new DeviceItemViewModel(this, d, _session.Find(d.Id) != null ? "Connected" : "Not connected"));
+        Selected = Items.FirstOrDefault(i => i.Info.Id == selected);
+    }
+
+    /// <summary>Leaving the screen ends a running test: output stops and the device goes off.</summary>
+    public override Task LeaveAsync() => CloseTestAsync();
+
+    [RelayCommand]
+    private async Task CloseTestAsync()
+    {
+        if (Test is not { } test) return;
+        await test.StopAsync(); // never throws
+        Test = null;
+    }
+
+    /// <summary>Searches the network, then reads every device that answered: new ones are added, a known one gets its
+    /// new address and keeps its name and settings.</summary>
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task DiscoverAsync(CancellationToken ct)
+    {
+        Notice = null;
+        Status = "Searching the network…";
+        var problems = new List<string>();
+        int added = 0;
+        try
+        {
+            // Collected first: reading a device takes a moment, and replies must not wait in the socket past the timeout.
+            var found = new List<DiscoveredDevice>();
+            await foreach (var d in _discovery.DiscoverAsync(DiscoveryTime, ct)) found.Add(d);
+
+            for (int i = 0; i < found.Count; i++)
+            {
+                Status = $"Reading device {i + 1} of {found.Count}…";
+                try
+                {
+                    if (await AddAtAsync(found[i].Driver, found[i].Address, ct)) added++;
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    problems.Add($"{found[i].Name} at {found[i].Address} could not be read: {e.Message}");
+                }
+            }
+            Status = $"{found.Count} found, {added} new.";
+        }
+        catch (OperationCanceledException)
+        {
+            Status = "Search cancelled.";
+        }
+        catch (Exception e)
+        {
+            Status = null;
+            problems.Add($"The search failed: {e.Message}");
+        }
+
+        if (problems.Count > 0) Notice = string.Join(Environment.NewLine, problems);
+    }
+
+    /// <summary>Adds the device at <see cref="NewAddress"/> (for networks where the search finds nothing).</summary>
+    [RelayCommand]
+    private async Task AddAsync()
+    {
+        string address = NewAddress.Trim();
+        if (address.Length == 0) return;
+        if (!IsAddress(address))
+        {
+            Notice = $"'{address}' is not an IP address or host name.";
+            return;
+        }
+
+        try
+        {
+            Notice = null;
+            // ponytail: Twinkly is the only driver; add a driver picker next to the address box with the second one.
+            await AddAtAsync(TwinklyDiscovery.Driver, address, default);
+            NewAddress = "";
+        }
+        catch (Exception e)
+        {
+            Notice = $"No device could be read at {address}: {e.Message}";
+        }
+    }
+
+    internal static bool IsAddress(string text) => Uri.CheckHostName(text) != UriHostNameType.Unknown;
+
+    /// <summary>Connects to whatever answers at the address and puts it into the registry. True if it was not known.</summary>
+    private async Task<bool> AddAtAsync(string driver, string address, CancellationToken ct)
+    {
+        var device = await _session.ConnectAsync(driver, address, ct: ct);
+        var known = _registry.Find(device.Id);
+        Selected = Put(known != null
+            ? known with { Driver = driver, Address = address, PixelCount = device.PixelCount, Format = device.ColorFormat }
+            : new DeviceInfo(device.Id, driver, address, device.Name, device.PixelCount, device.ColorFormat));
+        Selected.Status = "Connected";
+        return known == null;
+    }
+
+    /// <summary>Stores the device in the registry (new or changed), saves, and shows it.</summary>
+    internal DeviceItemViewModel Put(DeviceInfo info)
+    {
+        _registry.AddOrUpdate(info);
+        Save();
+        var item = Items.FirstOrDefault(i => i.Info.Id == info.Id);
+        if (item == null) Items.Add(item = new DeviceItemViewModel(this, info, "Not connected"));
+        else item.Set(info);
+        return item;
+    }
+
+    private void Save()
+    {
+        try { _workspace.SaveRegistry(_registry); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notice = $"The device list could not be saved. {e.Message}"; }
+    }
+
+    internal void ChangeAddress(DeviceItemViewModel item, string address)
+    {
+        Put(item.Info with { Address = address });
+        item.Status = "Not connected";
+        _ = _session.DisconnectAsync(item.Info.Id); // the connection goes to the old address; closing does not throw
+    }
+
+    internal async Task RemoveAsync(DeviceItemViewModel item)
+    {
+        _registry.Remove(item.Info.Id);
+        Save();
+        Items.Remove(item);
+        if (Selected == item) Selected = null;
+        await _session.DisconnectAsync(item.Info.Id);
+    }
+
+    internal Task ConnectAsync(DeviceItemViewModel item) => WithDeviceAsync(item, _ => Task.CompletedTask);
+
+    /// <summary>Blinks the device white a few times so the user sees which one it is, then switches it off.</summary>
+    internal Task IdentifyAsync(DeviceItemViewModel item) => WithDeviceAsync(item, async device =>
+    {
+        var frame = new Rgb[device.PixelCount];
+        try
+        {
+            for (int i = 0; i < Blinks * 2; i++)
+            {
+                Array.Fill(frame, i % 2 == 0 ? Rgb.White : Rgb.Black);
+                await device.SendFrameAsync(frame);
+                await Task.Delay(Blink, _time);
+            }
+        }
+        finally
+        {
+            await device.SetOffAsync();
+        }
+    });
+
+    internal Task OpenTestAsync(DeviceItemViewModel item) => WithDeviceAsync(item, device =>
+    {
+        Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Connects (if not yet) and runs <paramref name="action"/>; failures end up in the item's status.</summary>
+    private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action)
+    {
+        item.IsBusy = true;
+        try
+        {
+            if (_session.Find(item.Info.Id) == null) item.Status = "Connecting…";
+            var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id);
+            item.Status = "Connected";
+            if (device.PixelCount != item.Info.PixelCount || device.ColorFormat != item.Info.Format) // e.g. changed in the Twinkly app
+                Put(item.Info with { PixelCount = device.PixelCount, Format = device.ColorFormat });
+            await action(device);
+        }
+        catch (Exception e)
+        {
+            item.Status = $"Not reachable: {e.Message}";
+        }
+        finally
+        {
+            item.IsBusy = false;
+        }
+    }
+}

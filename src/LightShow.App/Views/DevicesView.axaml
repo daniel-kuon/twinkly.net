@@ -1,0 +1,114 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             x:Class="LightShow.App.Views.DevicesView"
+             x:DataType="vm:DevicesViewModel">
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontSize="24" Margin="0,0,0,12" />
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               TextWrapping="Wrap" Foreground="OrangeRed" Margin="0,0,0,12" />
+    <Panel>
+      <!-- The device list -->
+      <DockPanel IsVisible="{Binding IsListShown}">
+        <WrapPanel DockPanel.Dock="Top">
+          <Button Content="Search the network" Command="{Binding DiscoverCommand}" Margin="0,0,8,8" />
+          <Button Content="Cancel" Command="{Binding DiscoverCancelCommand}" Margin="0,0,24,8" />
+          <TextBox Text="{Binding NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="0,0,8,8" />
+          <Button Content="Add" Command="{Binding AddCommand}" Margin="0,0,8,8" />
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" Opacity="0.7" Margin="0,0,0,8" />
+        <ListBox DockPanel.Dock="Top" MaxHeight="220" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Margin="0,0,0,12">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DeviceItemViewModel">
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Summary}" Opacity="0.7" />
+                <TextBlock Text="{Binding Status}" Opacity="0.7" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <ScrollViewer>
+          <ContentControl Content="{Binding Selected}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:DeviceItemViewModel">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Name" />
+                  <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
+                  <TextBlock Text="Address" />
+                  <TextBox Text="{Binding Address, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
+                  <TextBlock Text="{Binding Status}" />
+                  <ToggleSwitch Content="Uniform frames (strobe, flashes)" IsChecked="{Binding FramesOnly}"
+                                OnContent="Always sent as frames" OffContent="Sent as solid color when possible" />
+                  <TextBlock Text="Frame timing" FontSize="18" Margin="0,8,0,0" />
+                  <TextBlock Text="{Binding TimingText}" TextWrapping="Wrap" />
+                  <WrapPanel Margin="0,8,0,0">
+                    <Button Content="Connect" Command="{Binding ConnectCommand}" Margin="0,0,8,8" />
+                    <Button Content="Identify (blink)" Command="{Binding IdentifyCommand}" Margin="0,0,8,8" />
+                    <Button Content="Frame-rate test…" Command="{Binding TestCommand}" Margin="0,0,8,8" />
+                    <Button Content="Remove" Margin="0,0,8,8">
+                      <Button.Flyout>
+                        <Flyout>
+                          <Button Content="Remove this device from the list" Command="{Binding RemoveCommand}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                  </WrapPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- The frame-rate test, in place of the list while it is open -->
+      <ScrollViewer IsVisible="{Binding !IsListShown}">
+        <ContentControl Content="{Binding Test}">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:FrameRateTestViewModel">
+              <StackPanel Spacing="10">
+                <TextBlock FontSize="18" Text="{Binding DeviceName, StringFormat='Frame-rate test: {0}'}" />
+                <TextBlock TextWrapping="Wrap"
+                           Text="Watch the lights. The test plays a pattern at different frame rates; say each time whether it looks right. It finds the fastest rate the controller shows correctly for each amount of change (at most six answers per row) and stores the result with the device. Start lights the string." />
+                <TextBlock TextWrapping="Wrap" Foreground="OrangeRed"
+                           Text="The patterns flicker quickly and the last row flashes the whole string. Skip rows if anyone nearby is sensitive to flashing light." />
+                <TextBlock Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           TextWrapping="Wrap" Foreground="OrangeRed" />
+                <ItemsControl ItemsSource="{Binding Levels}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TestLevel">
+                      <Grid ColumnDefinitions="300,*">
+                        <TextBlock Text="{Binding Label}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Result}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel IsVisible="{Binding IsRunning}" Spacing="6">
+                  <TextBlock FontSize="18" FontWeight="SemiBold">
+                    <TextBlock.Text>
+                      <MultiBinding StringFormat="Now: {0} at {1} fps (answer {2})">
+                        <Binding Path="Current.Label" />
+                        <Binding Path="Fps" />
+                        <Binding Path="Step" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                  <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" />
+                </StackPanel>
+                <WrapPanel>
+                  <Button Content="Start" Command="{Binding StartCommand}" Margin="0,0,8,8" />
+                  <Button Content="Looks correct" Command="{Binding LooksCorrectCommand}" Margin="0,0,8,8" />
+                  <Button Content="Looks wrong" Command="{Binding LooksWrongCommand}" Margin="0,0,8,8" />
+                  <Button Content="Skip this row" Command="{Binding SkipLevelCommand}" Margin="0,0,24,8" />
+                  <Button Content="Close (lights off)" Margin="0,0,8,8"
+                          Command="{Binding $parent[UserControl].((vm:DevicesViewModel)DataContext).CloseTestCommand}" />
+                </WrapPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
+      </ScrollViewer>
+    </Panel>
+  </DockPanel>
+</UserControl>

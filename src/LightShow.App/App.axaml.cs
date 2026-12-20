@@ -5,6 +5,8 @@ using LightShow.App.Pages;
 using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
+using LightShow.Core;
+using LightShow.Twinkly;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LightShow.App;
@@ -42,6 +44,9 @@ public partial class App : Application
     public static ShellViewModel CreateShell(Workspace workspace, AppSettings settings) =>
         ConfigureServices(workspace, settings).BuildServiceProvider().GetRequiredService<ShellViewModel>();
 
+    // Short timeout: the controllers are on the local network, and a wrong address should fail while the user watches.
+    private static readonly HttpClient DeviceHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+
     /// <summary>Everything the shared app registers: workspace, settings and the screens in navigation order.</summary>
     /// <param name="settings">Tests pass their own; otherwise <see cref="SettingsService"/> reads and saves them.</param>
     public static IServiceCollection ConfigureServices(Workspace workspace, AppSettings? settings = null)
@@ -51,7 +56,13 @@ public partial class App : Application
         else services.AddSingleton<SettingsService>().AddSingleton(s => s.GetRequiredService<SettingsService>().Settings);
 
         return services
-            .AddSingleton(_ => new PageViewModel("Devices"))
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton<IDeviceDiscovery, TwinklyDiscovery>()
+            .AddSingleton<DeviceFactory>(_ => (driver, address) => driver == TwinklyDiscovery.Driver
+                ? new TwinklyDevice(address, DeviceHttp)
+                : throw new NotSupportedException($"No driver for '{driver}' devices."))
+            .AddSingleton<DeviceSession>()
+            .AddSingleton<PageViewModel, DevicesViewModel>()
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
             .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>()))

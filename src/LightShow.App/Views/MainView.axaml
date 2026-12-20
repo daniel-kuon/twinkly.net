@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LightShow.App.ViewModels"
              xmlns:pages="using:LightShow.App.Pages"
+             xmlns:views="using:LightShow.App.Views"
              x:Class="LightShow.App.Views.MainView"
              x:DataType="vm:ShellViewModel">
   <UserControl.Styles>
@@ -42,6 +43,11 @@
 
     <ContentControl Content="{Binding CurrentPage}" Margin="16">
       <ContentControl.DataTemplates>
+        <!-- Order matters: the first template whose type fits is used, so the PageViewModel placeholder (which fits
+             every screen) must stay last. -->
+        <DataTemplate x:DataType="vm:DevicesViewModel">
+          <views:DevicesView />
+        </DataTemplate>
         <DataTemplate x:DataType="vm:SettingsViewModel">
           <StackPanel Spacing="12">
             <TextBlock Text="{Binding Title}" FontSize="24" />
