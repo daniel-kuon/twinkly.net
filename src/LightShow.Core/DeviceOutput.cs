@@ -21,7 +21,11 @@ public sealed class DeviceOutput : IAsyncDisposable
     private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(100), LastRetry = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long <see cref="DisposeAsync"/> waits for a running send before it cancels it and moves on.</summary>
+    public static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(2);
+
     private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _stop = new(); // never disposed: a hung send may still hold its token
     private readonly ILightDevice _device;
     private readonly ISolidColorOutput? _solidOutput;
     private readonly FrameCostModel _model;
@@ -66,7 +70,8 @@ public sealed class DeviceOutput : IAsyncDisposable
     public Exception? LastError => _lastError;
     /// <summary>Sends that failed since this output was created; never reset.</summary>
     public int ErrorCount => Volatile.Read(ref _errorCount);
-    /// <summary>Raised once for every failed send, with the device id, on a thread-pool thread.</summary>
+    /// <summary>Raised once for every failed send, with the device id, on a thread-pool thread of its own: handlers do
+    /// not hold up the output, may overlap, and what they throw is lost.</summary>
     public event Action<string, Exception>? Error;
 
     /// <summary>Hands over the newest frame and returns at once; the frame is copied. It is sent as soon as the device
@@ -133,17 +138,19 @@ public sealed class DeviceOutput : IAsyncDisposable
         Exception? error = null;
         try
         {
-            await (solid ? _solidOutput!.SetSolidColorAsync(_sending[0]) : _device.SendFrameAsync(_sending)).ConfigureAwait(false);
+            await (solid ? _solidOutput!.SetSolidColorAsync(_sending[0], _stop.Token) : _device.SendFrameAsync(_sending, _stop.Token)).ConfigureAwait(false);
         }
         catch (Exception e)
         {
             error = e;
         }
 
+        bool report;
         lock (_gate)
         {
             _busy = false;
             _lastError = error;
+            report = error != null && !_disposed; // a send cut off by the stop is not news
             if (error != null)
             {
                 _sentValid = false; // unknown what the device shows: the next frame counts as all-new
@@ -158,10 +165,9 @@ public sealed class DeviceOutput : IAsyncDisposable
                 else _framesSent++;
             }
         }
-        if (error != null)
-            try { Error?.Invoke(_device.Id, error); }
-            catch { /* a broken listener must not stop the output */ }
         Pump(); // a frame that came in meanwhile, the keep-alive timer, or the retry timer
+        if (report && Error is { } handlers)
+            _ = Task.Run(() => handlers(_device.Id, error!));
     }
 
     /// <summary>Completes when no send is running and none was started in its wake. For orderly shutdown and tests.</summary>
@@ -186,11 +192,24 @@ public sealed class DeviceOutput : IAsyncDisposable
         return changed;
     }
 
-    /// <summary>Stops sending (a frame still waiting is discarded) and waits for a running send to end.</summary>
+    /// <summary>Stops sending for good: a frame still waiting is discarded and a running send is waited for. A send
+    /// still running after <see cref="StopGrace"/> is cancelled and left behind, so this always returns; such a device
+    /// may still be busy with that send for a moment.</summary>
     public async ValueTask DisposeAsync()
     {
-        lock (_gate) _disposed = true; // no send starts after this
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true; // no send starts after this
+        }
         _timer.Dispose();
-        await WhenIdleAsync().ConfigureAwait(false);
+        try
+        {
+            await WhenIdleAsync().WaitAsync(StopGrace, _time).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _stop.Cancel();
+        }
     }
 }

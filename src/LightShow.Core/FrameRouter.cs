@@ -13,11 +13,13 @@ public sealed class FrameRouter : IAsyncDisposable
     private readonly int[] _localIndex;
     private readonly (DeviceOutput Output, Rgb[] Buffer)[] _devices;
     private readonly ILightDevice[] _lightDevices;
+    private readonly TimeProvider _time;
 
     /// <summary>The output stage of each connected device by id, e.g. to show sent and dropped frame counts.</summary>
     public IReadOnlyDictionary<string, DeviceOutput> Outputs { get; }
 
-    /// <summary>A send to a device failed (device id, exception); the output retries by itself. Raised on a thread-pool thread.</summary>
+    /// <summary>A send to a device failed (device id, exception); the output retries by itself. Raised on a thread-pool
+    /// thread of its own: handlers do not hold up the output and what they throw is lost.</summary>
     public event Action<string, Exception>? Error;
 
     /// <param name="inst">LED order and device settings are captured now; build a new router after changing them.</param>
@@ -35,6 +37,7 @@ public sealed class FrameRouter : IAsyncDisposable
         Outputs = byId.ToDictionary(d => d.Key, d => d.Value.output);
         _devices = [.. byId.Values];
         _lightDevices = [.. devices.Values];
+        _time = time ?? TimeProvider.System;
         _targets = new (DeviceOutput, Rgb[])?[inst.Leds.Count];
         _localIndex = new int[inst.Leds.Count];
         for (int i = 0; i < inst.Leds.Count; i++)
@@ -75,14 +78,19 @@ public sealed class FrameRouter : IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Stops all outputs for good: frames still waiting are discarded, running sends are waited for, and no
-    /// frame or keep-alive goes out afterwards. Then, if <paramref name="turnOff"/>, switches every device off.</summary>
+    /// <summary>Stops all outputs for good: frames still waiting are discarded, running sends are waited for (one that
+    /// hangs is cancelled after <see cref="DeviceOutput.StopGrace"/>), and no frame or keep-alive goes out afterwards.
+    /// Then, if <paramref name="turnOff"/>, switches every device off.</summary>
+    /// <exception cref="TimeoutException">A device did not switch off within <see cref="DeviceOutput.StopGrace"/>.
+    /// Other failures to switch off are thrown as they are. The outputs are stopped either way.</exception>
     public async Task StopAsync(bool turnOff = true)
     {
-        foreach (var (output, _) in _devices)
-            await output.DisposeAsync().ConfigureAwait(false);
-        if (turnOff)
-            await Task.WhenAll(_lightDevices.Select(d => d.SetOffAsync())).ConfigureAwait(false);
+        await Task.WhenAll(_devices.Select(d => d.Output.DisposeAsync().AsTask())).ConfigureAwait(false);
+        if (!turnOff) return;
+
+        using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
+        await Task.WhenAll(_lightDevices.Select(d => d.SetOffAsync(timeout.Token)))
+            .WaitAsync(DeviceOutput.StopGrace, _time).ConfigureAwait(false); // also for a device that ignores the token
     }
 
     /// <summary>Stops the outputs; the devices stay as they are and stay open.</summary>

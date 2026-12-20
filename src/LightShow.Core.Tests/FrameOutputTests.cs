@@ -229,6 +229,14 @@ public class FrameOutputTests
         Assert.Equal(4, output.FramesSent);
     }
 
+    /// <summary>Error events come on their own thread-pool thread: wait (real time) until they are in.</summary>
+    private static async Task Eventually(Func<bool> condition)
+    {
+        for (int i = 0; i < 5000 && !condition(); i++)
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        Assert.True(condition());
+    }
+
     private sealed class SlowDevice : ILightDevice
     {
         public TaskCompletionSource Gate = new();
@@ -236,6 +244,7 @@ public class FrameOutputTests
         public List<Rgb[]> Sent { get; } = [];
         public bool Fail;
         public bool IsOff;
+        public CancellationToken LastToken;
         public string Id => "slow";
         public string Name => "slow";
         public int PixelCount => 2;
@@ -245,6 +254,7 @@ public class FrameOutputTests
         public async Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
         {
             Sent.Add(frame.ToArray());
+            LastToken = ct;
             Started.Release();
             await Gate.Task.ConfigureAwait(false);
             if (Fail) throw new IOException("gone");
@@ -295,6 +305,7 @@ public class FrameOutputTests
 
         await Put(output, a);                       // fails; retry in 100 ms
         Assert.Single(device.Sent);
+        await Eventually(() => { lock (errors) return errors.Count == 1; });
         Assert.Equal("slow", Assert.Single(errors).Id);
         Assert.IsType<IOException>(errors[0].E);
         Assert.IsType<IOException>(output.LastError);
@@ -303,7 +314,7 @@ public class FrameOutputTests
         Assert.Single(device.Sent);
         await Step(output, time, Ms(1));            // fails again; retry in 200 ms
         Assert.Equal(2, device.Sent.Count);
-        Assert.Equal(2, errors.Count);
+        await Eventually(() => { lock (errors) return errors.Count == 2; });
         await Step(output, time, Ms(199));
         Assert.Equal(2, device.Sent.Count);
 
@@ -323,6 +334,56 @@ public class FrameOutputTests
         foreach (int ms in new[] { 100, 200, 400, 800, 1600, 2000, 2000 })
             await Step(output, time, Ms(ms));
         Assert.Equal(2 + 8, output.ErrorCount);
+        await Eventually(() => { lock (errors) return errors.Count == 2 + 8; });
+    }
+
+    [Fact]
+    public async Task Error_HandlerThatBlocksOrThrows_DoesNotHoldUpTheOutput()
+    {
+        var time = new FakeTimeProvider();
+        var device = new SlowDevice { Fail = true };
+        device.Gate.SetResult();
+        await using var output = new DeviceOutput(device, FrameCostModel.Unlimited, OutputMode.Auto, time);
+        using var release = new ManualResetEventSlim();
+        output.Error += (_, _) => { release.Wait(); throw new InvalidOperationException("listener bug"); };
+
+        await Put(output, [Rgb.White, Rgb.Black]); // the handler is stuck, the output is not
+        device.Fail = false;
+        await Step(output, time, Ms(100));
+
+        Assert.Equal(1, output.FramesSent);
+        release.Set();
+    }
+
+    [Fact]
+    public async Task Dispose_WithAHungSend_CancelsItAfterTheGrace_AndIsIdempotent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new FakeTimeProvider();
+        var device = new SlowDevice(); // its gate never opens
+        var output = new DeviceOutput(device, FrameCostModel.Unlimited, OutputMode.Auto, time);
+        int errors = 0;
+        output.Error += (_, _) => Interlocked.Increment(ref errors);
+        output.Submit([Rgb.White, Rgb.Black]);
+        await device.Started.WaitAsync(ct);
+
+        var dispose = output.DisposeAsync().AsTask();
+        Assert.True(output.DisposeAsync().IsCompleted); // the second call does not wait
+        time.Advance(DeviceOutput.StopGrace - Ms(1));
+        await Task.Delay(50, ct);
+        Assert.False(dispose.IsCompleted);
+        Assert.False(device.LastToken.IsCancellationRequested);
+
+        time.Advance(Ms(1));
+        await dispose.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(device.LastToken.IsCancellationRequested);
+
+        device.Fail = true;
+        device.Gate.SetResult(); // the abandoned send ends late and badly: nobody is told, nothing is retried
+        await output.WhenIdleAsync();
+        await Task.Delay(50, ct);
+        Assert.Equal(0, Volatile.Read(ref errors));
+        Assert.Single(device.Sent);
     }
 
     [Fact]
@@ -415,11 +476,69 @@ public class FrameOutputTests
 
         await router.SendAsync(new Rgb[] { Rgb.White, Rgb.Black }, TestContext.Current.CancellationToken);
         await Idle(router);
+        await Eventually(() => { lock (errors) return errors.Count == 1; });
         Assert.Equal(["slow: gone"], errors);
         Assert.Equal(1, router.Outputs["slow"].ErrorCount);
 
         await router.StopAsync(turnOff: false);
         Assert.False(device.IsOff);
+    }
+
+    [Fact]
+    public async Task FrameRouter_Stop_WithAHungSend_ReturnsAfterTheGrace_AndStillTurnsOff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new FakeTimeProvider();
+        var device = new SlowDevice(); // its gate never opens
+        var inst = Installation.CreateUnscanned([new DeviceInfo("slow", "virtual", "", "S", 2, ColorFormat.Rgb)]);
+        var router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["slow"] = device }, time);
+        await router.SendAsync(new Rgb[] { Rgb.White, Rgb.Black }, ct);
+        await device.Started.WaitAsync(ct);
+
+        var stop = router.StopAsync();
+        await Task.Delay(50, ct);
+        Assert.False(stop.IsCompleted);
+        Assert.False(device.IsOff);
+
+        time.Advance(DeviceOutput.StopGrace);
+        await stop.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.True(device.LastToken.IsCancellationRequested);
+        Assert.True(device.IsOff);
+        Assert.Single(device.Sent);
+    }
+
+    private sealed class NeverOff(string id) : ILightDevice
+    {
+        public string Id => id;
+        public string Name => id;
+        public int PixelCount => 1;
+        public ColorFormat ColorFormat => ColorFormat.Rgb;
+        public DeviceCapabilities Capabilities { get; } = new(true, false, 0, 60);
+        public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Task.CompletedTask;
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => Task.CompletedTask;
+        public Task PlayMovieAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task SetOffAsync(CancellationToken ct = default) => new TaskCompletionSource().Task; // ignores the token too
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task FrameRouter_Stop_WithADeviceThatNeverTurnsOff_TimesOut()
+    {
+        var time = new FakeTimeProvider();
+        var device = new NeverOff("n");
+        var inst = Installation.CreateUnscanned([new DeviceInfo("n", "virtual", "", "N", 1, ColorFormat.Rgb)]);
+        var router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["n"] = device }, time);
+
+        var stop = router.StopAsync();
+        for (int i = 0; i < 5000 && !stop.IsCompleted; i++) // the outputs stop on their own threads first
+        {
+            time.Advance(DeviceOutput.StopGrace);
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+
+        await Assert.ThrowsAsync<TimeoutException>(() => stop);
     }
 
     // ---- FrameRateProbe ----
