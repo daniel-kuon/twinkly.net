@@ -109,13 +109,67 @@ public class UpAxisTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void RolledCameras_OnOneSideOfTheTree_TreeStillAlongPlusY()
+    public void RolledCameras_OnOneSideOfTheTree_AreBelieved_WithWarning()
     {
         // All stops within a third of the circle and rolled the same way: the cameras agree on an "up" that is sideways.
+        // From the photos alone that cannot be told from a garland scanned upright, so the cameras win and the user is warned.
         var ring = SimCamera.Ring(24);
         var stops = Enumerable.Range(0, 8).Select(i => SyntheticObservations.Observe(Tree, Rolled(ring[i], 90), 0.5, seed: 100 + i)).ToList();
         var r = Reconstructor.Solve(stops, new ReconstructionOptions(InitialFovDegrees: 60));
-        AssertUpright(r, maxTiltDeg: 10);
-        Assert.NotNull(r.Warning);
+
+        Assert.True(r.Success, r.Error);
+        var ids = r.Points.Keys.Order().ToArray();
+        Vector3 Mean(IEnumerable<int> part) => part.Aggregate(Vector3.Zero, (a, id) => a + r.Points[id].Position) / part.Count();
+        var trunk = Vector3.Normalize(Mean(ids.TakeLast(ids.Length / 3)) - Mean(ids.Take(ids.Length / 3))); // base → tip
+        Assert.InRange(trunk.Y, -0.2f, 0.2f); // lying down, as photographed
+        Assert.Contains("sideways", r.Warning);
+    }
+
+    /// <summary>A garland along a wall: 3 m wide (x), sagging 30 cm in the middle, LED 0 on the left.</summary>
+    private static SyntheticTree Garland()
+    {
+        var rng = new Random(4);
+        var positions = Enumerable.Range(0, 200).Select(i =>
+        {
+            float u = i / 199f * 2 - 1; // -1..1 along the garland
+            return new Vector3(1.5f * u, 1.5f + 0.3f * u * u + rng.NextSingle() * 0.1f, rng.NextSingle() * 0.3f);
+        }).ToArray();
+        return new SyntheticTree(positions, positions.Select(_ => -Vector3.UnitZ).ToArray());
+    }
+
+    [Fact]
+    public void UprightCameras_SidewaysGarland_StaysAsScanned_WithWarning()
+    {
+        // Upright photos from an arc in front of the wall: the cameras agree on up, only the LED cloud is longer sideways.
+        var garland = Garland();
+        var stops = Enumerable.Range(0, 8).Select(i =>
+        {
+            var (sin, cos) = Math.SinCos((-50 + 100 * i / 7.0) * Math.PI / 180);
+            var cam = SimCamera.LookAt(new Vector3((float)(3.5 * sin), 1.2f + 0.1f * (i % 3), (float)(-3.5 * cos)), new Vector3(0, 1.6f, 0), 1000, 1280, 720);
+            return SyntheticObservations.Observe(garland, cam, 0.5, seed: 100 + i);
+        }).ToList();
+
+        var r = Reconstructor.Solve(stops, new ReconstructionOptions(InitialFovDegrees: 60));
+
+        Assert.True(r.Success, r.Error);
+        var ids = r.Points.Keys.Order().ToArray();
+        Vector3 Mean(IEnumerable<int> part) => part.Aggregate(Vector3.Zero, (a, id) => a + r.Points[id].Position) / part.Count();
+        var along = Vector3.Normalize(Mean(ids.Where(id => id >= 150)) - Mean(ids.Where(id => id < 50))); // left end → right end
+        output.WriteLine($"garland direction {along}, warning: {r.Warning}");
+        Assert.InRange(along.Y, -0.1f, 0.1f); // still lying across, not stood on end
+        // The sagging middle is still below the ends.
+        Assert.True(Mean(ids.Where(id => id is >= 80 and < 120)).Y < Mean(ids.Where(id => id is < 20 or >= 180)).Y);
+        Assert.Contains("sideways", r.Warning);
+    }
+
+    [Fact]
+    public void UpsideDownCameras_TreeStaysAsScanned_WithWarning()
+    {
+        // Every photo upside down: the cameras agree, the long axis fits, only the narrow end points the wrong way.
+        var r = Reconstructor.Solve(Stops(c => Rolled(c, 180)), new ReconstructionOptions(InitialFovDegrees: 60));
+
+        Assert.True(r.Success, r.Error);
+        Assert.True(r.Points[r.Points.Keys.Max()].Position.Y < r.Points[r.Points.Keys.Min()].Position.Y); // tip below base, as photographed
+        Assert.Contains("upside down", r.Warning);
     }
 }

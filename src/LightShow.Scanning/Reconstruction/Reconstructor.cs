@@ -41,8 +41,10 @@ public sealed record ReconstructionResult(bool Success, string? Error, IReadOnly
 /// focal length (and radial k1) shared by all stops.
 /// <para>
 /// Which way is up comes from the photos: they should be taken upright (image-down = toward the floor). If they
-/// are not, and the LEDs form something clearly taller than wide, its long axis is used instead and the result
-/// carries a <see cref="ReconstructionResult.Warning"/>.
+/// do not agree with each other (phone turned every which way), and the LEDs form something clearly longer one way
+/// than the others, its long axis is used instead and the result carries a <see cref="ReconstructionResult.Warning"/>.
+/// Photos that agree are believed even when the LEDs are longer sideways (a garland) or narrower at the bottom: the
+/// result then only carries a warning.
 /// </para>
 /// </summary>
 public static class Reconstructor
@@ -52,7 +54,7 @@ public static class Reconstructor
     /// <summary>Epipolar inlier bounds tried in turn: tight first, loose for a poor focal guess or lens distortion.</summary>
     private static readonly double[] EpipolarInlierPx = [3, 8];
     private const double MinNewPointAngleDeg = 2, MinPointAngleDeg = 1;
-    /// <summary>The cameras' idea of "up" is dropped for the LED cloud's long axis when the two differ by more than this.</summary>
+    /// <summary>The cameras' idea of "up" is warned about when it differs from the LED cloud's long axis by more than this.</summary>
     private const double MaxUpDisagreementDeg = 30;
 
     /// <summary>Never throws for bad observations: failures come back as <c>Success == false</c> with an <c>Error</c>.</summary>
@@ -318,13 +320,20 @@ public static class Reconstructor
         if (LongAxis(solid) is { } tree)
         {
             var along = up.Dot(tree.Axis);
-            if (!camerasAgree || Math.Abs(along) < Math.Cos(MaxUpDisagreementDeg * Math.PI / 180))
+            if (!camerasAgree)
             {
-                // Which end is up: what the cameras say if they say anything clear, else the narrow end.
-                up = tree.Axis * (camerasAgree && Math.Abs(along) > 0.5 ? Math.Sign(along) : tree.NarrowEnd);
+                // The cameras say nothing clear, so the narrow end (the tip of a tree) is taken as the top.
+                up = tree.Axis * tree.NarrowEnd;
                 warning = "The photos do not look upright (phone held sideways?), so the tree's long axis was taken as vertical. " +
                           "Check that the tree is not lying down or upside down; hold the phone upright when scanning.";
             }
+            // Cameras that agree are believed: a garland or a fence is longer sideways, and an icicle is narrow at the bottom.
+            else if (Math.Abs(along) < Math.Cos(MaxUpDisagreementDeg * Math.PI / 180))
+                warning = "The LEDs are spread out sideways rather than upward. If this is a tree, the photos were probably taken " +
+                          "with the phone turned sideways: hold it upright and scan again.";
+            else if (Math.Sign(along) != tree.NarrowEnd)
+                warning = "The LEDs get narrower toward the bottom. If this is a tree, the photos were probably taken upside down: " +
+                          "hold the phone upright and scan again.";
         }
         else if (!camerasAgree)
             warning = "The photos do not agree on which way is up, so the result may be tilted. Hold the phone upright when scanning.";
