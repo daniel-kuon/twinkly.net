@@ -21,6 +21,13 @@ public enum ScanMode { Tree3D, Wall2D }
 
 public sealed record DeviceInfo(string Id, string Driver, string Address, string Name, int PixelCount, ColorFormat Format);
 
+/// <summary>Camera facts found by the scan, kept so later stops (e.g. a verification stop) can be checked against the
+/// stored positions. Only valid for images of the same size taken with the same lens.</summary>
+/// <param name="FocalPixels">Focal length in pixels.</param>
+/// <param name="K1">Radial lens distortion: pixel = FocalPixels · (1 + K1·r²) · (x, y), r² = x² + y² in normalized image coordinates.</param>
+/// <param name="StopCount">Camera stops the positions were computed from.</param>
+public sealed record ScanCalibration(double FocalPixels, double K1, int ImageWidth, int ImageHeight, int StopCount);
+
 public sealed class Installation
 {
     /// <summary>File format version, for migrating files saved by older releases. Files without it count as 1.</summary>
@@ -30,6 +37,8 @@ public sealed class Installation
     public List<Led> Leds = [];
     public ScanMode Mode;
     public float Height = 2.0f;
+    /// <summary>Null until scanned in 3D (wall mode has no camera model).</summary>
+    public ScanCalibration? Calibration;
 
     /// <summary>All LEDs of all devices in chain order, at the origin, marked <see cref="LedStatus.Uncertain"/>.</summary>
     public static Installation CreateUnscanned(IEnumerable<DeviceInfo> devices)

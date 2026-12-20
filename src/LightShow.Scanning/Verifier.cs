@@ -19,8 +19,10 @@ public static class Verifier
     /// <para>
     /// <paramref name="leds"/> must be in chain order (scan id = index, as from <see cref="LedAssessor.Assess"/>),
     /// positions in the installation frame. <paramref name="focalPixels"/> is the focal length of the scan
-    /// (<see cref="ReconstructionResult.FocalPixels"/>), valid for a stop of the same resolution; the principal
-    /// point is the image center. Interpolated LEDs are checked but do not take part in the pose. LEDs with
+    /// (<see cref="ReconstructionResult.FocalPixels"/>) and <paramref name="k1"/> its radial lens distortion
+    /// (<see cref="ReconstructionResult.K1"/>; without it, LEDs near the image corners of a wide-angle phone are
+    /// reported although they did not move), both valid for a stop of the same resolution; the principal
+    /// point is the image center. Both are kept in <see cref="Installation.Calibration"/>. Interpolated LEDs are checked but do not take part in the pose. LEDs with
     /// <see cref="Led.Confidence"/> 0 that are not <see cref="LedStatus.Manual"/> have no position at all
     /// (origin placeholders) and are skipped entirely.
     /// </para>
@@ -30,9 +32,13 @@ public static class Verifier
     /// "nothing found", which includes "could not check"; a caller that needs the difference should require
     /// a minimum number of observations up front.
     /// </para>
+    /// <para>
+    /// Not available in wall mode: a <see cref="Reconstructor.Solve2D"/> result has no camera model
+    /// (<see cref="ReconstructionResult.FocalPixels"/> is 0), and a focal length of 0 gives an empty list.
+    /// </para>
     /// <para>LEDs the stop did not see are never reported: on a tree, not being seen is normal (occlusion).</para>
     /// </summary>
-    public static IReadOnlyList<VerificationIssue> Verify(StopObservations stop, IReadOnlyList<Led> leds, double focalPixels, double thresholdPx = 6)
+    public static IReadOnlyList<VerificationIssue> Verify(StopObservations stop, IReadOnlyList<Led> leds, double focalPixels, double thresholdPx = 6, double k1 = 0)
     {
         ArgumentNullException.ThrowIfNull(stop);
         ArgumentNullException.ThrowIfNull(leds);
@@ -45,9 +51,7 @@ public static class Verifier
             .ToDictionary(kv => kv.Key, kv => (U: kv.Value.Pixel.X - cx, V: kv.Value.Pixel.Y - cy));
         static V3 World(Led l) => new(l.Position.X, l.Position.Y, l.Position.Z);
 
-        // ponytail: no radial distortion (k1 = 0) — ReconstructionResult does not expose it. Add it there and
-        // set scene.K1 here if wide-angle phones produce false positives near the image corners.
-        var scene = new Scene([obs], focalPixels);
+        var scene = new Scene([obs], focalPixels) { K1 = double.IsFinite(k1) ? k1 : 0 };
         foreach (var id in obs.Keys)
             if (leds[id].Status != LedStatus.Interpolated) scene.Points[id] = World(leds[id]);
         try

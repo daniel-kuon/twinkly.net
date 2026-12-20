@@ -79,3 +79,28 @@ public class InstallationTests
         }
     }
 }
+
+public class CalibrationStoreTests
+{
+    [Fact]
+    public void Calibration_RoundTrips_AndIsOptional()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
+        try
+        {
+            var inst = new Installation { Calibration = new ScanCalibration(987.5, -0.03, 1280, 720, 8) };
+            InstallationStore.Save(inst, path);
+            Assert.Equal(inst.Calibration, InstallationStore.Load(path).Calibration);
+
+            InstallationStore.Save(new Installation(), path);
+            Assert.Null(InstallationStore.Load(path).Calibration);
+
+            File.WriteAllText(path, "{ \"Height\": 1.25 }"); // saved before calibrations existed
+            Assert.Null(InstallationStore.Load(path).Calibration);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

@@ -25,12 +25,25 @@ public sealed record PointEstimate(Vector3 Position, int Observations, double Re
 /// <param name="FocalPixels">Estimated shared focal length in pixels.</param>
 /// <param name="RmsReprojectionError">RMS reprojection error over all used observations, in pixels.</param>
 public sealed record ReconstructionResult(bool Success, string? Error, IReadOnlyDictionary<int, PointEstimate> Points,
-    IReadOnlyList<CameraPose?> Cameras, double FocalPixels, double RmsReprojectionError);
+    IReadOnlyList<CameraPose?> Cameras, double FocalPixels, double RmsReprojectionError)
+{
+    /// <summary>Estimated radial lens distortion shared by all stops: pixel = FocalPixels · (1 + K1·r²) · (x, y) with
+    /// r² = x² + y² in normalized image coordinates. 0 for wall mode and when fewer than three stops were posed.</summary>
+    public double K1 { get; init; }
+
+    /// <summary>Something the user should know about a successful result (e.g. the up direction had to be guessed), else null.</summary>
+    public string? Warning { get; init; }
+}
 
 /// <summary>
 /// Structure from motion with known correspondences (LED ids): finds LED positions and stop poses from
 /// per-stop pixel observations. Pinhole model with the principal point at the image center and one
 /// focal length (and radial k1) shared by all stops.
+/// <para>
+/// Which way is up comes from the photos: they should be taken upright (image-down = toward the floor). If they
+/// are not, and the LEDs form something clearly taller than wide, its long axis is used instead and the result
+/// carries a <see cref="ReconstructionResult.Warning"/>.
+/// </para>
 /// </summary>
 public static class Reconstructor
 {
@@ -39,6 +52,8 @@ public static class Reconstructor
     /// <summary>Epipolar inlier bounds tried in turn: tight first, loose for a poor focal guess or lens distortion.</summary>
     private static readonly double[] EpipolarInlierPx = [3, 8];
     private const double MinNewPointAngleDeg = 2, MinPointAngleDeg = 1;
+    /// <summary>The cameras' idea of "up" is dropped for the LED cloud's long axis when the two differ by more than this.</summary>
+    private const double MaxUpDisagreementDeg = 30;
 
     /// <summary>Never throws for bad observations: failures come back as <c>Success == false</c> with an <c>Error</c>.</summary>
     public static ReconstructionResult Solve(IReadOnlyList<StopObservations> stops, ReconstructionOptions o)
@@ -222,6 +237,43 @@ public static class Reconstructor
         return angles.Length == 0 ? 0 : angles[angles.Length / 2];
     }
 
+    /// <summary>
+    /// The direction in which the LED cloud is longest (largest-variance axis), if it is clearly longer that way than
+    /// any other (twice the variance): a squat bush has no such axis. <c>NarrowEnd</c> is +1 when the cloud gets
+    /// narrower toward +Axis (the tip of a tree), else −1.
+    /// </summary>
+    private static (V3 Axis, int NarrowEnd)? LongAxis(V3[] points)
+    {
+        var mean = points.Aggregate(default(V3), (sum, p) => sum + p) * (1.0 / points.Length);
+        var cov = MathNet.Numerics.LinearAlgebra.Matrix<double>.Build.Dense(3, 3);
+        foreach (var p in points)
+        {
+            var d = p - mean;
+            double[] v = [d.X, d.Y, d.Z];
+            for (var i = 0; i < 3; i++)
+                for (var j = 0; j < 3; j++)
+                    cov[i, j] += v[i] * v[j];
+        }
+        var evd = cov.Evd(MathNet.Numerics.LinearAlgebra.Symmetricity.Symmetric); // eigenvalues ascending
+        if (!(evd.EigenValues[2].Real > 2 * evd.EigenValues[1].Real)) return null;
+        var e = evd.EigenVectors.Column(2);
+        var axis = new V3(e[0], e[1], e[2]).Normalized;
+        if (!axis.IsFinite) return null;
+
+        // Mean distance from the axis, below and above the middle.
+        double low = 0, high = 0;
+        int lowCount = 0, highCount = 0;
+        foreach (var p in points)
+        {
+            var d = p - mean;
+            var along = d.Dot(axis);
+            var off = (d - axis * along).Length;
+            if (along < 0) { low += off; lowCount++; }
+            else { high += off; highCount++; }
+        }
+        return (axis, low / Math.Max(lowCount, 1) >= high / Math.Max(highCount, 1) ? 1 : -1);
+    }
+
     private static ReconstructionResult BuildResult(Scene scene, float treeHeight)
     {
         var n = scene.Cams.Length;
@@ -248,20 +300,39 @@ public static class Reconstructor
         if (!(MedianAngleDeg(scene) > MinPairParallaxDeg))
             return Fail(n, $"The stops are too close together (less than {MinPairParallaxDeg}° of parallax). Move further around the tree between stops.");
 
-        // Up = opposite of the average image-down direction of the cameras (people hold phones upright).
+        // Well-constrained points only, so one stray LED cannot skew axis, origin and scale.
+        var residuals = stats.Values.Select(s => s.Residual).Order().ToArray();
+        var maxResidual = Math.Max(2, 3 * residuals[residuals.Length / 2]);
+        var solid = stats.Values.Where(s => s.Angle >= MinNewPointAngleDeg && s.Residual <= maxResidual).Select(s => s.P).ToArray();
+        if (solid.Length < Pnp.MinPoints) solid = stats.Values.Select(s => s.P).ToArray();
+
+        // Up = opposite of the average image-down direction of the cameras (people hold phones upright) …
         var down = posed.Aggregate(default(V3), (sum, c) => sum + new V3(scene.Cams[c]!.R[1], scene.Cams[c]!.R[4], scene.Cams[c]!.R[7]));
         if (!(down.Length > 1e-9)) return Fail(n, "Cannot determine the up direction from the camera orientations.");
         var up = -down.Normalized;
+        var camerasAgree = down.Length / posed.Length > 0.5; // phones turned sideways while walking around point every which way
+        string? warning = null;
+        // … cross-checked against the LEDs themselves: a tree is taller than wide, so its long axis is the vertical.
+        if (LongAxis(solid) is { } tree)
+        {
+            var along = up.Dot(tree.Axis);
+            if (!camerasAgree || Math.Abs(along) < Math.Cos(MaxUpDisagreementDeg * Math.PI / 180))
+            {
+                // Which end is up: what the cameras say if they say anything clear, else the narrow end.
+                up = tree.Axis * (camerasAgree && Math.Abs(along) > 0.5 ? Math.Sign(along) : tree.NarrowEnd);
+                warning = "The photos do not look upright (phone held sideways?), so the tree's long axis was taken as vertical. " +
+                          "Check that the tree is not lying down or upside down; hold the phone upright when scanning.";
+            }
+        }
+        else if (!camerasAgree)
+            warning = "The photos do not agree on which way is up, so the result may be tilted. Hold the phone upright when scanning.";
+
         var axis = up.Cross(new V3(0, 1, 0));
         var toYUp = axis.Length > 1e-12
             ? M3.Exp(axis.Normalized * Math.Atan2(axis.Length, up.Y))
             : up.Y > 0 ? M3.Identity : M3.Exp(new V3(Math.PI, 0, 0));
 
-        // Extent from well-constrained points only, so one stray LED cannot skew origin and scale.
-        var residuals = stats.Values.Select(s => s.Residual).Order().ToArray();
-        var maxResidual = Math.Max(2, 3 * residuals[residuals.Length / 2]);
-        var good = stats.Values.Where(s => s.Angle >= MinNewPointAngleDeg && s.Residual <= maxResidual).Select(s => M3.Apply(toYUp, s.P)).ToArray();
-        if (good.Length < Pnp.MinPoints) good = stats.Values.Select(s => M3.Apply(toYUp, s.P)).ToArray();
+        var good = solid.Select(p => M3.Apply(toYUp, p)).ToArray();
         double minY = good.Min(p => p.Y), maxY = good.Max(p => p.Y);
         var scale = treeHeight / (maxY - minY);
         if (!double.IsFinite(scale)) return Fail(n, "The reconstructed LEDs have no vertical extent.");
@@ -277,7 +348,7 @@ public static class Reconstructor
                      && points.Values.All(p => float.IsFinite(p.Position.X + p.Position.Y + p.Position.Z))
                      && cameras.All(c => c is null || float.IsFinite(c.Position.X + c.Position.Y + c.Position.Z + c.Rotation.X + c.Rotation.Y + c.Rotation.Z + c.Rotation.W));
         return finite
-            ? new ReconstructionResult(true, null, points, cameras, scene.F, rms)
+            ? new ReconstructionResult(true, null, points, cameras, scene.F, rms) { K1 = scene.K1, Warning = warning }
             : Fail(n, "Reconstruction diverged (non-finite result).");
     }
 }
