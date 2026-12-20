@@ -23,30 +23,41 @@ public class HardwareTests
     public async Task Hardware_Connect()
     {
         await using var device = await ConnectAsync();
-
-        Log($"{device.Name} id={device.Id} pixels={device.PixelCount} format={device.ColorFormat} {device.Capabilities}");
-        Assert.Matches("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", device.Id);
-        Assert.True(device.PixelCount > 0);
-        Assert.True(device.Capabilities.MovieCapacityFrames > 0);
-        await device.SetOffAsync(Ct);
+        try
+        {
+            Log($"{device.Name} id={device.Id} pixels={device.PixelCount} format={device.ColorFormat} {device.Capabilities}");
+            Assert.Matches("^([0-9a-f]{2}:){5}[0-9a-f]{2}$", device.Id);
+            Assert.True(device.PixelCount > 0);
+            Assert.True(device.Capabilities.MovieCapacityFrames > 0);
+        }
+        finally
+        {
+            await device.SetOffAsync(CancellationToken.None); // also after a failure or cancellation
+        }
     }
 
     [Fact]
     public async Task Hardware_SendFrames()
     {
         await using var device = await ConnectAsync();
-        device.MinFrameInterval = TimeSpan.FromMilliseconds(100);
-        var red = Enumerable.Repeat(new Rgb(1f, 0f, 0f), device.PixelCount).ToArray();
-        var white = Enumerable.Repeat(Rgb.White, device.PixelCount).ToArray();
+        try
+        {
+            device.MinFrameInterval = TimeSpan.FromMilliseconds(100);
+            var red = Enumerable.Repeat(new Rgb(1f, 0f, 0f), device.PixelCount).ToArray();
+            var white = Enumerable.Repeat(Rgb.White, device.PixelCount).ToArray();
 
-        var clock = Stopwatch.StartNew();
-        int sent = 0;
-        while (clock.Elapsed < TimeSpan.FromSeconds(2))
-            await device.SendFrameAsync(((sent++ / 5) & 1) == 0 ? red : white, Ct); // swap every 0.5 s
+            var clock = Stopwatch.StartNew();
+            int sent = 0;
+            while (clock.Elapsed < TimeSpan.FromSeconds(2))
+                await device.SendFrameAsync(((sent++ / 5) & 1) == 0 ? red : white, Ct); // swap every 0.5 s
 
-        Log($"Sent {sent} frames in {clock.ElapsedMilliseconds} ms, alternating red/white every 0.5 s.");
-        Assert.InRange(sent, 15, 22); // MinFrameInterval paces the loop to ~10 fps
-        await device.SetOffAsync(Ct);
+            Log($"Sent {sent} frames in {clock.ElapsedMilliseconds} ms, alternating red/white every 0.5 s.");
+            Assert.InRange(sent, 15, 22); // MinFrameInterval paces the loop to ~10 fps
+        }
+        finally
+        {
+            await device.SetOffAsync(CancellationToken.None); // also after a failure or cancellation
+        }
     }
 
     [Fact]
@@ -73,26 +84,32 @@ public class HardwareTests
     public async Task Hardware_AwwChannelProbe()
     {
         await using var device = await ConnectAsync();
-        int n = ColorEncoder.BytesPerLed(device.ColorFormat);
-        var frame = new byte[device.PixelCount * n];
-
-        for (int channel = 0; channel < 3; channel++)
+        try
         {
-            Array.Clear(frame);
-            for (int i = channel; i < frame.Length; i += n)
-                frame[i] = 255;
+            int n = ColorEncoder.BytesPerLed(device.ColorFormat);
+            var frame = new byte[device.PixelCount * n];
 
-            string assumed = device.ColorFormat == ColorFormat.Aww ? ColorEncoder.AwwOrder[channel].ToString() : $"{device.ColorFormat} byte {channel}";
-            Log($"{DateTime.Now:HH:mm:ss.fff} step {channel + 1}/3: byte{channel}=255, other bytes 0, for 1.5 s. Currently assumed to be: {assumed}");
-
-            var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromSeconds(1.5))
+            for (int channel = 0; channel < 3; channel++)
             {
-                await device.SendRawFrameAsync(frame, Ct);
-                await Task.Delay(100, Ct);
-            }
-        }
+                Array.Clear(frame);
+                for (int i = channel; i < frame.Length; i += n)
+                    frame[i] = 255;
 
-        await device.SetOffAsync(Ct);
+                string assumed = device.ColorFormat == ColorFormat.Aww ? ColorEncoder.AwwOrder[channel].ToString() : $"{device.ColorFormat} byte {channel}";
+                Log($"{DateTime.Now:HH:mm:ss.fff} step {channel + 1}/3: byte{channel}=255, other bytes 0, for 1.5 s. Currently assumed to be: {assumed}");
+
+                var clock = Stopwatch.StartNew();
+                while (clock.Elapsed < TimeSpan.FromSeconds(1.5))
+                {
+                    await device.SendRawFrameAsync(frame, Ct);
+                    await Task.Delay(100, Ct);
+                }
+            }
+
+        }
+        finally
+        {
+            await device.SetOffAsync(CancellationToken.None); // also after a failure or cancellation
+        }
     }
 }

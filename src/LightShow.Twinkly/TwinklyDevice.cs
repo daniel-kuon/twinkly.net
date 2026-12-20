@@ -23,6 +23,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     private readonly UdpClient _udp = new(AddressFamily.InterNetwork);
     private ProtocolProfile _profile = TwinklyProtocol.ForFirmware("");
     private byte[] _frameBytes = [];
+    private bool _connected;
     private bool _realtime;
     private long _lastFrameAt;
 
@@ -58,6 +59,9 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         _profile = TwinklyProtocol.ForFirmware(firmware.Version);
         _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
         _udp.Connect(_address, TwinklyUdp.Port);
+        _realtime = false; // a reconnect must switch to rt again
+        _lastFrameAt = 0;
+        _connected = true;
 
         log?.LogInformation("Connected to Twinkly {Name} ({Id}) at {Address}: {PixelCount} LEDs, {ColorFormat}, firmware {Firmware}",
             Name, Id, _address, PixelCount, ColorFormat, firmware.Version);
@@ -65,6 +69,8 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
     {
+        if (!_connected)
+            return Task.FromException(NotConnected());
         if (frame.Length != PixelCount)
             return Task.FromException(new ArgumentException($"Frame has {frame.Length} colors, device has {PixelCount} LEDs.", nameof(frame)));
 
@@ -76,6 +82,8 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     /// <summary>Sends one frame of already encoded wire bytes (PixelCount × bytes per LED).</summary>
     internal async Task SendRawFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct = default)
     {
+        if (!_connected)
+            throw NotConnected();
         if (frameBytes.Length != _frameBytes.Length)
             throw new ArgumentException($"Frame has {frameBytes.Length} bytes, device needs {_frameBytes.Length}.", nameof(frameBytes));
 
@@ -154,6 +162,8 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         _realtime = false;
         return _api.SetModeAsync(mode, ct);
     }
+
+    private InvalidOperationException NotConnected() => new($"Twinkly device at {_address} is not connected; call ConnectAsync first.");
 
     public ValueTask DisposeAsync()
     {

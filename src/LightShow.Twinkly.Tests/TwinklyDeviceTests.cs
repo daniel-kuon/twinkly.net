@@ -122,6 +122,17 @@ public class TwinklyDeviceTests
     }
 
     [Fact]
+    public async Task SendFrame_BeforeConnect_Throws()
+    {
+        var fake = new FakeTwinkly();
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => device.SendFrameAsync(new Rgb[400], TestContext.Current.CancellationToken));
+        Assert.Contains("not connected", e.Message);
+        Assert.Empty(fake.Requests);
+    }
+
+    [Fact]
     public void Discovery_ParsesReply()
     {
         byte[] reply = [63, 178, 168, 192, (byte)'O', (byte)'K', .. "Twinkly_DAEBBD"u8, 0];
