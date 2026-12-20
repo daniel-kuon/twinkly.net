@@ -48,6 +48,10 @@ public sealed class Installation
     public float Height = 2.0f;
     /// <summary>Null until scanned in 3D (wall mode has no camera model).</summary>
     public ScanCalibration? Calibration;
+    /// <summary>The devices changed since the positions were found, so they no longer describe the whole installation.
+    /// Whoever changes <see cref="Devices"/> sets it; a scan that completes successfully clears it. Files saved before
+    /// this existed read as false.</summary>
+    public bool NeedsRescan { get; set; }
 
     /// <summary>All LEDs of all devices in chain order, at the origin, marked <see cref="LedStatus.Uncertain"/>.</summary>
     public static Installation CreateUnscanned(IEnumerable<DeviceInfo> devices)

@@ -32,7 +32,12 @@ public sealed class DeviceGroupViewModel(InstallationItemViewModel owner, string
         set
         {
             string n = (value ?? "").Trim();
-            if (n != name && owner.RenameGroup(name, n)) name = n;
+            if (n != name && owner.RenameGroup(name, n))
+            {
+                name = n;
+                owner.SortGroups();
+            }
+
             OnPropertyChanged(); // also after a refused name, so the text box shows the kept one again
         }
     }
@@ -48,26 +53,38 @@ public sealed class DeviceGroupViewModel(InstallationItemViewModel owner, string
 public sealed partial class InstallationItemViewModel : ObservableObject
 {
     private readonly Workspace _workspace;
+    private readonly Action<string?>? _report;
 
-    public InstallationItemViewModel(Workspace workspace, string id, Installation installation, DeviceRegistry registry)
+    /// <param name="report">Told when a save fails (the message), and null once a later save went through.</param>
+    public InstallationItemViewModel(Workspace workspace, string id, Installation installation, DeviceRegistry registry, Action<string?>? report = null)
     {
         _workspace = workspace;
+        _report = report;
         Id = id;
         Installation = installation;
 
-        // A device that was renamed or got a new address in the registry is taken over; one that left the registry
-        // stays listed (after the registry ones) so it can still be removed here.
-        var known = registry.Devices.Concat(installation.Devices.Where(d => registry.Find(d.Id) == null)).ToList();
-        var member = installation.Devices.Select(d => d.Id).ToHashSet();
-        Devices = [.. known.Select(d => new DeviceChoice(d, member.Contains(d.Id), _ => ApplyDevices()))];
-        var current = known.Where(d => member.Contains(d.Id)).ToList();
-        if (!current.SequenceEqual(installation.Devices)) ApplyDevices();
+        // Members first, in the installation's own (chain) order, then the other registry devices. A member that was
+        // renamed or got a new address in the registry is taken over; one that left the registry stays listed so it
+        // can still be removed here.
+        var members = installation.Devices.Select(d => registry.Find(d.Id) ?? d).ToList();
+        var ids = members.Select(d => d.Id).ToHashSet();
+        Devices =
+        [
+            .. members.Select(d => new DeviceChoice(d, true, _ => ApplyDevices())),
+            .. registry.Devices.Where(d => !ids.Contains(d.Id)).Select(d => new DeviceChoice(d, false, _ => ApplyDevices())),
+        ];
+        // Written only if the registry really says something else about a member; just opening the screen writes nothing.
+        if (!members.SequenceEqual(installation.Devices)) ApplyDevices();
         RebuildGroups();
     }
 
     /// <summary>The file name (without extension) in the workspace's installations folder.</summary>
     public string Id { get; }
     public Installation Installation { get; }
+
+    /// <summary>The last save failed: what is shown here is newer than the file. The next change saves everything;
+    /// leaving the screen reads the file again.</summary>
+    [ObservableProperty] public partial bool Unsaved { get; private set; }
 
     /// <summary>Setting an empty name changes nothing.</summary>
     public string Name
@@ -90,20 +107,11 @@ public sealed partial class InstallationItemViewModel : ObservableObject
     public IReadOnlyList<DeviceChoice> Devices { get; }
     public ObservableCollection<DeviceGroupViewModel> Groups { get; } = [];
 
-    public ScanState ScanState
-    {
-        get
-        {
-            // An LED the scan placed has a confidence above zero; a hand-placed one is Manual.
-            int placed = Installation.Leds.Count(l => l.Confidence > 0 || l.Status == LedStatus.Manual);
-            if (placed == 0) return ScanState.Unscanned;
-            // ponytail: a wall-mode installation that only lost a device still reads "Scanned" (wall mode has no
-            // calibration to clear, and the rest is still right). A "needs rescan" flag in Installation would cover it.
-            return placed < Installation.Leds.Count || (Installation.Mode == ScanMode.Tree3D && Installation.Calibration == null)
-                ? ScanState.NeedsRescan
-                : ScanState.Scanned;
-        }
-    }
+    public ScanState ScanState =>
+        // An LED the scan placed has a confidence above zero; a hand-placed one is Manual.
+        !Installation.Leds.Any(l => l.Confidence > 0 || l.Status == LedStatus.Manual) ? ScanState.Unscanned
+        : Installation.NeedsRescan ? ScanState.NeedsRescan
+        : ScanState.Scanned;
 
     public string ScanStateText => ScanState switch
     {
@@ -139,6 +147,14 @@ public sealed partial class InstallationItemViewModel : ObservableObject
         return true;
     }
 
+    /// <summary>Puts the groups back in name order, moving them (not rebuilding: one of them is being edited).</summary>
+    internal void SortGroups()
+    {
+        var sorted = Groups.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        for (int i = 0; i < sorted.Count; i++)
+            if (Groups.IndexOf(sorted[i]) is var j && j != i) Groups.Move(j, i);
+    }
+
     internal void SetMember(string group, string deviceId, bool member)
     {
         var ids = Installation.DeviceGroups[group];
@@ -147,9 +163,9 @@ public sealed partial class InstallationItemViewModel : ObservableObject
         Save();
     }
 
-    /// <summary>Makes the installation consist of the ticked devices. LEDs of devices that stay keep their position;
-    /// new ones start unscanned; groups lose devices that left. A changed device set drops the camera calibration,
-    /// which is what marks the installation as needing a rescan.</summary>
+    /// <summary>Makes the installation consist of the ticked devices: members keep their order, newly ticked ones go
+    /// to the end. LEDs of devices that stay keep their position; new ones start unscanned; groups lose devices that
+    /// left. A changed device set drops the camera calibration and sets <see cref="Installation.NeedsRescan"/>.</summary>
     private void ApplyDevices()
     {
         var devices = Devices.Where(c => c.IsOn).Select(c => c.Device).ToList();
@@ -164,6 +180,7 @@ public sealed partial class InstallationItemViewModel : ObservableObject
                     .Select(r => old.GetValueOrDefault(r) ?? new Led { Ref = r, Status = LedStatus.Uncertain }),
             ];
             Installation.Calibration = null;
+            Installation.NeedsRescan = true;
             var ids = devices.Select(d => d.Id).ToHashSet();
             foreach (var group in Installation.DeviceGroups.Values) group.RemoveAll(id => !ids.Contains(id));
         }
@@ -181,15 +198,32 @@ public sealed partial class InstallationItemViewModel : ObservableObject
             Groups.Add(new DeviceGroupViewModel(this, name));
     }
 
-    private void Save() => _workspace.SaveInstallation(Id, Installation);
+    /// <summary>A failed save does not throw into the UI: it is reported and the installation marked <see cref="Unsaved"/>.</summary>
+    private void Save()
+    {
+        try { _workspace.SaveInstallation(Id, Installation); }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e))
+        {
+            Unsaved = true;
+            _report?.Invoke($"'{Installation.Name}' could not be saved; the change is lost when this screen is left unless a later change saves. {e.Message}");
+            return;
+        }
+
+        if (!Unsaved) return;
+        Unsaved = false;
+        _report?.Invoke(null);
+    }
 }
 
-/// <summary>The installations screen: named sets of registry devices, each with its own scan and device groups.</summary>
+/// <summary>The installations screen: named sets of registry devices, each with its own scan and device groups.
+/// Nothing here throws a file error into the UI; they end up in <see cref="Notice"/>.</summary>
 public sealed partial class InstallationsViewModel : PageViewModel
 {
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly Action? _openScan;
+    private DeviceRegistry _registry = new();
+    private List<string>? _loading; // collects the problems while Refresh runs
 
     /// <param name="openScan">Shows the scan screen; the installation to scan is <see cref="AppSettings.LastInstallationId"/>.</param>
     public InstallationsViewModel(Workspace workspace, AppSettings settings, Action? openScan = null) : base("Installations")
@@ -202,32 +236,41 @@ public sealed partial class InstallationsViewModel : PageViewModel
 
     public ObservableCollection<InstallationItemViewModel> Items { get; } = [];
 
-    /// <summary>Files that could not be read, or null.</summary>
+    /// <summary>What could not be read or saved, or null.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DuplicateCommand), nameof(DeleteCommand), nameof(OpenScanCommand))]
     public partial InstallationItemViewModel? Selected { get; set; }
 
-    /// <summary>Reads the installations and the device registry again (the devices screen may have changed it).</summary>
+    /// <summary>Reads the installations and the device registry again (the devices screen may have changed it).
+    /// Changes that could not be saved are dropped: afterwards the screen shows what is in the files.</summary>
     public void Refresh()
     {
         string? selected = Selected?.Id;
-        var registry = _workspace.LoadRegistry();
-        var problems = new List<string>();
-        Items.Clear();
-        foreach (string id in _workspace.InstallationIds())
+        var problems = _loading = [];
+        try
         {
-            try { Items.Add(new InstallationItemViewModel(_workspace, id, _workspace.LoadInstallation(id), registry)); }
-            catch (Exception e) when (e is InvalidDataException or IOException) { problems.Add($"'{id}' could not be read: {e.Message}"); }
+            Items.Clear();
+            // Without a readable registry the installations still show, with the devices they were saved with.
+            _registry = Read("The device list", _workspace.LoadRegistry) ?? new DeviceRegistry();
+            foreach (string id in Read("The installations folder", _workspace.InstallationIds) ?? [])
+                if (Read($"'{id}'", () => _workspace.LoadInstallation(id)) is { } installation)
+                    Items.Add(new InstallationItemViewModel(_workspace, id, installation, _registry, Report));
         }
+        finally { _loading = null; }
 
         Notice = problems.Count == 0 ? null : string.Join(Environment.NewLine, problems);
         Selected = Items.FirstOrDefault(i => i.Id == selected);
     }
 
     [RelayCommand]
-    private void Create() => Add(new Installation { Name = "New installation" });
+    private void Create()
+    {
+        string id = NewId();
+        var installation = new Installation { Name = "New installation" };
+        if (Try("The new installation could not be saved.", () => _workspace.SaveInstallation(id, installation))) Show(id, installation);
+    }
 
     /// <summary>A full copy (devices, LED positions, groups, calibration) under a new id.</summary>
     [RelayCommand(CanExecute = nameof(HasSelection))]
@@ -235,38 +278,73 @@ public sealed partial class InstallationsViewModel : PageViewModel
     {
         // Through the file, so the copy shares nothing with the original and nothing is forgotten.
         string id = NewId();
-        _workspace.SaveInstallation(id, Selected!.Installation);
-        var copy = _workspace.LoadInstallation(id);
-        copy.Name = Selected.Name + " copy";
-        Add(copy, id);
+        var source = Selected!.Installation;
+        string name = source.Name;
+        Installation? copy = null;
+        bool ok = Try("The copy could not be saved.", () =>
+        {
+            source.Name = name + " copy";
+            try { _workspace.SaveInstallation(id, source); }
+            finally { source.Name = name; }
+            copy = _workspace.LoadInstallation(id);
+        });
+        if (ok) Show(id, copy!);
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
     private void Delete()
     {
         var item = Selected!;
-        _workspace.DeleteInstallation(item.Id);
-        if (_settings.LastInstallationId == item.Id) _settings.LastInstallationId = null;
+        if (!Try($"'{item.Name}' could not be deleted.", () => _workspace.DeleteInstallation(item.Id))) return;
         Items.Remove(item);
         Selected = null;
+        if (_settings.LastInstallationId == item.Id) Try("The settings could not be saved.", () => _settings.LastInstallationId = null);
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
     private void OpenScan()
     {
-        _settings.LastInstallationId = Selected!.Id;
+        Try("The settings could not be saved.", () => _settings.LastInstallationId = Selected!.Id); // settings save on change
         _openScan?.Invoke();
     }
 
     private bool HasSelection => Selected != null;
 
-    private void Add(Installation installation, string? id = null)
+    private void Show(string id, Installation installation)
     {
-        id ??= NewId();
-        _workspace.SaveInstallation(id, installation);
-        var item = new InstallationItemViewModel(_workspace, id, installation, _workspace.LoadRegistry());
+        var item = new InstallationItemViewModel(_workspace, id, installation, _registry, Report);
         Items.Add(item);
         Selected = item;
+    }
+
+    /// <summary>The errors a file operation fails with for reasons outside the program (disk, rights, damaged file).</summary>
+    internal static bool IsFileError(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException;
+
+    private void Report(string? message)
+    {
+        if (_loading == null) Notice = message;
+        else if (message != null) _loading.Add(message);
+    }
+
+    private bool Try(string failure, Action action)
+    {
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception e) when (IsFileError(e))
+        {
+            Report($"{failure} {e.Message}");
+            return false;
+        }
+    }
+
+    private T? Read<T>(string what, Func<T> read) where T : class
+    {
+        T? result = null;
+        Try($"{what} could not be read.", () => result = read());
+        return result;
     }
 
     private static string NewId() => Guid.NewGuid().ToString("N");

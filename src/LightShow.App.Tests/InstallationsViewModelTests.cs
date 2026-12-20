@@ -151,6 +151,7 @@ public sealed class InstallationsViewModelTests : IDisposable
         Assert.All(saved.Leds, l => Assert.Equal("aa", l.Ref.DeviceId));
         Assert.Equal(new Vector3(1, 1, 0), saved.Leds[1].Position);
         Assert.Null(saved.Calibration);
+        Assert.True(saved.NeedsRescan);
         Assert.Equal(ScanState.NeedsRescan, Vm().Items.Single().ScanState); // survives a reload
     }
 
@@ -273,6 +274,205 @@ public sealed class InstallationsViewModelTests : IDisposable
 
         Assert.Equal("tree", vm.Selected?.Id);
         Assert.Equal(3, vm.Selected!.Devices.Count);
+    }
+
+    [Fact]
+    public void Removing_a_device_in_wall_mode_also_marks_needs_rescan()
+    {
+        var inst = Installation.CreateUnscanned([A, B]);
+        inst.Mode = ScanMode.Wall2D;
+        foreach (var led in inst.Leds) { led.Status = LedStatus.Measured; led.Confidence = 0.8f; }
+        _ws.SaveInstallation("wall", inst);
+        var item = Vm().Items.Single();
+        Assert.Equal(ScanState.Scanned, item.ScanState);
+
+        Toggle(item, "bb", false);
+
+        Assert.Equal(ScanState.NeedsRescan, item.ScanState);
+        Assert.True(_ws.LoadInstallation("wall").NeedsRescan);
+    }
+
+    [Fact]
+    public void Opening_the_screen_writes_nothing_and_keeps_the_installations_device_order()
+    {
+        SaveScanned("tree");
+        _ws.SaveRegistry(new DeviceRegistry { Devices = { B, A } }); // other order than the installation
+        string path = Path.Combine(_ws.InstallationsFolder, "tree.json");
+        byte[] before = File.ReadAllBytes(path);
+        var stamp = File.GetLastWriteTimeUtc(path);
+
+        var vm = Vm();
+        vm.Refresh();
+
+        Assert.Equal(["aa", "bb"], vm.Items.Single().Devices.Select(c => c.Device.Id));
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+        Assert.Equal([path], Directory.GetFiles(_ws.InstallationsFolder));
+    }
+
+    [Fact]
+    public void A_newly_ticked_device_goes_to_the_end_of_the_chain()
+    {
+        _ws.SaveInstallation("one", Installation.CreateUnscanned([B]));
+        var item = Vm().Items.Single();
+
+        Toggle(item, "aa", true); // first in the registry
+
+        Assert.Equal(["bb", "aa"], _ws.LoadInstallation("one").Devices.Select(d => d.Id));
+    }
+
+    [Fact]
+    public void Renaming_a_group_keeps_the_groups_sorted()
+    {
+        SaveScanned("tree");
+        var item = Vm().Items.Single();
+        var both = item.Groups[0];
+
+        both.Name = "zeta";
+
+        Assert.Equal(["right", "zeta"], item.Groups.Select(g => g.Name));
+        Assert.Same(both, item.Groups[1]);
+    }
+
+    /// <summary>Makes every write to the installations folder fail: a file stands where the folder was.</summary>
+    private void BreakFolder()
+    {
+        Directory.Delete(_ws.InstallationsFolder, true);
+        File.WriteAllText(_ws.InstallationsFolder, "");
+    }
+
+    private void RepairFolder()
+    {
+        File.Delete(_ws.InstallationsFolder);
+        Directory.CreateDirectory(_ws.InstallationsFolder);
+    }
+
+    [Fact]
+    public void A_failed_save_is_reported_marked_unsaved_and_the_next_change_saves_everything()
+    {
+        SaveScanned("tree");
+        var vm = Vm();
+        var item = vm.Items.Single();
+        BreakFolder();
+
+        item.Name = "Renamed";
+        Toggle(item, "bb", false);
+        item.AddGroupCommand.Execute(null);
+        item.Groups[0].Name = "all";
+        item.Groups[0].Members[0].IsOn = false;
+        item.RemoveGroupCommand.Execute(item.Groups[0]);
+
+        Assert.True(item.Unsaved);
+        Assert.Contains("could not be saved", vm.Notice);
+        Assert.Equal("Renamed", item.Name);
+
+        RepairFolder();
+        item.Name = "Renamed again";
+
+        Assert.False(item.Unsaved);
+        Assert.Null(vm.Notice);
+        var saved = _ws.LoadInstallation("tree");
+        Assert.Equal("Renamed again", saved.Name);
+        Assert.Equal(["aa"], saved.Devices.Select(d => d.Id));
+    }
+
+    [Fact]
+    public void Refresh_drops_changes_that_could_not_be_saved()
+    {
+        SaveScanned("tree");
+        var vm = Vm();
+        string path = Path.Combine(_ws.InstallationsFolder, "tree.json");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) // replacing an open file fails on Windows
+            vm.Items.Single().Name = "Renamed";
+        if (!vm.Items.Single().Unsaved) return; // a system that lets an open file be replaced
+
+        vm.Refresh();
+
+        Assert.Equal("Tree", vm.Items.Single().Name);
+        Assert.False(vm.Items.Single().Unsaved);
+        Assert.Null(vm.Notice);
+    }
+
+    [Fact]
+    public void Failed_create_and_duplicate_are_reported_and_add_nothing()
+    {
+        SaveScanned("tree");
+        var vm = Vm();
+        vm.Selected = vm.Items.Single();
+        BreakFolder();
+
+        vm.CreateCommand.Execute(null);
+        Assert.Contains("could not be saved", vm.Notice);
+        vm.DuplicateCommand.Execute(null);
+
+        Assert.Contains("copy could not be saved", vm.Notice);
+        Assert.Single(vm.Items);
+        Assert.Equal("Tree", vm.Selected!.Name); // the name borrowed for the copy is put back
+    }
+
+    [Fact]
+    public void A_failed_delete_is_reported_and_keeps_the_installation()
+    {
+        SaveScanned("tree");
+        _settings.LastInstallationId = "tree";
+        var vm = Vm();
+        vm.Selected = vm.Items.Single();
+        BreakFolder(); // on Windows deleting below a file is an error; elsewhere it may count as already gone
+
+        vm.DeleteCommand.Execute(null);
+
+        if (vm.Notice == null) return;
+        Assert.Contains("could not be deleted", vm.Notice);
+        Assert.Single(vm.Items);
+        Assert.Equal("tree", _settings.LastInstallationId);
+    }
+
+    [Fact]
+    public void A_settings_save_error_does_not_escape_delete_or_open_scan()
+    {
+        SaveScanned("tree");
+        _settings.PropertyChanged += (_, _) => throw new IOException("disk full");
+        int opened = 0;
+        var vm = Vm(() => opened++);
+        vm.Selected = vm.Items.Single();
+
+        vm.OpenScanCommand.Execute(null);
+        Assert.Equal(1, opened);
+        Assert.Contains("disk full", vm.Notice);
+
+        vm.DeleteCommand.Execute(null);
+        Assert.Empty(vm.Items);
+        Assert.Contains("disk full", vm.Notice);
+    }
+
+    [Theory]
+    [InlineData("{ nope")]
+    [InlineData("{\"Version\": 999}")]
+    public void A_damaged_device_list_is_reported_and_installations_keep_their_devices(string content)
+    {
+        SaveScanned("tree");
+        File.WriteAllText(_ws.DevicesPath, content);
+        byte[] before = File.ReadAllBytes(Path.Combine(_ws.InstallationsFolder, "tree.json"));
+
+        var vm = Vm();
+        vm.Refresh();
+
+        Assert.Contains("device list could not be read", vm.Notice);
+        var item = vm.Items.Single();
+        Assert.Equal(["aa", "bb"], item.Devices.Where(c => c.IsOn).Select(c => c.Device.Id));
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(_ws.InstallationsFolder, "tree.json")));
+    }
+
+    [Fact]
+    public void An_unreadable_installations_folder_is_reported_not_thrown()
+    {
+        var vm = Vm();
+        BreakFolder();
+
+        vm.Refresh();
+
+        Assert.Empty(vm.Items);
+        Assert.Contains("could not be read", vm.Notice);
     }
 
     [Fact]

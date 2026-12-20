@@ -58,6 +58,22 @@ public class InstallationTests
     }
 
     [Fact]
+    public void NeedsRescan_RoundTrips_AndIsFalseInOlderFiles()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
+        try
+        {
+            Assert.False(new Installation().NeedsRescan);
+            InstallationStore.Save(new Installation { NeedsRescan = true }, path);
+            Assert.True(InstallationStore.Load(path).NeedsRescan);
+
+            File.WriteAllText(path, "{\"Version\":1,\"Name\":\"old\",\"Devices\":[],\"Leds\":[]}");
+            Assert.False(InstallationStore.Load(path).NeedsRescan);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void Store_WritesVersionAndLeavesNoTempFile()
     {
         var path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
