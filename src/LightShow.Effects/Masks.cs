@@ -87,12 +87,12 @@ public enum DeviceCapability
 }
 
 // The device masks never fail on a device or group the installation does not have: those LEDs just get weight 0,
-// so a show made for one installation plays on another.
+// so a show made for one installation plays on another. A list that is null in an imported file counts as empty.
 
 /// <summary>All LEDs of the listed devices.</summary>
 public sealed record DeviceSetMask(IReadOnlyList<string> DeviceIds) : Mask
 {
-    public override float Weight(LedGeometry g, int i) => If(DeviceIds.Contains(g.Ref[i].DeviceId));
+    public override float Weight(LedGeometry g, int i) => If(DeviceIds?.Contains(g.Ref[i].DeviceId) == true);
 }
 
 /// <summary>LEDs of devices that have all of the <paramref name="Required"/> capabilities, e.g. real white LEDs.</summary>
@@ -114,7 +114,7 @@ public sealed record DeviceCapabilityMask(DeviceCapability Required) : Mask
 public sealed record DeviceGroupMask(string GroupName) : Mask
 {
     public override float Weight(LedGeometry g, int i) =>
-        If(g.DeviceGroups.TryGetValue(GroupName, out var ids) && ids.Contains(g.Ref[i].DeviceId));
+        If(GroupName != null && g.DeviceGroups.TryGetValue(GroupName, out var ids) && ids.Contains(g.Ref[i].DeviceId));
 }
 
 /// <summary>Where all of <paramref name="Masks"/> apply: the product of their weights (1 without masks).</summary>
@@ -123,7 +123,8 @@ public sealed record AllMask(IReadOnlyList<Mask> Masks) : Mask
     public override float Weight(LedGeometry g, int i)
     {
         float w = 1f;
-        foreach (var m in Masks) w *= m.Weight(g, i);
+        foreach (var m in Masks ?? [])
+            if (m != null) w *= m.Weight(g, i);
         return w;
     }
 }

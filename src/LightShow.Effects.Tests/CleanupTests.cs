@@ -151,3 +151,53 @@ public class BakeUnregisteredEffectTests
         Assert.Contains(nameof(HomeMadeEffect), e.Message);
     }
 }
+
+/// <summary>Files from elsewhere may say "null" where this program writes an empty list.</summary>
+public class ExplicitJsonNullTests
+{
+    private static readonly JsonSerializerOptions Fields = new() { IncludeFields = true };
+
+    private static Installation Install(string deviceGroupsJson) => JsonSerializer.Deserialize<Installation>($$"""
+        {
+          "Devices": [ { "Id": "a", "PixelCount": 2 }, { "Id": "b", "PixelCount": 2 } ],
+          "DeviceGroups": {{deviceGroupsJson}},
+          "Leds": [
+            { "Ref": { "DeviceId": "a", "LocalIndex": 0 }, "Position": { "X": 0, "Y": 0, "Z": 0 } },
+            { "Ref": { "DeviceId": "b", "LocalIndex": 0 }, "Position": { "X": 0, "Y": 1, "Z": 0 } }
+          ]
+        }
+        """, Fields)!;
+
+    private static float[] Weights(string maskJson, LedGeometry g)
+    {
+        var mask = JsonSerializer.Deserialize<Mask>(maskJson, EffectJson.Options)!;
+        return [.. Enumerable.Range(0, g.Count).Select(i => mask.Weight(g, i))];
+    }
+
+    [Fact]
+    public void Geometry_FromInstallationWithNullDeviceGroups_HasNoGroups()
+    {
+        var g = LedGeometry.From(Install("null"));
+        Assert.Empty(g.DeviceGroups);
+        Assert.Equal([0f, 0f], Weights("""{ "$type": "deviceGroup", "GroupName": "left" }""", g));
+    }
+
+    [Fact]
+    public void Geometry_FromInstallationWithNullGroupList_TreatsTheGroupAsEmpty()
+    {
+        var g = LedGeometry.From(Install("""{ "left": null, "right": ["b", null] }"""));
+        Assert.Empty(g.DeviceGroups["left"]);
+        Assert.Equal([0f, 0f], Weights("""{ "$type": "deviceGroup", "GroupName": "left" }""", g));
+        Assert.Equal([0f, 1f], Weights("""{ "$type": "deviceGroup", "GroupName": "right" }""", g));
+        Assert.Equal([0f, 0f], Weights("""{ "$type": "deviceGroup", "GroupName": null }""", g));
+    }
+
+    [Fact]
+    public void Masks_WithNullLists_CountAsEmpty()
+    {
+        var g = LedGeometry.From(Install("{}"));
+        Assert.Equal([0f, 0f], Weights("""{ "$type": "deviceSet", "DeviceIds": null }""", g)); // no devices: nothing
+        Assert.Equal([1f, 1f], Weights("""{ "$type": "all", "Masks": null }""", g));           // no masks: everything
+        Assert.Equal([0f, 1f], Weights("""{ "$type": "all", "Masks": [ null, { "$type": "deviceSet", "DeviceIds": ["b"] } ] }""", g));
+    }
+}

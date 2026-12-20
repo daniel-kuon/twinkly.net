@@ -139,7 +139,8 @@ public sealed class LedGeometry
         var leds = inst.Leds;
         var g = new LedGeometry(leds.Count)
         {
-            DeviceGroups = inst.DeviceGroups.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value.ToArray()),
+            // A file from elsewhere may say null for the groups or for one group's list: both count as empty.
+            DeviceGroups = (inst.DeviceGroups ?? []).ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)(kv.Value?.ToArray() ?? [])),
         };
         if (g.Count == 0) return g;
 
