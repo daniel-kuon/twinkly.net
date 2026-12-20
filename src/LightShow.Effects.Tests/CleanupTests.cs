@@ -126,3 +126,28 @@ public class GeometryThreadSafetyTests
         }
     }
 }
+
+public class BakeUnregisteredEffectTests
+{
+    /// <summary>Never registered with <see cref="EffectJson"/>.</summary>
+    private sealed class HomeMadeEffect : Effect
+    {
+        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) { }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Bake_UnregisteredEffect_ThrowsNamingTheType(bool elsewhereInTheShow)
+    {
+        var inst = Installation.CreateUnscanned([new DeviceInfo("a", "virtual", "", "A", 10, ColorFormat.Rgb)]);
+        var homeMade = Kit.Timeline(Kit.Track(0, Kit.Clip(new HomeMadeEffect())));
+        var show = new Show();
+        if (elsewhereInTheShow) show.Scenes.Add(new Scene { Layers = { new Layer { Content = new HomeMadeEffect() } } });
+        var t = elsewhereInTheShow ? Kit.Timeline(Kit.Track(0, Kit.Clip(Kit.Solid(Kit.Red)))) : homeMade;
+
+        var e = Assert.Throws<InvalidOperationException>(() =>
+            Baker.Render(new ShowRenderer(show, LedGeometry.From(inst)), t, 0, 1, 10, inst, 100));
+        Assert.Contains(nameof(HomeMadeEffect), e.Message);
+    }
+}

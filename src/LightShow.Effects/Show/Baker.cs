@@ -12,7 +12,8 @@ public static class Baker
     /// <param name="r">Supplies the show, the geometry and the seed. Must have been made for the geometry of <paramref name="inst"/>.</param>
     /// <param name="maxFramesSmallestDevice">Most frames the device with the least storage can hold.</param>
     /// <returns>Per device id: the frames, each with one color per pixel in local index order. Every device gets the same number of frames.</returns>
-    /// <exception cref="InvalidOperationException">The stretch needs more than <paramref name="maxFramesSmallestDevice"/> frames.</exception>
+    /// <exception cref="InvalidOperationException">The stretch needs more than <paramref name="maxFramesSmallestDevice"/> frames,
+    /// or the show or the timeline contains an effect type that was never registered with <see cref="EffectJson"/>.</exception>
     /// <exception cref="ArgumentException">An LED of <paramref name="inst"/> belongs to no device in <see cref="Installation.Devices"/>,
     /// or lies beyond that device's pixel count.</exception>
     public static IReadOnlyDictionary<string, IReadOnlyList<Rgb[]>> Render(
@@ -39,7 +40,15 @@ public static class Baker
                 $"{to - from:0.##} s at {fps:0.##} fps is {count} frames, but the smallest device holds only {maxFramesSmallestDevice}.");
 
         // Effects remember what they played (trails, particles, distance travelled), so the live objects are not touched.
+        // The copy is made through JSON, which only knows registered effect types.
         var options = ShowStore.Options;
+        var effects = r.Show.Timelines.Append(t).Concat(r.Show.Groups.Select(g => g.Content))
+            .SelectMany(timeline => timeline.Tracks).SelectMany(track => track.Clips).Select(clip => clip.Content)
+            .Concat(r.Show.Scenes.SelectMany(scene => scene.Layers).Select(layer => layer.Content));
+        if (effects.FirstOrDefault(e => e != null && !EffectJson.IsRegistered(e.GetType())) is { } unknown)
+            throw new InvalidOperationException(
+                $"Cannot bake: the show uses the effect type {unknown.GetType().Name}, which is not registered. " +
+                $"Call EffectJson.Register<{unknown.GetType().Name}>(\"a name\") once at startup.");
         var show = JsonSerializer.Deserialize<Show>(JsonSerializer.Serialize(r.Show, options), options)!;
         var timeline = JsonSerializer.Deserialize<Timeline>(JsonSerializer.Serialize(t, options), options)!;
         // Frames may be far apart at low fps; replaying after each jump would cost far more than stepping through.

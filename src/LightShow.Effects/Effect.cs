@@ -52,6 +52,11 @@ public static class EffectJson
         }
     }
 
+    internal static bool IsRegistered(Type effectType)
+    {
+        lock (Gate) return Types.ContainsKey(effectType);
+    }
+
     private static JsonSerializerOptions Build()
     {
         JsonDerivedType[] derived = [.. Types.Select(t => new JsonDerivedType(t.Key, t.Value))];
