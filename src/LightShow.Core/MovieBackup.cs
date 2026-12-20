@@ -21,8 +21,11 @@ public sealed record BackupReport(int Saved, int AlreadyPresent, int NotDownload
 /// <summary>
 /// Copies the movies stored on devices to a folder on the PC. Content-addressed and shared by all devices:
 /// <c>&lt;root&gt;/movies/&lt;hash&gt;.bin</c> (raw frames as the device gave them), <c>&lt;hash&gt;.json</c> (how to play them)
-/// and <c>&lt;root&gt;/index.json</c> (which device had which movie under which name). Not thread-safe; one
-/// instance per backup folder.
+/// and <c>&lt;root&gt;/index.json</c> (which device had which movie under which name).
+/// <para>Twinkly firmware cannot export stored movies, so <see cref="BackupAsync"/> finds nothing to save there. The app
+/// must call <see cref="RecordUploadAsync"/> with every movie before uploading it: that is the only copy the PC will ever get.</para>
+/// <para>One instance is not thread-safe, but several instances (also in several processes) may work on the same folder:
+/// each operation holds <c>&lt;root&gt;/.lock</c> and reads the index again before changing it.</para>
 /// </summary>
 /// <exception cref="InvalidDataException">The folder's <c>index.json</c> is damaged or was saved by a newer release.</exception>
 public sealed class MovieBackup(string backupRoot)
@@ -36,19 +39,22 @@ public sealed class MovieBackup(string backupRoot)
 
     private readonly string _movies = Path.Combine(backupRoot, "movies");
     private readonly string _indexPath = Path.Combine(backupRoot, "index.json");
+    private readonly string _lockPath = Path.Combine(backupRoot, ".lock");
     private readonly List<BackupEntry> _index = LoadIndex(Path.Combine(backupRoot, "index.json"));
 
-    /// <summary>Every (device, movie) seen so far, including movies that are no longer on the device.</summary>
+    /// <summary>Every (device, movie) seen so far, including movies that are no longer on the device. As of this
+    /// instance's last operation (or its creation); other instances' later changes are not in it.</summary>
     public IReadOnlyList<BackupEntry> Index => _index;
 
-    /// <summary>What makes two movies "the same version": lowercase hex SHA-256 over the raw frames followed by
-    /// <c>"fps|leds per frame|frame count|byte format"</c>. Name and id are not part of it, so a rename is not a new version.</summary>
+    /// <summary>What makes two movies "the same version": lowercase hex SHA-256 over the UTF-8 line
+    /// <c>"fps|leds per frame|frame count|byte format|byte count\n"</c> followed by the raw frames. The byte count frames
+    /// the two parts, so no byte can pass for the other part's. Name and id are not part of it, so a rename is not a new version.</summary>
     public static string Hash(DownloadedMovie m)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        sha.AppendData(m.RawFrames);
         sha.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture,
-            $"{m.Info.Fps}|{m.Info.LedsPerFrame}|{m.Info.FrameCount}|{m.Info.ByteFormat}")));
+            $"{m.Info.Fps}|{m.Info.LedsPerFrame}|{m.Info.FrameCount}|{m.Info.ByteFormat}|{m.RawFrames.Length}\n")));
+        sha.AppendData(m.RawFrames);
         return Convert.ToHexStringLower(sha.GetHashAndReset());
     }
 
@@ -56,8 +62,11 @@ public sealed class MovieBackup(string backupRoot)
     /// <see cref="BackupReport.Errors"/>; the others are still backed up.</summary>
     /// <remarks>Every movie is downloaded on every run: only its content tells whether it is already saved.</remarks>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled. What was saved until then stays saved.</exception>
+    /// <exception cref="IOException">Another backup kept the folder locked for too long.</exception>
+    /// <exception cref="InvalidDataException">The index was damaged since this instance was created.</exception>
     public async Task<BackupReport> BackupAsync(ILightDevice device, IMovieStorage storage, CancellationToken ct = default)
     {
+        using var folderLock = await LockAndReloadAsync(ct);
         int saved = 0, alreadyPresent = 0, notDownloadable = 0;
         var errors = new List<string>();
 
@@ -88,7 +97,7 @@ public sealed class MovieBackup(string backupRoot)
                     string hash = Hash(movie);
                     if (Store(movie, hash)) saved++;
                     else alreadyPresent++;
-                    Record(device, info, hash, onDevice);
+                    Record(device.Id, device.Name, info, hash, onDevice);
                     indexChanged = true;
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
@@ -99,11 +108,79 @@ public sealed class MovieBackup(string backupRoot)
         }
         finally
         {
+            // Must not throw: that would replace a cancellation, or lose the report of what was saved.
             if (indexChanged)
-                AtomicFile.WriteAllText(_indexPath, JsonSerializer.Serialize(new IndexFile(CurrentVersion, _index), Options));
+                try { SaveIndex(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add($"Could not save the backup index '{_indexPath}': {e.Message}");
+                }
         }
 
         return new BackupReport(saved, alreadyPresent, notDownloadable, errors);
+    }
+
+    /// <summary>Saves a movie the app is about to upload to <paramref name="device"/>. Call it BEFORE the upload: Twinkly
+    /// firmware cannot export a stored movie, so afterwards there is nothing to back up from. Content that is already in
+    /// the backup is not written again; a device that is already listed with this content keeps its entry.</summary>
+    /// <param name="movie">The frames as they are sent to the device. An empty <see cref="DeviceMovieInfo.MovieId"/>
+    /// (the device has not given one yet) is recorded as <c>"upload:" + hash</c>; the next <see cref="BackupAsync"/>
+    /// that finds the movie on the device replaces it with the real id.</param>
+    /// <returns>The movie's <see cref="Hash"/>.</returns>
+    /// <exception cref="IOException">The movie could not be saved, or another backup kept the folder locked for too long.</exception>
+    /// <exception cref="InvalidDataException">The index was damaged since this instance was created.</exception>
+    public async Task<string> RecordUploadAsync(DeviceInfo device, DownloadedMovie movie, CancellationToken ct = default)
+    {
+        using var folderLock = await LockAndReloadAsync(ct);
+        string hash = Hash(movie);
+        Store(movie, hash);
+        if (!_index.Exists(e => e.DeviceId == device.Id && e.Hash == hash))
+        {
+            var info = string.IsNullOrEmpty(movie.Info.MovieId) ? movie.Info with { MovieId = "upload:" + hash } : movie.Info;
+            Record(device.Id, device.Name, info, hash, []);
+            SaveIndex();
+        }
+        return hash;
+    }
+
+    private void SaveIndex() =>
+        AtomicFile.WriteAllText(_indexPath, JsonSerializer.Serialize(new IndexFile(CurrentVersion, _index), Options));
+
+    /// <summary>Takes the folder for this instance alone and reads the index as other instances left it.
+    /// Dispose the result to let the others in.</summary>
+    private async Task<IDisposable> LockAndReloadAsync(CancellationToken ct)
+    {
+        Directory.CreateDirectory(backupRoot);
+        var giveUp = DateTime.UtcNow.AddSeconds(5);
+        FileStream folderLock;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                folderLock = new FileStream(_lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (IOException e) when (DateTime.UtcNow >= giveUp)
+            {
+                throw new IOException($"The movie backup folder '{backupRoot}' is in use by another backup ('{_lockPath}' stayed locked for 5 seconds). Try again when it has finished.", e);
+            }
+            catch (IOException) { }
+            await Task.Delay(50, ct);
+        }
+
+        try
+        {
+            var index = LoadIndex(_indexPath);
+            _index.Clear();
+            _index.AddRange(index);
+        }
+        catch
+        {
+            folderLock.Dispose();
+            throw;
+        }
+        return folderLock;
     }
 
     /// <summary>Writes the movie unless an intact copy is there. A stored copy that no longer hashes to its name is replaced.</summary>
@@ -136,25 +213,25 @@ public sealed class MovieBackup(string backupRoot)
         return write;
     }
 
-    private void Record(ILightDevice device, DeviceMovieInfo info, string hash, HashSet<string> onDevice)
+    private void Record(string deviceId, string deviceName, DeviceMovieInfo info, string hash, HashSet<string> onDevice)
     {
         var now = DateTimeOffset.UtcNow;
         // The same movie as last time, or the same content whose old id is gone from the device (stored again under
         // another id). Same content under two ids that both exist are two movies and get an entry each.
-        int i = _index.FindIndex(e => e.DeviceId == device.Id && e.Hash == hash && e.MovieId == info.MovieId);
+        int i = _index.FindIndex(e => e.DeviceId == deviceId && e.Hash == hash && e.MovieId == info.MovieId);
         if (i < 0)
-            i = _index.FindIndex(e => e.DeviceId == device.Id && e.Hash == hash && !onDevice.Contains(e.MovieId));
+            i = _index.FindIndex(e => e.DeviceId == deviceId && e.Hash == hash && !onDevice.Contains(e.MovieId));
 
         if (i < 0)
         {
-            _index.Add(new BackupEntry(hash, device.Id, device.Name, info.Name, info.MovieId, now, now));
+            _index.Add(new BackupEntry(hash, deviceId, deviceName, info.Name, info.MovieId, now, now));
             return;
         }
 
         var old = _index[i];
         _index[i] = old with
         {
-            DeviceName = device.Name,
+            DeviceName = deviceName,
             MovieName = info.Name,
             MovieId = info.MovieId,
             LastSeen = now,

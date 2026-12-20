@@ -66,6 +66,130 @@ public class MovieBackupTests
     }
 
     [Fact]
+    public void Hash_ByteMovedBetweenFramesAndMetadata_Differs()
+    {
+        // Unframed, "frames then text" would read both as 01 02 '1' '5' '|' ...: the '1' is a frame byte in one and fps text in the other.
+        var a = new DownloadedMovie(Info with { Fps = 15 }, [1, 2]);
+        var b = new DownloadedMovie(Info with { Fps = 5 }, [1, 2, (byte)'1']);
+
+        Assert.NotEqual(MovieBackup.Hash(a), MovieBackup.Hash(b));
+    }
+
+    [Fact]
+    public void Hash_IsSha256OfMetadataLineThenFrames()
+    {
+        byte[] framed = [.. System.Text.Encoding.UTF8.GetBytes("15|2|2|rgb_raw|12\n"), .. Frames];
+
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(framed)), MovieBackup.Hash(new DownloadedMovie(Info, Frames)));
+    }
+
+    [Fact]
+    public Task RecordUpload_ThenBackupOfSameMovie_AlreadyPresent() => WithRoot(async root =>
+    {
+        await using var device = new VirtualDevice("tree", 2);
+        device.AddMovie("Snow", Movie(0.2f), 15);
+        var onDevice = (await device.DownloadMovieAsync("1", Ct))!;
+        var info = new DeviceInfo("tree", "virtual", "", "Tree", 2, ColorFormat.Rgb);
+        var backup = new MovieBackup(root);
+
+        // Before the upload the device has not given the movie an id yet.
+        string hash = await backup.RecordUploadAsync(info, onDevice with { Info = onDevice.Info with { MovieId = "" } }, Ct);
+
+        Assert.Equal(MovieBackup.Hash(onDevice), hash);
+        string bin = Assert.Single(BinFiles(root));
+        Assert.Equal(onDevice.RawFrames, File.ReadAllBytes(bin));
+        var uploaded = Assert.Single(new MovieBackup(root).Index);
+        Assert.Equal((hash, "tree", "Tree", "Snow", "upload:" + hash), (uploaded.Hash, uploaded.DeviceId, uploaded.DeviceName, uploaded.MovieName, uploaded.MovieId));
+
+        // Recording the same upload again writes nothing.
+        File.SetLastWriteTimeUtc(bin, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        string index = Path.Combine(root, "index.json");
+        File.SetLastWriteTimeUtc(index, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(hash, await backup.RecordUploadAsync(info, onDevice, Ct));
+        Assert.Equal(2020, File.GetLastWriteTimeUtc(bin).Year);
+        Assert.Equal(2020, File.GetLastWriteTimeUtc(index).Year);
+        Assert.Single(backup.Index);
+
+        var report = await backup.BackupAsync(device, device, Ct);
+
+        Assert.Equal(new BackupReport(0, 1, 0, []), report with { Errors = [] });
+        Assert.Empty(report.Errors);
+        Assert.Equal(2020, File.GetLastWriteTimeUtc(bin).Year);
+        // The sighting on the device takes over the upload's entry and gives it the real id.
+        var seen = Assert.Single(backup.Index);
+        Assert.Equal((hash, "1", uploaded.FirstSeen), (seen.Hash, seen.MovieId, seen.FirstSeen));
+    });
+
+    /// <summary>Downloads take a while, so two backups started together overlap.</summary>
+    private sealed class SlowStorage(IMovieStorage inner) : IMovieStorage
+    {
+        public Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default) => inner.ListMoviesAsync(ct);
+
+        public async Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default)
+        {
+            await Task.Delay(100, ct);
+            return await inner.DownloadMovieAsync(movieId, ct);
+        }
+    }
+
+    [Fact]
+    public Task Backup_TwoInstancesOnSameRootAtOnce_BothInIndex() => WithRoot(async root =>
+    {
+        await using var tree = TwoMovies();
+        await using var window = new VirtualDevice("window", 2);
+        window.AddMovie("Rain", Movie(0.4f), 12);
+        // Both loaded the (empty) index before either one runs: without the re-load under the lock the later save would drop the earlier one's entries.
+        var first = new MovieBackup(root);
+        var second = new MovieBackup(root);
+
+        var reports = await Task.WhenAll(
+            Task.Run(() => first.BackupAsync(tree, new SlowStorage(tree), Ct), Ct),
+            Task.Run(() => second.BackupAsync(window, new SlowStorage(window), Ct), Ct));
+
+        Assert.All(reports, r => Assert.Empty(r.Errors));
+        Assert.Equal([2, 1], reports.Select(r => r.Saved));
+        Assert.Equal(["Fire", "Rain", "Snow"], new MovieBackup(root).Index.Select(e => e.MovieName).Order());
+        Assert.Equal(3, BinFiles(root).Length);
+    });
+
+    [Fact]
+    public Task Backup_IndexCannotBeSaved_ReportedInErrors() => WithRoot(async root =>
+    {
+        await using var device = TwoMovies();
+        Directory.CreateDirectory(Path.Combine(root, "index.json")); // a folder is in the index's place: saving it fails
+
+        var report = await new MovieBackup(root).BackupAsync(device, device, Ct);
+
+        Assert.Equal(2, report.Saved); // the report survives
+        Assert.Contains("index", Assert.Single(report.Errors));
+        Assert.Equal(2, BinFiles(root).Length);
+    });
+
+    [Fact]
+    public Task Backup_CancelledAndIndexCannotBeSaved_ThrowsCancellation() => WithRoot(async root =>
+    {
+        await using var device = TwoMovies();
+        Directory.CreateDirectory(Path.Combine(root, "index.json"));
+        using var cts = new CancellationTokenSource();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new MovieBackup(root).BackupAsync(device, new CancellingStorage(device, cts), cts.Token));
+        Assert.Single(BinFiles(root)); // the first movie was stored, so the index save was attempted
+    });
+
+    /// <summary>Cancels after the first download.</summary>
+    private sealed class CancellingStorage(IMovieStorage inner, CancellationTokenSource cts) : IMovieStorage
+    {
+        public Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default) => inner.ListMoviesAsync(ct);
+
+        public async Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default)
+        {
+            var movie = await inner.DownloadMovieAsync(movieId, ct);
+            cts.Cancel();
+            return movie;
+        }
+    }
+
+    [Fact]
     public Task Backup_SecondRun_AlreadyPresent() => WithRoot(async root =>
     {
         await using var device = TwoMovies();

@@ -96,7 +96,7 @@ public static class MusicAnalysisStore
     {
         MusicAnalysis? a;
         try { a = JsonSerializer.Deserialize<MusicAnalysis>(File.ReadAllText(path)); }
-        catch (JsonException e) { throw new InvalidDataException($"'{path}' is not a music analysis: {e.Message}", e); }
+        catch (Exception e) when (e is JsonException or NotSupportedException) { throw new InvalidDataException($"'{path}' is not a music analysis: {e.Message}", e); }
 
         if (a == null) throw new InvalidDataException($"'{path}' does not contain a music analysis.");
         if (a.Version != 1)
