@@ -13,8 +13,12 @@ public static class InstallationStore
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static void Save(Installation i, string path) =>
-        File.WriteAllText(path, JsonSerializer.Serialize(i, Options));
+    /// <summary>Writes a temporary file next to <paramref name="path"/> and swaps it in, so a crash mid-save cannot leave a half-written file.</summary>
+    public static void Save(Installation i, string path)
+    {
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(i, Options));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
 
     public static Installation Load(string path) =>
         JsonSerializer.Deserialize<Installation>(File.ReadAllText(path), Options)

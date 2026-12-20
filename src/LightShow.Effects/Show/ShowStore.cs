@@ -15,8 +15,12 @@ public static class ShowStore
         }
     }
 
-    public static void Save(Show s, string path) =>
-        File.WriteAllText(path, JsonSerializer.Serialize(s, new JsonSerializerOptions(Options) { WriteIndented = true }));
+    /// <summary>Writes a temporary file next to <paramref name="path"/> and swaps it in, so a crash mid-save cannot leave a half-written show.</summary>
+    public static void Save(Show s, string path)
+    {
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(s, new JsonSerializerOptions(Options) { WriteIndented = true }));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
 
     public static Show Load(string path) =>
         JsonSerializer.Deserialize<Show>(File.ReadAllText(path), Options)

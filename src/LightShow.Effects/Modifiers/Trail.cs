@@ -21,8 +21,12 @@ public sealed class Trail : Modifier
 
     protected override void Draw(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
-        for (int i = 0; i < output.Length; i++)
-            output[i] = Fx.Px(i < _glow.Length ? Max(below[i], _glow[i]) : below[i], 1f);
+        // Only LEDs the glow brightens are touched; the rest stay transparent.
+        for (int i = 0; i < Math.Min(output.Length, _glow.Length); i++)
+        {
+            var lit = Max(below[i], _glow[i]);
+            if (lit != below[i]) output[i] = Fx.Px(lit, 1f);
+        }
     }
 
     private static Rgb Max(Rgb a, Rgb b) => new(MathF.Max(a.R, b.R), MathF.Max(a.G, b.G), MathF.Max(a.B, b.B));

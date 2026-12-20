@@ -56,4 +56,26 @@ public class InstallationTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Store_WritesVersionAndLeavesNoTempFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, "old content that must be replaced");
+            InstallationStore.Save(new Installation(), path);
+            Assert.Contains("\"Version\": 1", File.ReadAllText(path));
+            Assert.False(File.Exists(path + ".tmp"));
+
+            File.WriteAllText(path, "{ \"Height\": 1.25 }"); // a file from before versions existed
+            var loaded = InstallationStore.Load(path);
+            Assert.Equal(1, loaded.Version);
+            Assert.Equal(1.25f, loaded.Height);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

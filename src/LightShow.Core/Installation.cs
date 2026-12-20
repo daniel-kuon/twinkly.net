@@ -23,6 +23,8 @@ public sealed record DeviceInfo(string Id, string Driver, string Address, string
 
 public sealed class Installation
 {
+    /// <summary>File format version, for migrating files saved by older releases. Files without it count as 1.</summary>
+    public int Version = 1;
     public List<DeviceInfo> Devices = [];
     /// <summary>Chain order: device by device, local index ascending.</summary>
     public List<Led> Leds = [];

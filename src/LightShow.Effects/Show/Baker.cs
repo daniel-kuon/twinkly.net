@@ -14,6 +14,10 @@ public static class Baker
     public static IReadOnlyDictionary<string, IReadOnlyList<Rgb[]>> Render(
         ShowRenderer r, Timeline t, double from, double to, double fps, Installation inst, int maxFramesSmallestDevice)
     {
+        if (r.Geometry.Count != inst.Leds.Count)
+            throw new ArgumentException(
+                $"The renderer was made for {r.Geometry.Count} LEDs, but the installation has {inst.Leds.Count}.", nameof(r));
+
         int count = Math.Max(0, (int)Math.Ceiling((to - from) * fps - 1e-6));
         if (count > maxFramesSmallestDevice)
             throw new InvalidOperationException(
@@ -21,8 +25,9 @@ public static class Baker
 
         var frames = inst.Devices.ToDictionary(d => d.Id, _ => new List<Rgb[]>(count));
         var frame = new Rgb[inst.Leds.Count];
-        var musicAt = r.MusicAt;
+        var (musicAt, stepThrough) = (r.MusicAt, r.StepThroughGaps);
         r.MusicAt = null;
+        r.StepThroughGaps = true; // frames may be far apart at low fps; replaying from the clip start for each would be quadratic
         try
         {
             for (int f = 0; f < count; f++)
@@ -35,7 +40,7 @@ public static class Baker
         }
         finally
         {
-            r.MusicAt = musicAt;
+            (r.MusicAt, r.StepThroughGaps) = (musicAt, stepThrough);
         }
         return frames.ToDictionary(d => d.Key, d => (IReadOnlyList<Rgb[]>)d.Value);
     }

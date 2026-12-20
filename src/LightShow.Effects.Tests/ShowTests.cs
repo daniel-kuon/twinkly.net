@@ -204,6 +204,39 @@ public class ShowTests
     }
 
     [Fact]
+    public void Group_DimOpaqueContent_ReplacesWhatIsBelow()
+    {
+        var grey = new Rgb(0.2f, 0.2f, 0.2f);
+        var show = ShowWithGroup(Kit.Solid(grey));
+        var t = Kit.Timeline(Kit.Track(0, Kit.Clip(Kit.Solid(Rgb.White))), Kit.Track(1, Kit.Clip(Copy())));
+        Kit.AssertClose([.. Enumerable.Repeat(grey, Line.Count)], new ShowRenderer(show, Line).At(t, 0.2, Line), 1e-6f);
+    }
+
+    [Fact]
+    public void Group_LeavesUnlitLedsTransparent()
+    {
+        static Sparkle Sparkle() => new Sparkle { Color = Kit.Green }.With(("density", 0.3f));
+        var g = CatalogTests.Cone();
+        var show = ShowWithGroup(Sparkle(), length: 5);
+        Rgb[] Over(Effect top) => new ShowRenderer(show, g).At(
+            Kit.Timeline(Kit.Track(0, Kit.Clip(Kit.Solid(Kit.Red))), Kit.Track(1, Kit.Clip(top))), 0.7, g);
+
+        var grouped = Over(Copy());
+        Assert.Contains(grouped, c => c == Kit.Red);     // unlit: what is below shows through
+        Assert.Contains(grouped, c => c.G > 0.3f);       // lit
+        Kit.AssertClose(Over(Sparkle()), grouped, 1e-5f); // grouping does not change the picture
+    }
+
+    [Fact]
+    public void Group_AdditiveContent_KeepsItsLight()
+    {
+        var show = ShowWithGroup(Kit.Solid(Kit.Red, 0.5f));
+        show.Groups[0].Content.Tracks[0].Blend = BlendMode.Add;
+        var t = Kit.Timeline(Kit.Track(0, Kit.Clip(Copy())));
+        Assert.All(new ShowRenderer(show, Line).At(t, 0.2, Line), c => Assert.Equal(0.5f, c.R, 1e-5f));
+    }
+
+    [Fact]
     public void Detach_IsIndependent()
     {
         var solid = Kit.Solid(Kit.Red);
@@ -214,6 +247,7 @@ public class ShowTests
         Assert.Equal(2, show.Groups.Count);
         Assert.NotEqual("g", detached.DefinitionId);
         Assert.Equal(detached.DefinitionId, show.Groups[1].Id);
+        Assert.Equal("Group copy", show.Groups[1].Name);
 
         solid.Color = Kit.Green; // edit the original definition
         var r = new ShowRenderer(show, Line);
@@ -284,7 +318,10 @@ public class ShowTests
         string path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
         try
         {
+            File.WriteAllText(path, "old content that must be replaced");
             ShowStore.Save(show, path);
+            Assert.Contains("\"Version\": 1", File.ReadAllText(path));
+            Assert.False(File.Exists(path + ".tmp"));
             var back = ShowStore.Load(path);
 
             Assert.Equal(JsonSerializer.Serialize(show, EffectJson.Options), JsonSerializer.Serialize(back, EffectJson.Options));
@@ -353,6 +390,50 @@ public class ShowTests
 
         Assert.All(baked["a"], f => Assert.All(f, c => Assert.Equal(Rgb.Black, c)));
         Assert.NotNull(r.MusicAt); // handed back as it was
+    }
+
+    [Fact]
+    public void Baker_LowFrameRate_MatchesPlayback()
+    {
+        var inst = TwoDevices();
+        var g = LedGeometry.From(inst);
+        static Timeline FlashWithTrail() => Kit.Timeline(
+            Kit.Track(0, Kit.Clip(Kit.Solid(Rgb.White), duration: 0.3)),
+            Kit.Track(1, Kit.Clip(new Trail().With(("decay", 0.5f)))));
+
+        var baked = Baker.Render(new ShowRenderer(new Show(), g), FlashWithTrail(), 0, 4, 1, inst, 3382);
+
+        var played = new ShowRenderer(new Show(), g).Play(FlashWithTrail(), 3, 60, g);
+        Assert.Equal(4, baked["a"].Count);
+        Assert.InRange(played[0].R, 0.1f, 0.2f); // 0.5 ^ 2.7 s
+        Assert.Equal(played[0], baked["a"][3][0]);
+        Assert.Equal(played[49], baked["b"][3][19]);
+    }
+
+    [Fact]
+    public void Baker_RejectsARendererForAnotherInstallation()
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            Baker.Render(new ShowRenderer(new Show(), Line), Kit.Timeline(), 0, 1, 15, TwoDevices(), 3382));
+        Assert.Contains("31", ex.Message);
+        Assert.Contains("50", ex.Message);
+    }
+
+    [Fact]
+    public void Store_LoadsFilesWithoutVersion()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, "{ \"Scenes\": [ { \"Name\": \"Old\" } ] }");
+            var show = ShowStore.Load(path);
+            Assert.Equal(1, show.Version);
+            Assert.Equal("Old", show.Scenes[0].Name);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

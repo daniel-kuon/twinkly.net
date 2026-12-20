@@ -5,6 +5,8 @@ namespace LightShow.Effects;
 /// <summary>Everything the user has made: the document that <see cref="ShowStore"/> saves.</summary>
 public sealed class Show
 {
+    /// <summary>File format version, for migrating shows saved by older releases. Files without it count as 1.</summary>
+    public int Version { get; set; } = 1;
     public List<Palette> Palettes { get; set; } = [];
     public List<GroupDefinition> Groups { get; set; } = [];
     public List<Scene> Scenes { get; set; } = [];
@@ -19,6 +21,7 @@ public sealed class Show
         var options = ShowStore.Options;
         var clone = JsonSerializer.Deserialize<GroupDefinition>(JsonSerializer.Serialize(source, options), options)!;
         clone.Id = Guid.NewGuid().ToString("N");
+        clone.Name += " copy";
         Groups.Add(clone);
         copy.DefinitionId = clone.Id;
         return copy;

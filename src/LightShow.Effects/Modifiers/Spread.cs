@@ -20,7 +20,8 @@ public sealed class Spread : Modifier
             var mean = Rgb.Black;
             foreach (int n in neighbors[i]) mean += below[n];
             if (neighbors[i].Length > 0) mean *= 1f / neighbors[i].Length;
-            output[i] = Fx.Px(Rgb.Lerp(below[i], neighbors[i].Length > 0 ? mean : below[i], amount), 1f);
+            var mixed = Rgb.Lerp(below[i], neighbors[i].Length > 0 ? mean : below[i], amount);
+            if (mixed != below[i]) output[i] = Fx.Px(mixed, 1f); // unchanged LEDs stay transparent
         }
     }
 }

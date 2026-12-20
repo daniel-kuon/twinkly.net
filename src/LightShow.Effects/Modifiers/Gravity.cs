@@ -19,6 +19,8 @@ public abstract class ParticleModifier : Modifier
     }
 
     private readonly List<Particle> _particles = [];
+    private Rgb[] _sum = [];      // scratch for Draw
+    private float[] _weight = [];
 
     protected ParticleModifier() => Defaults(("threshold", 0.5f), ("rate", 6f), ("lifetime", 2f), ("size", 0.15f));
 
@@ -39,7 +41,10 @@ public abstract class ParticleModifier : Modifier
             Move(ref particles[p], c, time, dt);
             particles[p].Age += dt;
         }
-        _particles.RemoveAll(p => p.Age >= lifetime);
+        int kept = 0;
+        foreach (ref var p in particles)
+            if (p.Age < lifetime) particles[kept++] = p;
+        _particles.RemoveRange(kept, _particles.Count - kept);
 
         for (int i = 0; i < below.Length; i++)
         {
@@ -54,8 +59,10 @@ public abstract class ParticleModifier : Modifier
     {
         var g = c.Geometry;
         float lifetime = MathF.Max(P("lifetime", c, localTime), 1e-3f), size = MathF.Max(P("size", c, localTime), 1e-3f);
-        var sum = new Rgb[output.Length];
-        var weight = new float[output.Length];
+        if (_sum.Length != output.Length) (_sum, _weight) = (new Rgb[output.Length], new float[output.Length]);
+        var (sum, weight) = (_sum, _weight);
+        Array.Clear(sum);
+        Array.Clear(weight);
 
         foreach (var p in _particles)
         {

@@ -11,7 +11,11 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// <summary>How deep groups may sit inside groups; deeper ones (e.g. a group that contains itself) draw nothing.</summary>
     internal const int MaxGroupDepth = 8;
 
-    private readonly Rgb[] _frame = new Rgb[geo.Count];
+    private delegate void Composer<T>(IEnumerable<(Layer, double)> active, EffectContext c, Span<T> output);
+
+    private readonly Dictionary<GroupDefinition, string> _definitionJson = [];
+    private Rgb[]? _rgb;
+    private Rgba[]? _rgba;
     private object? _playing;
     private long _step;
     private double _time = double.NaN;
@@ -22,17 +26,46 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// between output frames. Leave null for live music, where only the current frame is known.</summary>
     public Func<double, MusicFrame>? MusicAt { get; set; }
 
+    internal LedGeometry Geometry => geo;
+
+    /// <summary>Simulate every step of a forward jump instead of resetting and replaying, however long the jump.
+    /// For rendering frames far apart in one pass (see <see cref="Baker"/>).</summary>
+    internal bool StepThroughGaps { get; set; }
+
+    /// <summary>0 for a renderer made by the caller, +1 for each group level below it.</summary>
     internal int Depth { get; private init; }
 
+    private ShowRenderer? _root; // the caller's renderer, if this one plays a group
+    private long _frame;
+
+    /// <summary>Number of the output frame being rendered; counted by the outermost renderer.</summary>
+    internal long Frame => (_root ?? this)._frame;
+
     /// <summary>A renderer for the content of a group played by this one.</summary>
-    internal ShowRenderer Nested() => new(show, geo, seed) { Depth = Depth + 1 };
+    internal ShowRenderer Nested() => new(show, geo, seed) { Depth = Depth + 1, _root = _root ?? this };
+
+    /// <summary>The definition as JSON, serialized at most once per output frame however many copies and steps ask for it.</summary>
+    internal string Json(GroupDefinition definition)
+    {
+        var cache = (_root ?? this)._definitionJson;
+        if (!cache.TryGetValue(definition, out string? json))
+            cache[definition] = json = System.Text.Json.JsonSerializer.Serialize(definition, ShowStore.Options);
+        return json;
+    }
 
     /// <summary>Renders <paramref name="t"/> at <paramref name="time"/> seconds. If the time went backwards or jumped ahead by more
     /// than 0.5 s, all effects are reset and the clips active now are replayed from their start, so remembered trails and
     /// particles are what they would be after playing straight through.</summary>
     /// <param name="music">Music analysis at <paramref name="time"/>.</param>
     /// <param name="output">One entry per LED of the installation.</param>
-    public void RenderTimeline(Timeline t, double time, MusicFrame music, Span<Rgb> output)
+    public void RenderTimeline(Timeline t, double time, MusicFrame music, Span<Rgb> output) =>
+        RenderTimeline(t, time, music, output, ref _rgb, Compositor.Compose);
+
+    /// <summary>Like <see cref="RenderTimeline(Timeline, double, MusicFrame, Span{Rgb})"/>, but leaves LEDs nothing draws on transparent.</summary>
+    internal void RenderTimelineRgba(Timeline t, double time, MusicFrame music, Span<Rgba> output) =>
+        RenderTimeline(t, time, music, output, ref _rgba, Compositor.ComposeRgba);
+
+    private void RenderTimeline<T>(Timeline t, double time, MusicFrame music, Span<T> output, ref T[]? latest, Composer<T> compose)
     {
         IEnumerable<(Layer, double)> Active(double at) =>
             from track in t.Tracks
@@ -57,28 +90,41 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         var clips = t.Tracks.SelectMany(track => track.Clips);
         // ponytail: replays from the earliest clip active now. A modifier that also depended on a clip that has already ended
         // (or on an earlier modifier's leftovers) is only approximated; replay from 0 if that ever shows.
-        Render(t, clips.Select(c => c.Content), Active, time, music, output,
+        Render(t, clips.Select(c => c.Content), Active, time, music, output, ref latest, compose,
             replayFrom: () => clips.Where(c => time >= c.Start && time < c.Start + c.Duration).Select(c => c.Start).DefaultIfEmpty(time).Min());
     }
 
     /// <summary>Renders <paramref name="s"/>, <paramref name="time"/> seconds after it was switched on. After a jump in time
     /// trails and particles simply start afresh: a scene has no fixed start worth replaying from.</summary>
     public void RenderScene(Scene s, double time, MusicFrame music, Span<Rgb> output) =>
-        Render(s, s.Layers.Select(l => l.Content), at => s.Layers.Select(l => (l, at)), time, music, output, replayFrom: () => time);
+        Render(s, s.Layers.Select(l => l.Content), at => s.Layers.Select(l => (l, at)), time, music, output, ref _rgb,
+            Compositor.Compose, replayFrom: () => time);
 
-    private void Render(object source, IEnumerable<Effect> contents, Func<double, IEnumerable<(Layer, double)>> active,
-        double time, MusicFrame music, Span<Rgb> output, Func<double> replayFrom)
+    private void Render<T>(object source, IEnumerable<Effect> contents, Func<double, IEnumerable<(Layer, double)>> active,
+        double time, MusicFrame music, Span<T> output, ref T[]? latest, Composer<T> compose, Func<double> replayFrom)
     {
+        if (_root == null)
+        {
+            _frame++;
+            _definitionJson.Clear();
+        }
+
+        EffectContext Context(double at, double dt, MusicFrame m) => new()
+        {
+            Time = at, Dt = dt, Geometry = geo, Music = m, MusicAt = MusicAt, Seed = seed, Renderer = this,
+        };
+
         if (!Simulates(contents, Depth))
         {
             double dt = time - _time;
             _time = time;
-            Compose(active(time), time, dt > 0 ? dt : 0, music, output);
+            compose(active(time), Context(time, dt > 0 ? dt : 0, music), output);
             return;
         }
 
+        latest ??= new T[geo.Count];
         long target = Modifier.StepAt(time);
-        if (!ReferenceEquals(source, _playing) || target < _step || target - _step > Modifier.MaxCatchUpSteps)
+        if (!ReferenceEquals(source, _playing) || target < _step || target - _step > Modifier.MaxCatchUpSteps && !StepThroughGaps)
         {
             foreach (var effect in contents) effect.Reset();
             _playing = source;
@@ -87,16 +133,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         while (_step < target)
         {
             double at = ++_step * Modifier.StepSeconds;
-            Compose(active(at), at, Modifier.StepSeconds, MusicAt?.Invoke(at) ?? music, _frame);
+            compose(active(at), Context(at, Modifier.StepSeconds, MusicAt?.Invoke(at) ?? music), latest);
         }
-        _frame.CopyTo(output);
+        latest.CopyTo(output);
     }
-
-    private void Compose(IEnumerable<(Layer, double)> active, double time, double dt, MusicFrame music, Span<Rgb> output) =>
-        Compositor.Compose(active, new EffectContext
-        {
-            Time = time, Dt = dt, Geometry = geo, Music = music, MusicAt = MusicAt, Seed = seed, Renderer = this,
-        }, output);
 
     /// <summary>Whether any of the effects, or anything inside the groups they play, remembers earlier frames.</summary>
     private bool Simulates(IEnumerable<Effect> contents, int depth) => depth <= MaxGroupDepth && contents.Any(e =>
