@@ -1,0 +1,52 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:fx="using:LightShow.Effects"
+             x:Class="LightShow.App.Pages.EffectTestView"
+             x:DataType="p:EffectTestViewModel">
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="Effects (test on the lights)" FontSize="24" Margin="0,0,0,12" />
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
+    <ScrollViewer DockPanel.Dock="Left" Width="280" Margin="0,0,16,0">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Installation" />
+        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
+        <Button Content="Reload list" Command="{Binding RefreshCommand}" />
+
+        <TextBlock Text="Effect" Margin="0,12,0,0" />
+        <ComboBox ItemsSource="{Binding Effects}" SelectedItem="{Binding SelectedEffect}" HorizontalAlignment="Stretch">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="fx:EffectInfo">
+              <TextBlock>
+                <Run Text="{Binding DisplayName}" /><Run Text="  (" /><Run Text="{Binding Family}" /><Run Text=")" />
+              </TextBlock>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+
+        <ItemsControl ItemsSource="{Binding Params}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:ParamViewModel">
+              <StackPanel Margin="0,6,0,0">
+                <DockPanel>
+                  <TextBox DockPanel.Dock="Right" Width="90" Text="{Binding Value}" />
+                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                </DockPanel>
+                <Slider Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <TextBlock Text="Frames per second" Margin="0,12,0,0" />
+        <TextBox Text="{Binding Fps}" />
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+          <Button Content="Play" Command="{Binding PlayCommand}" Classes="accent" />
+          <Button Content="Stop (lights off)" Command="{Binding StopCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+    <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" Background="#101216" />
+  </DockPanel>
+</UserControl>

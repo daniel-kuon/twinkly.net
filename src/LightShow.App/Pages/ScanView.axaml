@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Pages.ScanView"
+             x:DataType="p:ScanViewModel">
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="Scan (wall, 2D)" FontSize="24" Margin="0,0,0,12" />
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
+    <ScrollViewer DockPanel.Dock="Left" Width="280" Margin="0,0,16,0">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Installation" />
+        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
+        <Button Content="Reload list" Command="{Binding RefreshCommand}" />
+
+        <TextBlock Text="New installation from a device (IP)" Margin="0,12,0,0" />
+        <TextBox Text="{Binding Address}" />
+        <ComboBox ItemsSource="{Binding Found}" SelectedItem="{Binding Address}" HorizontalAlignment="Stretch"
+                  IsVisible="{Binding Found.Count}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Add device" Command="{Binding AddDeviceCommand}" />
+          <Button Content="Discover" Command="{Binding DiscoverCommand}" />
+        </StackPanel>
+
+        <TextBlock Text="Camera" Margin="0,12,0,0" />
+        <ComboBox ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />
+        <Button Content="Start camera" Command="{Binding StartCameraCommand}" />
+
+        <TextBlock Text="Width of the lit area (m)" Margin="0,12,0,0" />
+        <TextBox Text="{Binding WallWidth}" />
+        <TextBlock Text="Hold per pattern (ms)" />
+        <TextBox Text="{Binding HoldMs}" />
+        <TextBlock Text="Pattern brightness" />
+        <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+          <Button Content="Scan" Command="{Binding ScanCommand}" Classes="accent" />
+          <Button Content="Cancel" Command="{Binding ScanCancelCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+    <Grid ColumnDefinitions="*,*">
+      <Border Background="Black" Margin="0,0,8,0">
+        <p:GrayImageView Source="{Binding Preview}" />
+      </Border>
+      <c:PointCloudView Grid.Column="1" Positions="{Binding Positions}" Colors="{Binding Colors}" Glow="False" Background="#101216" />
+    </Grid>
+  </DockPanel>
+</UserControl>

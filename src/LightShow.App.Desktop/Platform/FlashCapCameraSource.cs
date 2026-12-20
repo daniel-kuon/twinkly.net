@@ -1,0 +1,92 @@
+using FlashCap;
+using LightShow.App.Platform;
+using LightShow.Scanning;
+using SkiaSharp;
+
+namespace LightShow.App.Desktop.Platform;
+
+/// <summary>Webcam frames through FlashCap (DirectShow on Windows, V4L2 on Linux).</summary>
+// ponytail: FlashCap has no exposure / white-balance controls, so the camera's auto exposure stays on. If scans decode
+// badly, switch auto exposure off in the camera's own settings; lock it here via DirectShow IAMCameraControl if that is not enough.
+public sealed class FlashCapCameraSource : ICameraSource
+{
+    private readonly Lock _gate = new();
+    private List<CaptureDeviceDescriptor> _descriptors = [];
+    private CaptureDevice? _device;
+    private TaskCompletionSource<GrayImage>? _next;
+
+    public event Action<GrayImage>? FrameArrived;
+    public bool IsRunning => _device != null;
+
+    public IReadOnlyList<string> ListCameras()
+    {
+        _descriptors = [.. new CaptureDevices().EnumerateDescriptors().Where(d => Formats(d).Any())];
+        return [.. _descriptors.Select(d => d.Name)];
+    }
+
+    private static IEnumerable<VideoCharacteristics> Formats(CaptureDeviceDescriptor d) =>
+        d.Characteristics.Where(c => c.PixelFormat != PixelFormats.Unknown);
+
+    public async Task StartAsync(int cameraIndex, CancellationToken ct = default)
+    {
+        await StopAsync();
+        if (_descriptors.Count == 0) ListCameras();
+        if (cameraIndex < 0 || cameraIndex >= _descriptors.Count) throw new InvalidOperationException("No such camera.");
+        var descriptor = _descriptors[cameraIndex];
+        // The largest picture up to 1280 wide (more pixels between neighbouring LEDs), at its fastest rate.
+        var format = Formats(descriptor)
+            .OrderBy(c => c.Width > 1280)
+            .ThenByDescending(c => c.Width * c.Height)
+            .ThenByDescending(c => (double)c.FramesPerSecond.Numerator / c.FramesPerSecond.Denominator)
+            .First();
+        var device = await descriptor.OpenAsync(format, OnFrame, ct);
+        await device.StartAsync(ct);
+        _device = device;
+    }
+
+    public async Task StopAsync()
+    {
+        if (Interlocked.Exchange(ref _device, null) is not { } device) return;
+        await device.StopAsync();
+        await device.DisposeAsync();
+    }
+
+    public Task<GrayImage> NextFrameAsync(CancellationToken ct = default)
+    {
+        if (_device == null) throw new InvalidOperationException("The camera is not running.");
+        TaskCompletionSource<GrayImage> next;
+        lock (_gate) next = _next ??= new TaskCompletionSource<GrayImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // A camera that stops delivering must not hang the scan with the lights on.
+        return next.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    private void OnFrame(PixelBufferScope scope)
+    {
+        try
+        {
+            using var decoded = SKBitmap.Decode(scope.Buffer.ExtractImage()); // a JPEG or BMP file image
+            if (decoded == null) return;
+            using var bgra = decoded.ColorType == SKColorType.Bgra8888 ? null : decoded.Copy(SKColorType.Bgra8888);
+            var bitmap = bgra ?? decoded;
+            int w = bitmap.Width, h = bitmap.Height, stride = bitmap.RowBytes;
+            var src = bitmap.GetPixelSpan();
+            var gray = new byte[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                var row = src.Slice(y * stride, w * 4);
+                for (int x = 0; x < w; x++)
+                    gray[y * w + x] = (byte)((row[4 * x] * 29 + row[4 * x + 1] * 150 + row[4 * x + 2] * 77) >> 8);
+            }
+
+            var image = new GrayImage(w, h, gray);
+            TaskCompletionSource<GrayImage>? waiting;
+            lock (_gate) (waiting, _next) = (_next, null);
+            waiting?.TrySetResult(image);
+            FrameArrived?.Invoke(image);
+        }
+        catch (Exception)
+        {
+            // A damaged frame is skipped; the next one comes in a moment.
+        }
+    }
+}

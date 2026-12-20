@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using LightShow.App.Pages;
+using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
 using Microsoft.Extensions.DependencyInjection;
@@ -52,8 +54,8 @@ public partial class App : Application
             .AddSingleton(_ => new PageViewModel("Devices"))
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
-            .AddSingleton(_ => new PageViewModel("Scan"))
-            .AddSingleton(_ => new PageViewModel("Effects"))
+            .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>()))
+            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>()))
             .AddSingleton(_ => new PageViewModel("Timeline"))
             .AddSingleton(_ => new PageViewModel("Music"))
             .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))

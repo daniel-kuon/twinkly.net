@@ -8,5 +8,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="FlashCap" Version="1.11.0" />
   </ItemGroup>
 </Project>

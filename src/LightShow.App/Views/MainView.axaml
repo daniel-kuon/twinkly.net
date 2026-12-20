@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:pages="using:LightShow.App.Pages"
              x:Class="LightShow.App.Views.MainView"
              x:DataType="vm:ShellViewModel">
   <UserControl.Styles>
@@ -120,6 +121,12 @@
               </ContentControl>
             </ScrollViewer>
           </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:ScanViewModel">
+          <pages:ScanView />
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:EffectTestViewModel">
+          <pages:EffectTestView />
         </DataTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel Spacing="12">

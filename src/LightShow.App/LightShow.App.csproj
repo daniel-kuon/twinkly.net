@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LightShow.Effects\LightShow.Effects.csproj" />
+    <ProjectReference Include="..\LightShow.Scanning\LightShow.Scanning.csproj" />
+    <ProjectReference Include="..\LightShow.Twinkly\LightShow.Twinkly.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />
