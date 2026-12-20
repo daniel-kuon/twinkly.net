@@ -49,6 +49,78 @@
             <SelectableTextBlock Text="{Binding WorkspaceFolder}" />
           </StackPanel>
         </DataTemplate>
+        <DataTemplate x:DataType="vm:InstallationsViewModel">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontSize="24" Margin="0,0,0,12" />
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+                       TextWrapping="Wrap" Foreground="OrangeRed" Margin="0,0,0,12" />
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+              <Button Content="New" Command="{Binding CreateCommand}" Margin="0,0,8,8" />
+              <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="0,0,8,8" />
+              <Button Content="Scan" Command="{Binding OpenScanCommand}" Margin="0,0,8,8" />
+              <Button Content="Delete" IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,8,8">
+                <Button.Flyout>
+                  <Flyout>
+                    <Button Content="Delete this installation and its scan" Command="{Binding DeleteCommand}" />
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </WrapPanel>
+            <ListBox DockPanel.Dock="Top" MaxHeight="200" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Margin="0,0,0,12">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:InstallationItemViewModel">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ScanStateText}" Opacity="0.7" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <ScrollViewer>
+              <ContentControl Content="{Binding Selected}">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="vm:InstallationItemViewModel">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Name" />
+                      <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxWidth="400" HorizontalAlignment="Left" MinWidth="240" />
+                      <TextBlock Text="Devices" FontSize="18" Margin="0,8,0,0" />
+                      <ItemsControl ItemsSource="{Binding Devices}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:DeviceChoice">
+                            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Device.Name}" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <TextBlock Text="Device groups" FontSize="18" Margin="0,8,0,0" />
+                      <ItemsControl ItemsSource="{Binding Groups}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:DeviceGroupViewModel">
+                            <StackPanel Margin="0,0,0,8">
+                              <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MinWidth="200" />
+                                <Button Content="Remove"
+                                        Command="{Binding $parent[ItemsControl].((vm:InstallationItemViewModel)DataContext).RemoveGroupCommand}"
+                                        CommandParameter="{Binding}" />
+                              </StackPanel>
+                              <ItemsControl ItemsSource="{Binding Members}" Margin="16,0,0,0">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:DeviceChoice">
+                                    <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Device.Name}" />
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Button Content="Add group" Command="{Binding AddGroupCommand}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+            </ScrollViewer>
+          </DockPanel>
+        </DataTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel Spacing="12">
             <TextBlock Text="{Binding Title}" FontSize="24" />

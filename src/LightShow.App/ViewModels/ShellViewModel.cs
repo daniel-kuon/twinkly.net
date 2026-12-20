@@ -12,7 +12,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Notice = notice;
         Pages =
         [
-            new PageViewModel("Devices"), new PageViewModel("Installations"), new PageViewModel("Scan"),
+            new PageViewModel("Devices"), new InstallationsViewModel(workspace, settings, () => Navigate("Scan")), new PageViewModel("Scan"),
             new PageViewModel("Effects"), new PageViewModel("Timeline"), new PageViewModel("Music"),
             new SettingsViewModel(workspace, settings),
         ];
@@ -23,6 +23,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public string? Notice { get; }
 
     [ObservableProperty] public partial PageViewModel CurrentPage { get; set; }
+
+    // The devices screen may have changed the registry since the installations were read.
+    partial void OnCurrentPageChanged(PageViewModel value) => (value as InstallationsViewModel)?.Refresh();
 
     /// <summary>Shows the screen with this title; an unknown title changes nothing.</summary>
     [RelayCommand]
