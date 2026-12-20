@@ -47,13 +47,16 @@ public abstract class CatalogEffect : Effect
     public override void Reset() => _phases.Clear();
 }
 
-/// <summary>An effect colored from one of the <see cref="Palette.BuiltIn"/> palettes.</summary>
+/// <summary>An effect colored from a palette of the show (<see cref="Show.Palettes"/>) or one of the <see cref="Palette.BuiltIn"/> ones.</summary>
 public abstract class PaletteEffect : CatalogEffect
 {
-    /// <summary>Name of a built-in palette; an unknown name falls back to the first one.</summary>
+    /// <summary>Name of the palette. The show's own palettes are looked at first (only when rendered by a
+    /// <see cref="ShowRenderer"/>), then the built-in ones; an unknown name falls back to the first built-in one.</summary>
     public string PaletteName { get; set; } = "Rainbow";
 
-    protected Palette Pal => Palette.BuiltIn.FirstOrDefault(p => p.Name == PaletteName) ?? Palette.BuiltIn[0];
+    protected Palette PalFor(EffectContext c) =>
+        c.Renderer?.Show.Palettes.Find(p => p.Name == PaletteName)
+        ?? Palette.BuiltIn.FirstOrDefault(p => p.Name == PaletteName) ?? Palette.BuiltIn[0];
 }
 
 /// <summary>An effect drawn in a single color.</summary>

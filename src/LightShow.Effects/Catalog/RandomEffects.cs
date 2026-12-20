@@ -26,7 +26,7 @@ public sealed class Confetti : PaletteEffect
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
-        var pal = Pal;
+        var pal = PalFor(c);
         float density = P("density", c, localTime), duration = P("duration", c, localTime);
         for (int i = 0; i < output.Length; i++)
         {
@@ -49,7 +49,7 @@ public sealed class RandomFill : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         const float Fade = 0.05f; // share of the fill during which one LED fades in
-        var pal = Pal;
+        var pal = PalFor(c);
         float rounds = (float)localTime / MathF.Max(P("period", c, localTime), 1e-3f), p = Frac(rounds);
         int round = (int)MathF.Floor(rounds);
         float level = Sat(MathF.Min(p, 1f - p) / 0.4f) * (1f + Fade); // 40 % filling, 20 % full, 40 % emptying
@@ -74,7 +74,7 @@ public sealed class Meteors : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        var pal = Pal;
+        var pal = PalFor(c);
         int count = (int)Math.Clamp(MathF.Round(P("count", c, localTime)), 0f, Max);
         float tail = MathF.Max(P("tail", c, localTime), 1e-3f), width = MathF.Max(P("width", c, localTime), 1e-3f);
         float fallen = Phase("speed", c, localTime);
@@ -114,7 +114,7 @@ public sealed class Fireworks : PaletteEffect
     {
         var g = c.Geometry;
         if (g.Count == 0) return;
-        var pal = Pal;
+        var pal = PalFor(c);
         int count = (int)Math.Clamp(MathF.Round(P("count", c, localTime)), 0f, Max);
         float size = P("size", c, localTime), fired = Phase("rate", c, localTime);
         Span<Vector3> center = stackalloc Vector3[Max];

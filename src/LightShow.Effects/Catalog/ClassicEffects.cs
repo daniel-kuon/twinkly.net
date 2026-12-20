@@ -29,7 +29,7 @@ public sealed class Chase : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        var pal = Pal;
+        var pal = PalFor(c);
         float travelled = Phase("speed", c, localTime), spacing = MathF.Max(P("spacing", c, localTime), 1f);
         for (int i = 0; i < g.Count; i++)
         {
@@ -84,7 +84,7 @@ public sealed class Twinkle : PaletteEffect
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
-        var pal = Pal;
+        var pal = PalFor(c);
         float breaths = Phase("speed", c, localTime), min = Sat(P("min", c, localTime));
         for (int i = 0; i < output.Length; i++)
         {

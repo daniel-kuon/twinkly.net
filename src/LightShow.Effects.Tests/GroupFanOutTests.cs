@@ -99,3 +99,34 @@ public class GroupFanOutTests
         Assert.Empty(r.Warnings);
     }
 }
+
+public class ShowPaletteTests
+{
+    private static readonly LedGeometry Line = Kit.Line();
+
+    private static Rgb[] Render(Show show, string paletteName) =>
+        new ShowRenderer(show, Line).At(Kit.Timeline(Kit.Track(0, Kit.Clip(new HeightGradient { PaletteName = paletteName }))), 0.1, Line);
+
+    [Fact]
+    public void PaletteEffect_UsesThePaletteOfTheShow()
+    {
+        var show = new Show { Palettes = { new Palette("Mine", [Kit.Green, Kit.Green]) } };
+        Assert.All(Render(show, "Mine"), c => Assert.Equal(Kit.Green, c));
+    }
+
+    [Fact]
+    public void PaletteEffect_ShowPaletteWinsOverABuiltInOfTheSameName()
+    {
+        var show = new Show { Palettes = { new Palette("Fire", [Kit.Green, Kit.Green]) } };
+        Assert.All(Render(show, "Fire"), c => Assert.Equal(Kit.Green, c));
+    }
+
+    [Fact]
+    public void PaletteEffect_FallsBackToBuiltIn()
+    {
+        var show = new Show { Palettes = { new Palette("Mine", [Kit.Green, Kit.Green]) } };
+        Assert.Equal(Render(new Show(), "Ice"), Render(show, "Ice"));
+        Assert.Equal(Render(new Show(), "Rainbow"), Render(show, "No such palette"));
+        Assert.NotEqual(Render(new Show(), "Ice"), Render(new Show(), "Rainbow"));
+    }
+}

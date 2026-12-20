@@ -17,7 +17,7 @@ public sealed class BeatPulse : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        var pal = Pal;
+        var pal = PalFor(c);
         float floor = Sat(P("floor", c, localTime)), shift = Phase("colorSpeed", c, localTime);
         float alpha = floor + (1f - floor) * c.Music.BeatPulse;
         for (int i = 0; i < g.Count; i++)
@@ -34,7 +34,7 @@ public sealed class SpectrumByHeight : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        var pal = Pal;
+        var pal = PalFor(c);
         var m = c.Music;
         float gain = P("gain", c, localTime);
         for (int i = 0; i < g.Count; i++)
@@ -56,7 +56,7 @@ public sealed class VuFill : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        var pal = Pal;
+        var pal = PalFor(c);
         float level = Sat(c.Music.Level * P("gain", c, localTime)), softness = MathF.Max(P("softness", c, localTime), 1e-3f);
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(pal.Sample((1f - g.Height[i]) / 3f), (level - g.Height[i]) / softness);
@@ -77,7 +77,7 @@ public sealed class BeatBurst : PaletteEffect
         var g = c.Geometry;
         float pulse = Sat(c.Music.BeatPulse), width = P("width", c, localTime);
         float radius = (1f - pulse) * P("size", c, localTime);
-        var color = Pal.Sample(Phase("colorSpeed", c, localTime));
+        var color = PalFor(c).Sample(Phase("colorSpeed", c, localTime));
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(color, Shell(g.Normalized[i], Center, radius, width) * pulse);
     }
