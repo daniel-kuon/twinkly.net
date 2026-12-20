@@ -8,7 +8,7 @@ namespace LightShow.Effects;
 /// lifetime (seconds until a particle has faded out), size (meters around a particle that light up).</summary>
 public abstract class ParticleModifier : Modifier
 {
-    // ponytail: hard cap, oldest particles dropped first. Raise it (and replace the brute-force search in Draw) if dense shows look thinned out.
+    // ponytail: hard cap, oldest particles dropped first. Raise it if dense shows look thinned out.
     private const int MaxParticles = 2000;
 
     protected struct Particle
@@ -25,6 +25,9 @@ public abstract class ParticleModifier : Modifier
     protected ParticleModifier() => Defaults(("threshold", 0.5f), ("rate", 6f), ("lifetime", 2f), ("size", 0.15f));
 
     protected override void Clear() => _particles.Clear();
+
+    /// <summary>The particle lifetime: older particles are gone, wherever they flew or fell to.</summary>
+    public override double MemorySeconds => MaxParam("lifetime") is >= 0 and var lifetime ? lifetime : double.PositiveInfinity;
 
     /// <summary>Move one particle forward by <paramref name="dt"/> seconds.</summary>
     protected abstract void Move(ref Particle p, EffectContext c, double time, float dt);
@@ -58,6 +61,7 @@ public abstract class ParticleModifier : Modifier
     protected override void Draw(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
+        if (g.Count == 0) return;
         float lifetime = MathF.Max(P("lifetime", c, localTime), 1e-3f), size = MathF.Max(P("size", c, localTime), 1e-3f);
         if (_sum.Length != output.Length) (_sum, _weight) = (new Rgb[output.Length], new float[output.Length]);
         var (sum, weight) = (_sum, _weight);
@@ -66,14 +70,7 @@ public abstract class ParticleModifier : Modifier
 
         foreach (var p in _particles)
         {
-            // ponytail: brute-force nearest LED per particle, O(particles × LEDs) per frame. Fine at 400 LEDs; use a spatial grid for thousands.
-            int nearest = 0;
-            float best = float.MaxValue;
-            for (int i = 0; i < g.Count; i++)
-            {
-                float d = Vector3.DistanceSquared(g.Position[i], p.Position);
-                if (d < best) (best, nearest) = (d, i);
-            }
+            int nearest = g.Nearest(p.Position);
 
             // The particle lights its nearest LED and that LED's 5 nearest neighbors, weaker with distance.
             float fade = 1f - p.Age / lifetime;

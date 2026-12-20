@@ -35,6 +35,93 @@ public sealed class LedGeometry
     /// <summary>Per LED: indices of its 6 nearest LEDs (fewer if there are fewer LEDs), nearest first. Built on first use.</summary>
     public int[][] Neighbors => field ??= BuildNeighbors();
 
+    // Uniform grid over the bounding box for Nearest: the LEDs of cell c are _cellLeds[_cellStart[c].._cellStart[c + 1]], ascending.
+    private Vector3 _gridMin, _gridMax;
+    private float _cell;
+    private int _nx, _ny, _nz;
+    private int[]? _cellStart, _cellLeds;
+
+    /// <summary>Index of the LED closest to <paramref name="p"/> (meters); the lowest index on a tie, -1 without LEDs.</summary>
+    public int Nearest(Vector3 p)
+    {
+        if (Count == 0) return -1;
+        if (_cellStart == null) BuildGrid();
+        var (start, leds) = (_cellStart!, _cellLeds!);
+
+        // q is the point of the box closest to p. Cells are searched in growing cubes around q's cell; an LED in ring r of
+        // them has r − 1 whole cells between it and q, so it is at least sqrt(((r − 1) × cell)² + |p − q|²) from p,
+        // and the search can stop once it has found something closer than that.
+        var q = Vector3.Clamp(p, _gridMin, _gridMax);
+        float outside = Vector3.DistanceSquared(p, q);
+        if (!float.IsFinite(outside)) return 0;
+        int cx = CellIndex(q.X, _gridMin.X, _nx), cy = CellIndex(q.Y, _gridMin.Y, _ny), cz = CellIndex(q.Z, _gridMin.Z, _nz);
+
+        int nearest = -1;
+        float best = float.MaxValue;
+        int rings = Math.Max(_nx, Math.Max(_ny, _nz));
+        for (int r = 0; r < rings; r++)
+        {
+            float reach = (r - 1) * _cell * 0.999f; // a little short, for rounding when LEDs were put into cells
+            if (r > 1 && best < reach * reach + outside) break;
+            for (int z = Math.Max(cz - r, 0); z <= Math.Min(cz + r, _nz - 1); z++)
+            for (int y = Math.Max(cy - r, 0); y <= Math.Min(cy + r, _ny - 1); y++)
+            {
+                // Only the shell of the cube is new; inside it, a row adds just its two end cells.
+                bool whole = Math.Abs(z - cz) == r || Math.Abs(y - cy) == r;
+                for (int x = cx - r; x <= cx + r; x += whole ? 1 : Math.Max(2 * r, 1))
+                {
+                    if (x < 0 || x >= _nx) continue;
+                    int cell = (z * _ny + y) * _nx + x;
+                    for (int k = start[cell]; k < start[cell + 1]; k++)
+                    {
+                        int i = leds[k];
+                        float d = Vector3.DistanceSquared(Position[i], p);
+                        if (d < best || d == best && i < nearest) (best, nearest) = (d, i);
+                    }
+                }
+            }
+        }
+        return nearest;
+    }
+
+    private int CellIndex(float v, float min, int n) => Math.Clamp((int)((v - min) / _cell), 0, n - 1);
+
+    private void BuildGrid()
+    {
+        _gridMin = _gridMax = Position[0];
+        foreach (var p in Position) (_gridMin, _gridMax) = (Vector3.Min(_gridMin, p), Vector3.Max(_gridMax, p));
+        var size = _gridMax - _gridMin;
+
+        // Cells about as wide as LEDs are apart: the edge of a cube holding one LED if they filled the box evenly,
+        // then widened until there are at most a few cells per LED (LEDs on a line or a surface leave most of the box empty).
+        float longest = MathF.Max(size.X, MathF.Max(size.Y, size.Z));
+        (_cell, _nx, _ny, _nz) = (1f, 1, 1, 1); // one cell for all if a position is not a number
+        if (float.IsFinite(longest))
+        {
+            _cell = MathF.Max(longest / Count, 1e-6f);
+            while (true)
+            {
+                (_nx, _ny, _nz) = ((int)(size.X / _cell) + 1, (int)(size.Y / _cell) + 1, (int)(size.Z / _cell) + 1);
+                if ((long)_nx * _ny * _nz <= 4L * Count + 8) break;
+                _cell *= 1.26f; // doubles the cell volume
+            }
+        }
+
+        var start = new int[_nx * _ny * _nz + 1];
+        var cellOf = new int[Count];
+        for (int i = 0; i < Count; i++)
+        {
+            var p = Position[i];
+            cellOf[i] = (CellIndex(p.Z, _gridMin.Z, _nz) * _ny + CellIndex(p.Y, _gridMin.Y, _ny)) * _nx + CellIndex(p.X, _gridMin.X, _nx);
+            start[cellOf[i] + 1]++;
+        }
+        for (int c = 0; c < start.Length - 1; c++) start[c + 1] += start[c];
+        var leds = new int[Count];
+        var next = start[..^1];
+        for (int i = 0; i < Count; i++) leds[next[cellOf[i]]++] = i;
+        (_cellLeds, _cellStart) = (leds, start);
+    }
+
     public static LedGeometry From(Installation inst)
     {
         var leds = inst.Leds;

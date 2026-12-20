@@ -15,6 +15,20 @@ public abstract class Modifier : CatalogEffect
 
     private long _steps;
 
+    /// <summary>How far back this modifier remembers, in seconds: what was below it longer ago than this no longer shows in
+    /// its output. <see cref="ShowRenderer"/> replays no more than this after a seek. Infinity when it never forgets.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public virtual double MemorySeconds => double.PositiveInfinity;
+
+    /// <summary>Largest value parameter <paramref name="name"/> can take, for <see cref="MemorySeconds"/>; NaN if it is not set.</summary>
+    protected double MaxParam(string name) => Params.GetValueOrDefault(name) switch
+    {
+        ConstantParam c => c.Value,
+        KeyframeParam { Keys.Count: > 0 } k => k.Keys.Max(key => key.Value),
+        MusicParam m => Math.Max(m.Min, m.Max),
+        _ => double.NaN,
+    };
+
     /// <summary>Number of the step that ends at or just before <paramref name="time"/>.</summary>
     internal static long StepAt(double time) => (long)Math.Floor(time / StepSeconds + 1e-6);
 

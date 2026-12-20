@@ -8,6 +8,8 @@ public sealed class Spread : Modifier
 {
     public Spread() => Defaults(("amount", 0.5f));
 
+    public override double MemorySeconds => 0; // only looks at the current frame
+
     protected override void Clear() { }
     protected override void Advance(EffectContext c, long step, ReadOnlySpan<Rgb> below) { }
 

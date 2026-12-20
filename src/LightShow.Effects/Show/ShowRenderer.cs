@@ -28,6 +28,16 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
     internal LedGeometry Geometry => geo;
 
+    /// <summary>For playing live: after a forward jump of more than 0.5 s (a stall, a suspended app) trails and particles start
+    /// afresh at the new time instead of being replayed, so a slow frame can never cause more work for the next one.
+    /// Leave off for scrubbing and rendering, where a frame must look the same however playback got there.</summary>
+    public bool LiveMode
+    {
+        get => (_root ?? this)._liveMode;
+        set => (_root ?? this)._liveMode = value;
+    }
+    private bool _liveMode;
+
     /// <summary>Simulate every step of a forward jump instead of resetting and replaying, however long the jump.
     /// For rendering frames far apart in one pass (see <see cref="Baker"/>).</summary>
     internal bool StepThroughGaps { get; set; }
@@ -54,8 +64,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     }
 
     /// <summary>Renders <paramref name="t"/> at <paramref name="time"/> seconds. If the time went backwards or jumped ahead by more
-    /// than 0.5 s, all effects are reset and the clips active now are replayed from their start, so remembered trails and
-    /// particles are what they would be after playing straight through.</summary>
+    /// than 0.5 s, all effects are reset and the clips active now are replayed, so remembered trails and particles are what
+    /// they would be after playing straight through. The replay starts no earlier than the modifiers can remember
+    /// (<see cref="Modifier.MemorySeconds"/>), so its cost does not grow with the length of the clips.
+    /// With <see cref="LiveMode"/> on, a forward jump is not replayed at all.</summary>
     /// <param name="music">Music analysis at <paramref name="time"/>.</param>
     /// <param name="output">One entry per LED of the installation.</param>
     public void RenderTimeline(Timeline t, double time, MusicFrame music, Span<Rgb> output) =>
@@ -88,10 +100,18 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         }
 
         var clips = t.Tracks.SelectMany(track => track.Clips);
-        // ponytail: replays from the earliest clip active now. A modifier that also depended on a clip that has already ended
-        // (or on an earlier modifier's leftovers) is only approximated; replay from 0 if that ever shows.
-        Render(t, clips.Select(c => c.Content), Active, time, music, output, ref latest, compose,
-            replayFrom: () => clips.Where(c => time >= c.Start && time < c.Start + c.Duration).Select(c => c.Start).DefaultIfEmpty(time).Min());
+        // ponytail: replays from the earliest clip active now, but no further back than the modifiers active now remember.
+        // A modifier that also depended on a clip that has already ended (or on an earlier modifier's leftovers) is only
+        // approximated; replay from 0 if that ever shows.
+        Render(t, clips.Select(c => c.Content), Active, time, music, output, ref latest, compose, replayFrom: () =>
+        {
+            var now = clips.Where(c => time >= c.Start && time < c.Start + c.Duration).ToList();
+            // Memories add up when modifiers are stacked. On top comes the stretch a modifier fills in by itself when it is
+            // first rendered: those steps saw the wrong frame below and must have been forgotten again at the target time.
+            double memory = now.Select(c => c.Content).OfType<Modifier>().Sum(m => m.MemorySeconds)
+                            + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
+            return Math.Max(now.Select(c => c.Start).DefaultIfEmpty(time).Min(), time - memory);
+        });
     }
 
     /// <summary>Renders <paramref name="s"/>, <paramref name="time"/> seconds after it was switched on. After a jump in time
@@ -124,11 +144,13 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
         latest ??= new T[geo.Count];
         long target = Modifier.StepAt(time);
-        if (!ReferenceEquals(source, _playing) || target < _step || target - _step > Modifier.MaxCatchUpSteps && !StepThroughGaps)
+        bool same = ReferenceEquals(source, _playing);
+        if (!same || target < _step || target - _step > Modifier.MaxCatchUpSteps && !StepThroughGaps)
         {
+            bool skip = same && target > _step && LiveMode; // live: carry on from the new time, do not replay
             foreach (var effect in contents) effect.Reset();
             _playing = source;
-            _step = Math.Min(Modifier.StepAt(replayFrom()), target) - 1;
+            _step = (skip ? target : Math.Min(Modifier.StepAt(replayFrom()), target)) - 1;
         }
         while (_step < target)
         {
