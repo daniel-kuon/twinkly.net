@@ -17,6 +17,7 @@ public sealed class LedGeometry
         Angle = new float[count];
         Height = new float[count];
         Ref = new LedRef[count];
+        Format = new ColorFormat[count];
     }
 
     public int Count { get; }
@@ -31,6 +32,12 @@ public sealed class LedGeometry
     /// <summary>Same as <c>Normalized[i].Y</c>.</summary>
     public float[] Height { get; }
     public LedRef[] Ref { get; }
+    /// <summary>Color format of the LED's device. An LED whose device is not in <see cref="Installation.Devices"/> counts as
+    /// <see cref="ColorFormat.Rgb"/>.</summary>
+    public ColorFormat[] Format { get; }
+    /// <summary>The installation's named device groups (group name → device ids), copied when the geometry was built.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> DeviceGroups { get; private init; } =
+        new Dictionary<string, IReadOnlyList<string>>();
 
     /// <summary>Per LED: indices of its 6 nearest LEDs (fewer if there are fewer LEDs), nearest first. Built on first use.</summary>
     public int[][] Neighbors => field ??= BuildNeighbors();
@@ -125,14 +132,21 @@ public sealed class LedGeometry
     public static LedGeometry From(Installation inst)
     {
         var leds = inst.Leds;
-        var g = new LedGeometry(leds.Count);
+        var g = new LedGeometry(leds.Count)
+        {
+            DeviceGroups = inst.DeviceGroups.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value.ToArray()),
+        };
         if (g.Count == 0) return g;
+
+        var formats = new Dictionary<string, ColorFormat>();
+        foreach (var d in inst.Devices) formats[d.Id] = d.Format;
 
         Vector3 min = leds[0].Position, max = min;
         for (int i = 0; i < g.Count; i++)
         {
             g.Position[i] = leds[i].Position;
             g.Ref[i] = leds[i].Ref;
+            g.Format[i] = formats.GetValueOrDefault(leds[i].Ref.DeviceId, ColorFormat.Rgb);
             min = Vector3.Min(min, leds[i].Position);
             max = Vector3.Max(max, leds[i].Position);
         }

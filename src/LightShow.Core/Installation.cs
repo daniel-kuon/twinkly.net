@@ -34,7 +34,11 @@ public sealed class Installation
     public int Version = CurrentVersion;
     /// <summary>The newest file format this release reads and the one it writes.</summary>
     public const int CurrentVersion = 1;
+    /// <summary>What the user calls it, e.g. "Christmas tree".</summary>
+    public string Name { get; set; } = "Installation";
     public List<DeviceInfo> Devices = [];
+    /// <summary>Named sub-groups of this installation's devices (e.g. "left side"): group name → device ids.</summary>
+    public Dictionary<string, List<string>> DeviceGroups { get; set; } = new();
     /// <summary>Chain order: device by device, local index ascending.</summary>
     public List<Led> Leds = [];
     public ScanMode Mode;

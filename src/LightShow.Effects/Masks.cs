@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
+using LightShow.Core;
 
 namespace LightShow.Effects;
 
@@ -14,6 +15,10 @@ public enum Axis { X, Y, Z }
 [JsonDerivedType(typeof(HeightBandMask), "heightBand")]
 [JsonDerivedType(typeof(AngleSectorMask), "angleSector")]
 [JsonDerivedType(typeof(ChainRangeMask), "chainRange")]
+[JsonDerivedType(typeof(DeviceSetMask), "deviceSet")]
+[JsonDerivedType(typeof(DeviceCapabilityMask), "deviceCapability")]
+[JsonDerivedType(typeof(DeviceGroupMask), "deviceGroup")]
+[JsonDerivedType(typeof(AllMask), "all")]
 public abstract record Mask
 {
     /// <returns>0..1 multiplier on the layer's alpha for LED <paramref name="i"/>.</returns>
@@ -68,4 +73,57 @@ public sealed record ChainRangeMask(string DeviceId, int From, int To) : Mask
 {
     public override float Weight(LedGeometry g, int i) =>
         If(g.Ref[i].DeviceId == DeviceId && g.Ref[i].LocalIndex >= From && g.Ref[i].LocalIndex <= To);
+}
+
+/// <summary>What a device's LEDs can show, derived from its <see cref="ColorFormat"/>.</summary>
+[Flags]
+public enum DeviceCapability
+{
+    None = 0,
+    /// <summary>Real white LEDs: <see cref="ColorFormat.Rgbw"/>, <see cref="ColorFormat.Aww"/>.</summary>
+    WhiteChannel = 1,
+    /// <summary>Any color: <see cref="ColorFormat.Rgb"/>, <see cref="ColorFormat.Rgbw"/>.</summary>
+    FullColor = 2,
+}
+
+// The device masks never fail on a device or group the installation does not have: those LEDs just get weight 0,
+// so a show made for one installation plays on another.
+
+/// <summary>All LEDs of the listed devices.</summary>
+public sealed record DeviceSetMask(IReadOnlyList<string> DeviceIds) : Mask
+{
+    public override float Weight(LedGeometry g, int i) => If(DeviceIds.Contains(g.Ref[i].DeviceId));
+}
+
+/// <summary>LEDs of devices that have all of the <paramref name="Required"/> capabilities, e.g. real white LEDs.</summary>
+public sealed record DeviceCapabilityMask(DeviceCapability Required) : Mask
+{
+    public override float Weight(LedGeometry g, int i)
+    {
+        var has = g.Format[i] switch
+        {
+            ColorFormat.Rgbw => DeviceCapability.WhiteChannel | DeviceCapability.FullColor,
+            ColorFormat.Aww => DeviceCapability.WhiteChannel,
+            _ => DeviceCapability.FullColor,
+        };
+        return If((has & Required) == Required);
+    }
+}
+
+/// <summary>LEDs of the devices in the installation's device group <paramref name="GroupName"/>; none if it has no such group.</summary>
+public sealed record DeviceGroupMask(string GroupName) : Mask
+{
+    public override float Weight(LedGeometry g, int i) =>
+        If(g.DeviceGroups.TryGetValue(GroupName, out var ids) && ids.Contains(g.Ref[i].DeviceId));
+}
+
+/// <summary>Where all of <paramref name="Masks"/> apply: the product of their weights (1 without masks).</summary>
+public sealed record AllMask(IReadOnlyList<Mask> Masks) : Mask
+{
+    public override float Weight(LedGeometry g, int i)
+    {
+        float w = 1f;
+        foreach (var m in Masks) w *= m.Weight(g, i);
+        return w;
+    }
 }
