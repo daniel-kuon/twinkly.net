@@ -8,12 +8,19 @@ namespace LightShow.Effects;
 /// One renderer plays one thing at a time; use a second renderer to play two at once.</summary>
 public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 {
-    /// <summary>How deep groups may sit inside groups; deeper ones (e.g. a group that contains itself) draw nothing.</summary>
+    /// <summary>How deep groups may sit inside groups; deeper ones draw nothing.</summary>
     internal const int MaxGroupDepth = 8;
+
+    /// <summary>Most group copies (counting copies inside copies) played in one output frame; any further ones draw nothing.
+    /// Keeps groups nested in groups, each with several copies, from multiplying into millions.</summary>
+    public const int MaxGroupsPerFrame = 256;
 
     private delegate void Composer<T>(IEnumerable<(Layer, double)> active, EffectContext c, Span<T> output);
 
     private readonly Dictionary<GroupDefinition, string> _definitionJson = [];
+    private readonly List<string> _warnings = [];
+    private int _groups;        // group copies played in this output frame (root only)
+    private string[] _path = []; // ids of the groups this renderer sits inside, outermost first
     private Rgb[]? _rgb;
     private Rgba[]? _rgba;
     private object? _playing;
@@ -21,6 +28,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     private double _time = double.NaN;
 
     public Show Show => show;
+
+    /// <summary>What went wrong in the frame rendered last, in plain words; empty if nothing did. E.g. a group that
+    /// contains itself, or more group copies than <see cref="MaxGroupsPerFrame"/>: those draw nothing.</summary>
+    public IReadOnlyList<string> Warnings => (_root ?? this)._warnings;
 
     /// <summary>Music analysis at any show time, handed to effects as <see cref="EffectContext.MusicAt"/> and used for the steps
     /// between output frames. Leave null for live music, where only the current frame is known.</summary>
@@ -51,8 +62,34 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// <summary>Number of the output frame being rendered; counted by the outermost renderer.</summary>
     internal long Frame => (_root ?? this)._frame;
 
-    /// <summary>A renderer for the content of a group played by this one.</summary>
-    internal ShowRenderer Nested() => new(show, geo, seed) { Depth = Depth + 1, _root = _root ?? this };
+    /// <summary>A renderer for the content of group <paramref name="definitionId"/>, played by this one.</summary>
+    internal ShowRenderer Nested(string definitionId) =>
+        new(show, geo, seed) { Depth = Depth + 1, _root = _root ?? this, _path = [.. _path, definitionId] };
+
+    /// <summary>Whether this renderer plays the content of that group, directly or further up: a copy of it in here would never end.</summary>
+    internal bool IsInside(string definitionId) => _path.Contains(definitionId);
+
+    /// <summary>Asks for one of the <see cref="MaxGroupsPerFrame"/> places of this output frame.</summary>
+    internal bool TakeGroupSlot()
+    {
+        var root = _root ?? this;
+        if (root._groups < MaxGroupsPerFrame)
+        {
+            root._groups++;
+            return true;
+        }
+        Warn($"More than {MaxGroupsPerFrame} group copies play at once; the rest draw nothing.");
+        return false;
+    }
+
+    internal void Warn(string message)
+    {
+        var warnings = (_root ?? this)._warnings;
+        if (!warnings.Contains(message)) warnings.Add(message);
+    }
+
+    /// <summary>Makes the next frame start afresh, as after a seek.</summary>
+    internal void Forget() => _playing = null;
 
     /// <summary>The definition as JSON, serialized at most once per output frame however many copies and steps ask for it.</summary>
     internal string Json(GroupDefinition definition)
@@ -127,6 +164,8 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         {
             _frame++;
             _definitionJson.Clear();
+            _warnings.Clear();
+            _groups = 0;
         }
 
         EffectContext Context(double at, double dt, MusicFrame m) => new()
@@ -134,7 +173,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             Time = at, Dt = dt, Geometry = geo, Music = m, MusicAt = MusicAt, Seed = seed, Renderer = this,
         };
 
-        if (!Simulates(contents, Depth))
+        if (!Simulates(contents))
         {
             double dt = time - _time;
             _time = time;
@@ -161,8 +200,14 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     }
 
     /// <summary>Whether any of the effects, or anything inside the groups they play, remembers earlier frames.</summary>
-    private bool Simulates(IEnumerable<Effect> contents, int depth) => depth <= MaxGroupDepth && contents.Any(e =>
-        e is Modifier ||
-        e is GroupInstanceEffect copy && show.Groups.Find(g => g.Id == copy.DefinitionId) is { } definition &&
-        Simulates(definition.Content.Tracks.SelectMany(t => t.Clips).Select(c => c.Content), depth + 1));
+    private bool Simulates(IEnumerable<Effect> contents)
+    {
+        HashSet<string> seen = []; // every group is looked at once, however often and however deep it is copied
+        bool Any(IEnumerable<Effect> effects) => effects.Any(e =>
+            e is Modifier ||
+            e is GroupInstanceEffect copy && seen.Add(copy.DefinitionId) &&
+            show.Groups.Find(g => g.Id == copy.DefinitionId) is { } definition &&
+            Any(definition.Content.Tracks.SelectMany(t => t.Clips).Select(c => c.Content)));
+        return Any(contents);
+    }
 }
