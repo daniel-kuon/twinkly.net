@@ -383,6 +383,30 @@ offset (sign handled by the slider).
   "left side", "white-capable"), stored with the installation. (My call: this
   extends "manage installations (devices grouped)" to sub-groups usable by effects.)
 
+## Movie backup (added 2026-12-20, user request)
+
+Back up the movies already stored on the controllers to the PC, skipping any
+movie that is already saved in that exact version.
+
+- "Same version" = same content: SHA-256 over the raw frame bytes plus the
+  playback-relevant metadata (fps, LEDs per frame, frame count, byte format).
+  A rename on the device does not create a new copy; the new name is recorded as
+  an alias. A changed movie (even one frame) gets a new entry. (My call.)
+- Store is content-addressed and shared across devices: `<backup root>/movies/
+  <sha256>.bin` + `<sha256>.json` (metadata), plus `index.json` with one entry per
+  (device, movie) sighting: device id/name, movie name/id on the device, hash,
+  first/last seen. Writes are atomic; the hash is re-checked after writing. (My call.)
+- Device-neutral: `IMovieStorage` (list + download) in Core, implemented by the
+  Twinkly driver; the backup logic lives in Core and never touches device bytes
+  beyond storing them verbatim. (My call.)
+- Restore is not part of this request; the stored raw bytes + metadata are kept in
+  a form that a later "restore" can upload unchanged. Backup also enables a safe
+  bake strategy later (back up, clear, upload, restore) for the open
+  "movies pile up on the device" question.
+- What the firmware allows to download must be verified on the real device; if a
+  firmware cannot export individual movies, backup does what it can and reports
+  the rest instead of failing.
+
 ## Persistence
 
 JSON (System.Text.Json, polymorphic effect types):

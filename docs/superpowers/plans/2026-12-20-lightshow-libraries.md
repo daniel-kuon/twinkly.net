@@ -374,6 +374,34 @@ All new masks registered for JSON polymorphism like existing masks.
 - [ ] **Step 1: Failing tests:** `Registry_AddOrUpdate_KeepsUserName`; `Registry_Remove`; `RegistryStore_RoundTrip_AndRejectsNewerVersion`; `Installation_RoundTrip_NameAndGroups`; `DeviceSetMask_OnlySelectedDevice` (two VirtualDevices, Solid white masked to device B → only B's LEDs lit); `CapabilityMask_WhiteOnlyOnWhiteDevices` (RGB device + AWW device: white Solid with WhiteChannel mask lights only AWW LEDs); `DeviceGroupMask_UnknownGroup_LightsNothing`; `AllMask_CombinesSliceAndDevice`; `Masks_JsonRoundTrip` (all new masks); `Show_PlaysOnOtherInstallation` (DeviceSetMask referencing a missing device renders black, no exception).
 - [ ] **Steps 2–4:** fail → implement → pass. **Step 5: Commit** `feat: device selection masks, device registry, installation groups`.
 
+---
+
+### Task 15: Movie backup to PC with hash dedup (added 2026-12-20, user request)
+
+**Files:**
+- Create: `src/LightShow.Core/MovieStorage.cs` (`IMovieStorage`, `DeviceMovieInfo`, `DownloadedMovie`), `src/LightShow.Core/MovieBackup.cs` (service + index), tests `src/LightShow.Core.Tests/MovieBackupTests.cs`
+- Modify: `src/LightShow.Twinkly/TwinklyDevice.cs` (+ `TwinklyApi.cs`) to implement `IMovieStorage`; tests `src/LightShow.Twinkly.Tests/MovieDownloadTests.cs` (+ hardware test, read-only)
+- `VirtualDevice` implements `IMovieStorage` for tests.
+
+**Interfaces (Produces):**
+```csharp
+public sealed record DeviceMovieInfo(string MovieId, string Name, int Fps, int LedsPerFrame, int FrameCount, string ByteFormat);
+public sealed record DownloadedMovie(DeviceMovieInfo Info, byte[] RawFrames);
+public interface IMovieStorage { Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default);
+  Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default); } // null = firmware cannot export this movie
+public sealed record BackupEntry(string Hash, string DeviceId, string DeviceName, string MovieName, string MovieId, DateTimeOffset FirstSeen, DateTimeOffset LastSeen);
+public sealed record BackupReport(int Saved, int AlreadyPresent, int NotDownloadable, IReadOnlyList<string> Errors);
+public sealed class MovieBackup(string backupRoot) {
+  public static string Hash(DownloadedMovie m);   // SHA-256 hex over RawFrames + "fps|leds|frames|format"
+  public Task<BackupReport> BackupAsync(ILightDevice device, IMovieStorage storage, CancellationToken ct = default);
+  public IReadOnlyList<BackupEntry> Index { get; } }
+```
+Layout: `<root>/movies/<hash>.bin`, `<hash>.json`, `<root>/index.json` (Version 1, atomic writes like the other stores). Skip download+write when `<hash>.bin` exists and re-hashes correctly; if a stored file is corrupt (hash mismatch), rewrite it. One device-level failure becomes an `Errors` entry, never aborts other movies.
+Twinkly: find the download endpoint(s) in xled-docs and VERIFY on the real device with read-only GETs only (never upload, delete, or change mode/settings); if only the current/legacy movie is exportable, implement that and mark the rest NotDownloadable.
+
+- [ ] **Step 1: Failing tests:** `Hash_SameContentDifferentName_Equal`; `Hash_OneByteChanged_Differs`; `Backup_SecondRun_AlreadyPresent` (VirtualDevice with 2 movies: run 1 Saved=2, run 2 AlreadyPresent=2, no file rewritten — check timestamps); `Backup_RenamedMovie_NotDuplicated_IndexHasAlias`; `Backup_CorruptStoredFile_Rewritten`; `Backup_NotDownloadable_Reported`; `Index_RoundTrip_AndRejectsNewerVersion`; Twinkly fake-handler tests for list/download parsing; hardware test (env-gated, read-only) lists movies.
+- [ ] **Steps 2–4:** fail → implement → pass. **Step 5: Commit** `feat: back up device movies to PC with hash dedup`.
+
 ## Execution order / parallelism
 
 Task 1 first. Then three independent tracks (separate projects, no shared files): **Twinkly** 2 → 3; **Scanning** 5 → 4 → 6 → 7 → 8; **Effects** 9 → 10 → 11 → 12. Task 13 last; Task 14 after the final-review fix wave.
