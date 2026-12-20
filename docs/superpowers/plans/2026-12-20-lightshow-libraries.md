@@ -342,9 +342,41 @@ STFT 2048 window, hop = sampleRate/100, Hann, MathNet FFT. Bands: bass 20–150 
 - [ ] `dotnet test src/LightShow.slnx` → all pass (hardware tests skipped without env var).
 - [ ] With `LIGHTSHOW_TWINKLY_IP=192.168.178.63`: `dotnet test src/LightShow.Twinkly.Tests --filter Hardware` → pass, human confirms lights.
 
+---
+
+### Task 14: Device selection masks + device registry + installation groups (added 2026-12-20, user request)
+
+**Files:**
+- Modify: `src/LightShow.Core/Installation.cs` (add `Name`, `DeviceGroups`), `src/LightShow.Core/InstallationStore.cs` (round-trip new fields)
+- Create: `src/LightShow.Core/DeviceRegistry.cs`, `src/LightShow.Core/DeviceRegistryStore.cs`
+- Modify: `src/LightShow.Effects/LedGeometry.cs` (per-LED format + device groups), `src/LightShow.Effects/Masks.cs` (new masks)
+- Test: `src/LightShow.Core.Tests/DeviceRegistryTests.cs`, `src/LightShow.Effects.Tests/DeviceMaskTests.cs`
+
+**Interfaces (Produces):**
+```csharp
+// Core
+public sealed class Installation { /* existing */ public string Name { get; set; } = "Installation";
+  public Dictionary<string, List<string>> DeviceGroups { get; set; } = new(); } // group name -> device ids
+public sealed class DeviceRegistry { public List<DeviceInfo> Devices { get; } = new();
+  public void AddOrUpdate(DeviceInfo d);  // by Id; keeps user-given Name if the incoming Name is empty
+  public bool Remove(string id); public DeviceInfo? Find(string id); }
+public static class DeviceRegistryStore { public static void Save(DeviceRegistry r, string path); public static DeviceRegistry Load(string path); } // atomic, Version, InvalidDataException like other stores
+// Effects
+[Flags] public enum DeviceCapability { None = 0, WhiteChannel = 1 /* Rgbw, Aww */, FullColor = 2 /* Rgb, Rgbw */ }
+public sealed class LedGeometry { /* existing */ public ColorFormat[] Format; public IReadOnlyDictionary<string, IReadOnlyList<string>> DeviceGroups; }
+public sealed record DeviceSetMask(IReadOnlyList<string> DeviceIds) : Mask;           // 1 if LED's device in set
+public sealed record DeviceCapabilityMask(DeviceCapability Required) : Mask;          // 1 if device has ALL required caps
+public sealed record DeviceGroupMask(string GroupName) : Mask;                        // 1 if device in installation group; unknown group -> 0
+public sealed record AllMask(IReadOnlyList<Mask> Masks) : Mask;                       // product of weights (empty -> 1)
+```
+All new masks registered for JSON polymorphism like existing masks.
+
+- [ ] **Step 1: Failing tests:** `Registry_AddOrUpdate_KeepsUserName`; `Registry_Remove`; `RegistryStore_RoundTrip_AndRejectsNewerVersion`; `Installation_RoundTrip_NameAndGroups`; `DeviceSetMask_OnlySelectedDevice` (two VirtualDevices, Solid white masked to device B → only B's LEDs lit); `CapabilityMask_WhiteOnlyOnWhiteDevices` (RGB device + AWW device: white Solid with WhiteChannel mask lights only AWW LEDs); `DeviceGroupMask_UnknownGroup_LightsNothing`; `AllMask_CombinesSliceAndDevice`; `Masks_JsonRoundTrip` (all new masks); `Show_PlaysOnOtherInstallation` (DeviceSetMask referencing a missing device renders black, no exception).
+- [ ] **Steps 2–4:** fail → implement → pass. **Step 5: Commit** `feat: device selection masks, device registry, installation groups`.
+
 ## Execution order / parallelism
 
-Task 1 first. Then three independent tracks (separate projects, no shared files): **Twinkly** 2 → 3; **Scanning** 5 → 4 → 6 → 7 → 8; **Effects** 9 → 10 → 11 → 12. Task 13 last.
+Task 1 first. Then three independent tracks (separate projects, no shared files): **Twinkly** 2 → 3; **Scanning** 5 → 4 → 6 → 7 → 8; **Effects** 9 → 10 → 11 → 12. Task 13 last; Task 14 after the final-review fix wave.
 
 ## Plan 2 (next document)
 

@@ -250,7 +250,15 @@ is warned. (My call.)
 - **Layers** are ordered by priority. Blend modes: `Replace` (alpha-over) and
   `Add`; each layer has opacity. (Multiply/Max can be added later if wanted.)
 - **Masks:** any layer can be limited to a region (slice, box, sphere, cone,
-  height band, angle sector, chain range).
+  height band, angle sector, chain range) or to a **device selection**:
+  - `DeviceSetMask`: an explicit set of device ids.
+  - `DeviceCapabilityMask`: devices matching a capability filter, e.g. "has a real
+    white channel" (RGBW or AWW), "full color" (RGB/RGBW). It is resolved against
+    the installation at render time, so a show keeps working on another
+    installation.
+  - Example (user's): white light only on devices with real white LEDs.
+  - Masks combine (all must pass), so "top half of the tree, white-capable
+    devices only" works. (Added 2026-12-20 at the user's request.)
 - **Modifiers** take the composite of the layers below them (or a chosen source
   layer/group) and transform it over time:
   - `Fade/Trail`: buffer = max(input, previous × decay).
@@ -357,9 +365,28 @@ offset (sign handled by the slider).
   (Twinkly master/slave sync) so they loop together. If a firmware can't sync,
   the app says so before baking. (My call.)
 
+## Device and installation management (added 2026-12-20, user request)
+
+- **Device registry:** every known controller the user has added or discovered,
+  with its id (MAC), driver, address, a user-given name, its pixel count, color
+  format and capabilities. The user can rename a device, update its address and
+  remove it. Persisted app-wide (`devices.json`).
+- **Installations** are named groups of registry devices with their scan, for
+  example "Christmas tree" or "Window wall". A device may belong to several
+  installations. The user can create, rename, duplicate and delete them, and
+  pick which devices belong to one. Changing an installation's devices means a
+  rescan, as before.
+- Shows are not bound to one installation. They reference LEDs by position, by
+  `LedRef` or through device masks, so a show plays on any installation. Missing
+  devices just render nothing.
+- Masks can also select **named device groups** within an installation (e.g.
+  "left side", "white-capable"), stored with the installation. (My call: this
+  extends "manage installations (devices grouped)" to sub-groups usable by effects.)
+
 ## Persistence
 
 JSON (System.Text.Json, polymorphic effect types):
+- `devices.json`: the device registry.
 - `installation.json`: devices (address, type, generation), LEDs (positions,
   status, confidence), scan metadata (stops, focal length, tree height).
 - `*.show.json`: palettes, group definitions, scenes, timelines (music file path +
