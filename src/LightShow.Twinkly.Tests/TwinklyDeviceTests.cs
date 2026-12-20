@@ -17,6 +17,7 @@ public class TwinklyDeviceTests
         public List<(string Path, string? Token, byte[] Body)> Requests { get; } = [];
         public int Logins => Requests.Count(r => r.Path == "/xled/v1/login");
         public int GestaltUnauthorized { get; set; }
+        public string Firmware { get; set; } = "2.11.0";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -33,7 +34,7 @@ public class TwinklyDeviceTests
             {
                 "/xled/v1/login" => $$"""{"authentication_token":"{{Convert.ToBase64String([0, 0, 0, 0, 0, 0, 0, (byte)Logins])}}","authentication_token_expires_in":14400,"challenge-response":"abc","code":1000}""",
                 "/xled/v1/gestalt" => Gestalt,
-                "/xled/v1/fw/version" => Version,
+                "/xled/v1/fw/version" => Version.Replace("2.11.0", Firmware),
                 "/xled/v1/movies/new" => """{"id":3,"code":1000}""",
                 _ => Ok,
             };
@@ -129,6 +130,72 @@ public class TwinklyDeviceTests
 
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => device.SendFrameAsync(new Rgb[400], TestContext.Current.CancellationToken));
         Assert.Contains("not connected", e.Message);
+        Assert.Empty(fake.Requests);
+    }
+
+    private sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger<TwinklyDevice>
+    {
+        public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) => Entries.Add((level, formatter(state, exception)));
+    }
+
+    [Theory]
+    [InlineData("2.11.0", false)]    // our real device
+    [InlineData("1.99.24", false)]
+    [InlineData("2.4.6", false)]
+    [InlineData("2.4.10", true)]     // between the documented v2 and v3 firmwares
+    [InlineData("2.8.3-rc1", true)]  // not a version number
+    [InlineData("3.0.0", true)]      // newer than anything documented
+    public async Task Connect_UnknownFirmware_LogsAWarning(string firmware, bool warns)
+    {
+        var log = new CapturingLogger();
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(new FakeTwinkly { Firmware = firmware }), log);
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+
+        var warnings = log.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).ToArray();
+        Assert.Equal(warns ? 1 : 0, warnings.Length);
+        if (warns) Assert.Contains(firmware, warnings[0].Message);
+    }
+
+    [Fact]
+    public async Task UploadMovie_NewApi_NonIntegerFps_Throws()
+    {
+        var (device, fake) = await ConnectAsync();
+        int before = fake.Requests.Count;
+
+        var e = await Assert.ThrowsAsync<ArgumentException>(() => device.UploadMovieAsync([new Rgb[400]], 14.87, TestContext.Current.CancellationToken));
+        Assert.Contains("14.87", e.Message);
+        Assert.Equal(before, fake.Requests.Count);
+    }
+
+    [Fact]
+    public async Task UploadMovie_OldApi_TurnsFpsIntoAFrameDelay()
+    {
+        var fake = new FakeTwinkly { Firmware = "2.4.14" };
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+
+        await device.UploadMovieAsync([new Rgb[400]], 12.5, TestContext.Current.CancellationToken);
+
+        var config = fake.Requests.Single(r => r.Path == "/xled/v1/led/movie/config");
+        Assert.Contains("\"frame_delay\":80", Encoding.UTF8.GetString(config.Body));
+    }
+
+    [Fact]
+    public async Task UploadPlayOff_BeforeConnect_Throw()
+    {
+        var fake = new FakeTwinkly();
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+        var ct = TestContext.Current.CancellationToken;
+
+        foreach (var call in new Func<Task>[] { () => device.UploadMovieAsync([new Rgb[400]], 10, ct), () => device.PlayMovieAsync(ct), () => device.SetOffAsync(ct) })
+        {
+            var e = await Assert.ThrowsAsync<InvalidOperationException>(call);
+            Assert.Contains("not connected", e.Message);
+        }
         Assert.Empty(fake.Requests);
     }
 

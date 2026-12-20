@@ -63,6 +63,11 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         _lastFrameAt = 0;
         _connected = true;
 
+        if (!TwinklyProtocol.IsKnown(firmware.Version))
+            log?.LogWarning("Twinkly {Name} at {Address} runs firmware {Firmware}, which this driver does not know. " +
+                            "Talking to it like the newest known firmware (real-time protocol v{UdpVersion}, movie list: {NewMovieApi}); frames or movies may not arrive.",
+                Name, _address, firmware.Version, _profile.RealtimeUdpVersion, _profile.NewMovieApi);
+
         log?.LogInformation("Connected to Twinkly {Name} ({Id}) at {Address}: {PixelCount} LEDs, {ColorFormat}, firmware {Firmware}",
             Name, Id, _address, PixelCount, ColorFormat, firmware.Version);
     }
@@ -108,8 +113,16 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     }
 
     /// <summary>Stores the movie on the device and selects it; <see cref="PlayMovieAsync"/> starts it.</summary>
+    /// <param name="fps">Firmware with the movie list (2.5.6 and later) only takes whole frames per second. Older firmware
+    /// takes a whole number of milliseconds per frame, to which 1000 / fps is rounded.</param>
+    /// <exception cref="ArgumentException"><paramref name="fps"/> is not a whole number and the firmware needs one.</exception>
     public async Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
     {
+        if (!_connected)
+            throw NotConnected();
+        if (_profile.NewMovieApi && !(Math.Abs(fps - Math.Round(fps)) < 1e-6))
+            throw new ArgumentException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"Device '{Name}' plays movies at whole frames per second only, not {fps}. Render the movie at a whole frame rate."), nameof(fps));
         if (frames.Count > Capabilities.MovieCapacityFrames)
             throw new InvalidOperationException($"Movie has {frames.Count} frames, device '{Name}' holds at most {Capabilities.MovieCapacityFrames}.");
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(fps);
@@ -159,6 +172,8 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
 
     private Task LeaveRealtimeAsync(string mode, CancellationToken ct)
     {
+        if (!_connected)
+            return Task.FromException(NotConnected());
         _realtime = false;
         return _api.SetModeAsync(mode, ct);
     }

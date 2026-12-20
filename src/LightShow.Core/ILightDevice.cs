@@ -15,8 +15,13 @@ public interface ILightDevice : IAsyncDisposable
     /// <summary>
     /// Shows one frame now. Implementations must finish using <paramref name="frame"/> before the returned task
     /// completes and must not keep a reference to it: callers reuse the buffer for the next frame.
+    /// <para>
+    /// A real-time device may fall back to what it did before (its own movie, off) when frames stop coming.
+    /// To hold a picture, keep sending it: callers must send frames continuously, also while nothing changes.
+    /// </para>
     /// </summary>
     Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default);
+    /// <param name="fps">Some devices only play whole frame rates and reject others with an <see cref="ArgumentException"/>.</param>
     Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default);
     Task PlayMovieAsync(CancellationToken ct = default);
     Task SetOffAsync(CancellationToken ct = default);
