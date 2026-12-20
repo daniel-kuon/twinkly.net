@@ -1,7 +1,7 @@
 namespace LightShow.Effects;
 
 /// <param name="TypeName">The "$type" value in saved shows; never change it.</param>
-/// <param name="Family">Picker group: Math, Random, Classic, Music, Expression or Modifier.</param>
+/// <param name="Family">Picker group: Math, Random, Shape, Classic, Music, Expression or Modifier.</param>
 /// <param name="Create">A new instance with its default parameters (see <see cref="Effect.Params"/>).</param>
 public sealed record EffectInfo(string TypeName, string DisplayName, string Family, Func<Effect> Create);
 
@@ -28,6 +28,8 @@ public static class EffectRegistry
         Add<Confetti>("confetti", "Confetti", "Random");
         Add<Meteors>("meteors", "Meteors", "Random");
         Add<Fireworks>("fireworks", "Fireworks", "Random");
+
+        Add<SphereEffect>("sphere", "Sphere", "Shape");
 
         Add<Solid>("solid", "Solid Color", "Classic");
         Add<Chase>("chase", "Chase", "Classic");

@@ -7,7 +7,7 @@ namespace LightShow.Effects;
 public enum Axis { X, Y, Z }
 
 /// <summary>Limits a layer to part of the installation. Spatial masks use normalized (0..1 bounding box)
-/// coordinates so they survive a rescan.</summary>
+/// coordinates so they survive a rescan; slice, box and sphere can be given in meters instead (<see cref="CoordinateUnit"/>).</summary>
 [JsonPolymorphic]
 [JsonDerivedType(typeof(SliceMask), "slice")]
 [JsonDerivedType(typeof(BoxMask), "box")]
@@ -25,32 +25,41 @@ public abstract record Mask
     public abstract float Weight(LedGeometry g, int i);
 
     private protected static float If(bool inside) => inside ? 1f : 0f;
+
+    /// <summary>LED <paramref name="i"/> in the coordinates a mask with this unit is given in.</summary>
+    private protected static Vector3 At(LedGeometry g, int i, CoordinateUnit unit) =>
+        unit == CoordinateUnit.Meters ? g.Position[i] : g.Normalized[i];
 }
 
+// Slice, box and sphere carry a unit. Percent (the default, and what a file without a unit means) compares in the normalized
+// 0..1 bounding box, as these masks always did. Meters compares the scanned positions, so a meters sphere is round in the room.
+
 /// <summary>A slab perpendicular to <paramref name="Axis"/>, centered at <paramref name="Position"/>, <paramref name="Thickness"/> wide in total.</summary>
-public sealed record SliceMask(Axis Axis, float Position, float Thickness) : Mask
+public sealed record SliceMask(Axis Axis, float Position, float Thickness, CoordinateUnit Unit = CoordinateUnit.Percent) : Mask
 {
     public override float Weight(LedGeometry g, int i)
     {
-        var p = g.Normalized[i];
+        var p = At(g, i, Unit);
         float v = Axis switch { Axis.X => p.X, Axis.Y => p.Y, _ => p.Z };
         return If(MathF.Abs(v - Position) <= Thickness / 2f);
     }
 }
 
-public sealed record BoxMask(Vector3 Min, Vector3 Max) : Mask
+public sealed record BoxMask(Vector3 Min, Vector3 Max, CoordinateUnit Unit = CoordinateUnit.Percent) : Mask
 {
     public override float Weight(LedGeometry g, int i)
     {
-        var p = g.Normalized[i];
+        var p = At(g, i, Unit);
         return If(p.X >= Min.X && p.Y >= Min.Y && p.Z >= Min.Z && p.X <= Max.X && p.Y <= Max.Y && p.Z <= Max.Z);
     }
 }
 
-public sealed record SphereMask(Vector3 Center, float Radius) : Mask
+/// <summary>In percent this is a sphere in the normalized box, so an ellipsoid in the room unless the installation is a cube;
+/// <see cref="SphereEffect"/> and the meters unit give a round one.</summary>
+public sealed record SphereMask(Vector3 Center, float Radius, CoordinateUnit Unit = CoordinateUnit.Percent) : Mask
 {
     public override float Weight(LedGeometry g, int i) =>
-        If(Vector3.DistanceSquared(g.Normalized[i], Center) <= Radius * Radius);
+        If(Vector3.DistanceSquared(At(g, i, Unit), Center) <= Radius * Radius);
 }
 
 public sealed record HeightBandMask(float From, float To) : Mask

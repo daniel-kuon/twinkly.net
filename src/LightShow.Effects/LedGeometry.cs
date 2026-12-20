@@ -23,6 +23,9 @@ public sealed class LedGeometry
     public int Count { get; }
     /// <summary>Meters, as scanned.</summary>
     public Vector3[] Position { get; }
+    /// <summary>Corners of the bounding box of all LEDs, meters; both zero without LEDs.</summary>
+    public Vector3 Min { get; private set; }
+    public Vector3 Max { get; private set; }
     /// <summary>Position mapped to 0..1 inside the bounding box; an axis with no extent maps to 0.5.</summary>
     public Vector3[] Normalized { get; }
     /// <summary>Horizontal distance from the vertical axis through the bounding-box center, 0..1 (1 = farthest LED).</summary>
@@ -157,6 +160,7 @@ public sealed class LedGeometry
             max = Vector3.Max(max, leds[i].Position);
         }
 
+        (g.Min, g.Max) = (min, max);
         var size = max - min;
         var center = (min + max) / 2f;
         float maxRadius = 0f;

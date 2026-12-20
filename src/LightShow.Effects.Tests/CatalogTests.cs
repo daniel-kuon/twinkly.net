@@ -49,10 +49,10 @@ public class CatalogTests
     [Fact]
     public void Registry_ListsEveryEffectOnce()
     {
-        Assert.Equal(29, EffectRegistry.All.Count);
-        Assert.Equal(29, EffectRegistry.All.Select(i => i.TypeName).Distinct().Count());
-        Assert.Equal(29, EffectRegistry.All.Select(i => i.Create().GetType()).Distinct().Count());
-        Assert.Equal(["Classic", "Expression", "Math", "Modifier", "Music", "Random"], EffectRegistry.All.Select(i => i.Family).Distinct().Order());
+        Assert.Equal(30, EffectRegistry.All.Count);
+        Assert.Equal(30, EffectRegistry.All.Select(i => i.TypeName).Distinct().Count());
+        Assert.Equal(30, EffectRegistry.All.Select(i => i.Create().GetType()).Distinct().Count());
+        Assert.Equal(["Classic", "Expression", "Math", "Modifier", "Music", "Random", "Shape"], EffectRegistry.All.Select(i => i.Family).Distinct().Order());
         Assert.Equal(5, RandomTypes.Count);
     }
 
