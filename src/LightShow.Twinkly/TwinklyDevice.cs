@@ -11,7 +11,7 @@ namespace LightShow.Twinkly;
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>
-public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice
+public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage
 {
     // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
     // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
@@ -165,6 +165,38 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
             }, ct);
         }
     }
+
+    /// <summary>The movies stored on the device. Only reads (GET); changes nothing on the device.</summary>
+    /// <remarks><see cref="DeviceMovieInfo.MovieId"/> is the movie's <c>unique_id</c>: it stays the same when the device
+    /// renumbers its list. Firmware without the movie list (before 2.5.6) holds one unnamed movie, listed as "current".</remarks>
+    public async Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default)
+    {
+        if (!_connected)
+            throw NotConnected();
+
+        if (_profile.NewMovieApi)
+        {
+            var list = await _api.GetAsync<MoviesReply>("movies", ct);
+            return [.. list.Movies.Select(m => new DeviceMovieInfo(m.UniqueId, m.Name, m.Fps, m.LedsPerFrame, m.FramesNumber, m.DescriptorType))];
+        }
+
+        // Unverified on old firmware (none at hand); the reply shape is the one fw 2.11.0 gives for the same call.
+        var config = await _api.GetAsync<MovieConfigReply>("led/movie/config", ct);
+        if (config.FramesNumber <= 0)
+            return [];
+        int fps = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(1, config.FrameDelay)));
+        return [new DeviceMovieInfo("current", "current", fps, config.LedsNumber, config.FramesNumber, $"{ColorFormat.ToString().ToLowerInvariant()}_raw")];
+    }
+
+    /// <summary>Always null: Twinkly firmware has no call that gives stored movie frames back.</summary>
+    /// <remarks>
+    /// Checked on a TWS400GOP2 with firmware 2.11.0 (2026-12-20) and against xled-docs: movie frames can only be sent
+    /// (POST <c>movies/full</c>, <c>led/movie/full</c>). GET <c>movies/full</c>, <c>movies/{id}</c> and the like answer
+    /// 404 with code 1101; GET <c>led/movie/full</c> answers <c>{"frames_number":0,"code":1000}</c> without frames.
+    /// If a firmware ever exports movies, download here; the backup then picks them up unchanged.
+    /// </remarks>
+    public Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default) =>
+        _connected ? Task.FromResult<DownloadedMovie?>(null) : Task.FromException<DownloadedMovie?>(NotConnected());
 
     public Task PlayMovieAsync(CancellationToken ct = default) => LeaveRealtimeAsync("movie", ct);
 

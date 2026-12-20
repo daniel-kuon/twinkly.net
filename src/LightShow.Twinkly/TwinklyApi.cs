@@ -39,6 +39,28 @@ internal sealed class MovieReply : Reply
     public int Id { get; init; }
 }
 
+internal sealed class MoviesReply : Reply
+{
+    public List<MovieEntry> Movies { get; init; } = [];
+}
+
+internal sealed class MovieEntry
+{
+    public string Name { get; init; } = "";
+    public string UniqueId { get; init; } = "";
+    public string DescriptorType { get; init; } = "";
+    public int LedsPerFrame { get; init; }
+    public int FramesNumber { get; init; }
+    public int Fps { get; init; }
+}
+
+internal sealed class MovieConfigReply : Reply
+{
+    public int FrameDelay { get; init; }
+    public int LedsNumber { get; init; }
+    public int FramesNumber { get; init; }
+}
+
 /// <summary>The xled REST calls the driver needs, with token handling. Not thread-safe.</summary>
 internal sealed class TwinklyApi(string address, HttpClient http)
 {
@@ -67,6 +89,8 @@ internal sealed class TwinklyApi(string address, HttpClient http)
     public Task<GestaltReply> GetGestaltAsync(CancellationToken ct) => SendAsync<GestaltReply>(HttpMethod.Get, "gestalt", null, ct);
 
     public Task<VersionReply> GetFirmwareVersionAsync(CancellationToken ct) => SendAsync<VersionReply>(HttpMethod.Get, "fw/version", null, ct);
+
+    public Task<T> GetAsync<T>(string path, CancellationToken ct) where T : Reply => SendAsync<T>(HttpMethod.Get, path, null, ct);
 
     /// <param name="mode">"off", "rt" or "movie".</param>
     public Task SetModeAsync(string mode, CancellationToken ct) => PostAsync<Reply>("led/mode", new { mode }, ct);

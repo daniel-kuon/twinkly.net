@@ -1,7 +1,7 @@
 namespace LightShow.Core;
 
 /// <summary>In-memory device that records what it is sent. For tests and previews.</summary>
-public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format = ColorFormat.Rgb) : ILightDevice
+public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format = ColorFormat.Rgb) : ILightDevice, IMovieStorage
 {
     public string Id => id;
     public string Name => id;
@@ -23,7 +23,41 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
     public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
     {
         UploadedMovie = frames;
+        AddMovie("LightShow", frames, Math.Max(1, (int)Math.Round(fps)));
         return Task.CompletedTask;
+    }
+
+    /// <summary>A movie stored on the virtual device. <paramref name="Downloadable"/> false imitates firmware that cannot export it.</summary>
+    public sealed record StoredMovie(string Id, string Name, int Fps, IReadOnlyList<Rgb[]> Frames, bool Downloadable = true);
+
+    /// <summary>The movies on the device; change freely to imitate renames, edits and deletions.</summary>
+    public List<StoredMovie> Movies { get; } = [];
+    private int _nextMovieId = 1;
+
+    /// <summary>Stores a named movie, as if a user had put it on the device. Ids are never reused.</summary>
+    public StoredMovie AddMovie(string name, IReadOnlyList<Rgb[]> frames, int fps, bool downloadable = true)
+    {
+        var movie = new StoredMovie((_nextMovieId++).ToString(System.Globalization.CultureInfo.InvariantCulture), name, fps, frames, downloadable);
+        Movies.Add(movie);
+        return movie;
+    }
+
+    private DeviceMovieInfo InfoOf(StoredMovie m) => new(m.Id, m.Name, m.Fps, pixelCount, m.Frames.Count, $"{format.ToString().ToLowerInvariant()}_raw");
+
+    public Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<DeviceMovieInfo>>([.. Movies.Select(InfoOf)]);
+
+    public Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default)
+    {
+        var movie = Movies.Find(m => m.Id == movieId) ?? throw new KeyNotFoundException($"Device '{id}' has no movie '{movieId}'.");
+        if (!movie.Downloadable)
+            return Task.FromResult<DownloadedMovie?>(null);
+
+        int frameSize = pixelCount * ColorEncoder.BytesPerLed(format);
+        var raw = new byte[movie.Frames.Count * frameSize];
+        for (int i = 0; i < movie.Frames.Count; i++)
+            ColorEncoder.Encode(movie.Frames[i], format, raw.AsSpan(i * frameSize, frameSize));
+        return Task.FromResult<DownloadedMovie?>(new DownloadedMovie(InfoOf(movie), raw));
     }
 
     public Task PlayMovieAsync(CancellationToken ct = default) => Task.CompletedTask;
