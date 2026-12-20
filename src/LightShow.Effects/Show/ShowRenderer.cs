@@ -22,6 +22,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     private readonly Dictionary<GroupDefinition, string> _definitionJson = [];
     private readonly List<string> _warnings = [];
     private int _groups;        // group copies played in this output frame (root only)
+    private bool _skippedAhead; // live mode skipped a forward jump in this output frame (root only)
     private string[] _path = []; // ids of the groups this renderer sits inside, outermost first
     private Rgb[]? _rgb;
     private Rgba[]? _rgba;
@@ -44,6 +45,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
     /// <summary>For playing live: after a forward jump of more than 0.5 s (a stall, a suspended app) trails and particles start
     /// afresh at the new time instead of being replayed, so a slow frame can never cause more work for the next one.
+    /// Going back in time or switching to another timeline is replayed as usual.
     /// Leave off for scrubbing and rendering, where a frame must look the same however playback got there.</summary>
     public bool LiveMode
     {
@@ -169,6 +171,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             _definitionJson.Clear();
             _warnings.Clear();
             _groups = 0;
+            _skippedAhead = false;
         }
 
         EffectContext Context(double at, double dt, MusicFrame m) => new()
@@ -189,9 +192,11 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         bool same = ReferenceEquals(source, _playing);
         if (!same || target < _step || target - _step > Modifier.MaxCatchUpSteps && !StepThroughGaps)
         {
-            // Live: carry on from the new time without replaying — also inside a group, which starts over (not "same")
-            // whenever the renderer playing it skipped ahead.
-            bool skip = LiveMode && (same ? target > _step : _root != null);
+            // Live: carry on from the new time without replaying after a forward jump — also inside a group, which starts
+            // over (not "same") because the renderer playing it skipped ahead. Going back or switching timelines replays.
+            var root = _root ?? this;
+            bool skip = LiveMode && (same ? target > _step : root._skippedAhead);
+            root._skippedAhead |= skip;
             foreach (var effect in contents) effect.Reset();
             _playing = source;
             _step = (skip ? target : Math.Min(Modifier.StepAt(replayFrom()), target)) - 1;

@@ -126,6 +126,40 @@ public class SeekTests
     }
 
     [Fact]
+    public void LiveMode_BackwardSeek_ReplaysAsNormal_AlsoInsideGroups()
+    {
+        EffectJson.Register<CountingInGroup>("test.countingInGroup");
+        var show = new Show();
+        show.Groups.Add(new GroupDefinition
+        {
+            Id = "g", Length = 1000,
+            Content = Kit.Timeline(
+                Kit.Track(0, Kit.Clip(new CountingInGroup(), duration: 1000)),
+                Kit.Track(1, Kit.Clip(new Gravity().With(("lifetime", 2f)), duration: 1000))),
+        });
+        var counter = new Counting();
+        var t = Kit.Timeline(
+            Kit.Track(0, Kit.Clip(counter, duration: 1000)),
+            Kit.Track(1, Kit.Clip(new GroupInstanceEffect { DefinitionId = "g" }, duration: 1000)));
+        var g = Kit.Line();
+        var r = new ShowRenderer(show, g) { LiveMode = true };
+        r.At(t, 0, g);
+        r.At(t, 500, g);
+
+        int before = counter.Renders, beforeInGroup = CountingInGroup.Renders;
+        r.At(t, 100, g); // the user drags the playhead back
+        Assert.InRange(counter.Renders - before, 30, 40); // the catch-up margin; nothing out here remembers more
+        // In the group: about 2 s of memory plus the margins.
+        Assert.InRange(CountingInGroup.Renders - beforeInGroup, 2 * 60, 4 * 60);
+
+        // Switching to another timeline replays too.
+        var other = Kit.Timeline(Kit.Track(0, Kit.Clip(new GroupInstanceEffect { DefinitionId = "g" }, duration: 1000)));
+        beforeInGroup = CountingInGroup.Renders;
+        r.At(other, 300, g);
+        Assert.InRange(CountingInGroup.Renders - beforeInGroup, 2 * 60, 4 * 60);
+    }
+
+    [Fact]
     public void LiveMode_Off_ForwardJumpReplaysTheMemoryHorizon()
     {
         var counter = new Counting();
