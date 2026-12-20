@@ -1,7 +1,7 @@
 namespace LightShow.Core;
 
 /// <summary>In-memory device that records what it is sent. For tests and previews.</summary>
-public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format = ColorFormat.Rgb) : ILightDevice, IMovieStorage
+public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format = ColorFormat.Rgb) : ILightDevice, IMovieStorage, ISolidColorOutput
 {
     public string Id => id;
     public string Name => id;
@@ -17,6 +17,15 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
     {
         SentFrames.Add(frame.ToArray());
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Colors received over the solid-color path (not added to <see cref="SentFrames"/>).</summary>
+    public List<Rgb> SolidColors { get; } = [];
+
+    public Task SetSolidColorAsync(Rgb color, CancellationToken ct = default)
+    {
+        SolidColors.Add(color);
         return Task.CompletedTask;
     }
 

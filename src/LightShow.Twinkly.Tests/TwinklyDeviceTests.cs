@@ -18,6 +18,7 @@ public class TwinklyDeviceTests
         public int Logins => Requests.Count(r => r.Path == "/xled/v1/login");
         public int GestaltUnauthorized { get; set; }
         public string Firmware { get; set; } = "2.11.0";
+        public string LedProfile { get; set; } = "AWW";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -33,7 +34,7 @@ public class TwinklyDeviceTests
             string json = path switch
             {
                 "/xled/v1/login" => $$"""{"authentication_token":"{{Convert.ToBase64String([0, 0, 0, 0, 0, 0, 0, (byte)Logins])}}","authentication_token_expires_in":14400,"challenge-response":"abc","code":1000}""",
-                "/xled/v1/gestalt" => Gestalt,
+                "/xled/v1/gestalt" => Gestalt.Replace("\"AWW\"", $"\"{LedProfile}\""),
                 "/xled/v1/fw/version" => Version.Replace("2.11.0", Firmware),
                 "/xled/v1/movies/new" => """{"id":3,"code":1000}""",
                 _ => Ok,
@@ -197,6 +198,100 @@ public class TwinklyDeviceTests
             Assert.Contains("not connected", e.Message);
         }
         Assert.Empty(fake.Requests);
+    }
+
+    private static string[] Sent(FakeTwinkly fake, int from) =>
+        [.. fake.Requests.Skip(from).Select(r => $"{r.Path["/xled/v1/".Length..]} {Encoding.UTF8.GetString(r.Body)}")];
+
+    [Fact]
+    public async Task SetSolidColor_Aww_EntersColorModeOnce_ThenPostsAmberWarmCold()
+    {
+        var (device, fake) = await ConnectAsync();
+        int before = fake.Requests.Count;
+        var ct = TestContext.Current.CancellationToken;
+        var mixed = new Rgb(1f, 0.6f, 0.2f);
+        var wire = new byte[3];
+        ColorEncoder.Encode([mixed], ColorFormat.Aww, wire); // amber, warm, cold (ColorEncoder.AwwOrder)
+
+        await device.SetSolidColorAsync(new Rgb(1f, 0f, 0f), ct);
+        await device.SetSolidColorAsync(mixed, ct);
+        await device.SetSolidColorAsync(Rgb.Black, ct);
+
+        // As in the old client's SetAwwColorRequest: the three AWW bytes travel as red, green, blue.
+        Assert.Equal(3, wire.Distinct().Count());
+        Assert.Equal(
+        [
+            """led/mode {"mode":"color"}""",
+            """led/color {"red":255,"green":0,"blue":0}""",
+            $$"""led/color {"red":{{wire[0]}},"green":{{wire[1]}},"blue":{{wire[2]}}}""",
+            """led/color {"red":0,"green":0,"blue":0}""",
+        ], Sent(fake, before));
+    }
+
+    [Theory]
+    [InlineData("RGB", """led/color {"red":255,"green":128,"blue":0}""")]
+    [InlineData("RGBW", """led/color {"red":204,"green":102,"blue":0,"white":51}""")]
+    public async Task SetSolidColor_RgbAndRgbw_PostTheirChannels(string profile, string expected)
+    {
+        var fake = new FakeTwinkly { LedProfile = profile };
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+        int before = fake.Requests.Count;
+
+        await device.SetSolidColorAsync(profile == "RGB" ? new Rgb(1f, 0.5f, 0f) : new Rgb(1.2f, 0.6f, 0.2f), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["""led/mode {"mode":"color"}""", expected], Sent(fake, before));
+    }
+
+    [Fact]
+    public async Task SolidColorAndFrames_SwitchModeOnlyWhenThePathChanges()
+    {
+        var fake = new FakeTwinkly();
+        await using var device = new TwinklyDevice("127.0.0.1", new HttpClient(fake)); // frames go to a closed local UDP port
+        var ct = TestContext.Current.CancellationToken;
+        await device.ConnectAsync(ct);
+        int before = fake.Requests.Count;
+
+        await device.SetSolidColorAsync(Rgb.White, ct);
+        await device.SendFrameAsync(new Rgb[400], ct);
+        await device.SendFrameAsync(new Rgb[400], ct);
+        await device.SetSolidColorAsync(Rgb.White, ct);
+        await device.SetOffAsync(ct);
+        await device.SetSolidColorAsync(Rgb.White, ct);
+
+        Assert.Equal(["led/mode", "led/color", "led/mode", "led/mode", "led/color", "led/mode", "led/mode", "led/color"],
+            Sent(fake, before).Select(r => r.Split(' ')[0]));
+        Assert.Equal(["color", "rt", "color", "off", "color"],
+            Sent(fake, before).Where(r => r.StartsWith("led/mode")).Select(r => r.Split('"')[3]));
+    }
+
+    [Fact]
+    public async Task SetSolidColor_BeforeConnect_Throws()
+    {
+        var fake = new FakeTwinkly();
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => device.SetSolidColorAsync(Rgb.White, TestContext.Current.CancellationToken));
+        Assert.Contains("not connected", e.Message);
+        Assert.Empty(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task UploadMovie_NotFiniteFps_Throws(double fps)
+    {
+        foreach (string firmware in new[] { "2.11.0", "2.4.14" }) // movie list and frame-delay firmware
+        {
+            var fake = new FakeTwinkly { Firmware = firmware };
+            await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+            await device.ConnectAsync(TestContext.Current.CancellationToken);
+            int before = fake.Requests.Count;
+
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => device.UploadMovieAsync([new Rgb[400]], fps, TestContext.Current.CancellationToken));
+            Assert.Equal(before, fake.Requests.Count);
+        }
     }
 
     [Fact]

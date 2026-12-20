@@ -17,6 +17,7 @@ public class MovieDownloadTests
     private sealed class FakeTwinkly(string firmware) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
+        public string MoviesJson { get; set; } = Movies;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -27,7 +28,7 @@ public class MovieDownloadTests
                 "login" => """{"authentication_token":"AAAAAAAAAAE=","authentication_token_expires_in":14400,"challenge-response":"abc","code":1000}""",
                 "gestalt" => Gestalt,
                 "fw/version" => $$"""{"version":"{{firmware}}","code":1000}""",
-                "movies" => Movies,
+                "movies" => MoviesJson,
                 "led/movie/config" => MovieConfig,
                 _ => """{"code":1000}""",
             };
@@ -57,6 +58,21 @@ public class MovieDownloadTests
             new DeviceMovieInfo("11111111-2222-3333-4444-555555555555", "LightShow", 10, 400, 2, "rgb_raw"),
         ], movies);
         Assert.Equal(["GET movies"], fake.Requests);
+    }
+
+    [Fact]
+    public async Task ListMovies_WithoutUniqueId_UsesTheNumericId()
+    {
+        var (device, fake) = await ConnectAsync();
+        fake.MoviesJson = """{"movies":[{"id":7,"name":"Old","descriptor_type":"rgb_raw","leds_per_frame":400,"frames_number":3,"fps":12},{"id":8,"name":"Empty","unique_id":"","descriptor_type":"rgb_raw","leds_per_frame":400,"frames_number":1,"fps":1}],"code":1000}""";
+
+        var movies = await device.ListMoviesAsync(Ct);
+
+        Assert.Equal(
+        [
+            new DeviceMovieInfo("7", "Old", 12, 400, 3, "rgb_raw"),
+            new DeviceMovieInfo("8", "Empty", 1, 400, 1, "rgb_raw"),
+        ], movies);
     }
 
     [Fact]

@@ -19,7 +19,10 @@ public sealed class Led
 
 public enum ScanMode { Tree3D, Wall2D }
 
-public sealed record DeviceInfo(string Id, string Driver, string Address, string Name, int PixelCount, ColorFormat Format);
+/// <param name="Timing">How fast the controller takes frames, from the frame-rate test; null = not measured (no limit).</param>
+/// <param name="Output">Whether uniform frames may use the device's solid-color path.</param>
+public sealed record DeviceInfo(string Id, string Driver, string Address, string Name, int PixelCount, ColorFormat Format,
+    FrameCostModel? Timing = null, OutputMode Output = OutputMode.Auto);
 
 /// <summary>Camera facts found by the scan, kept so later stops (e.g. a verification stop) can be checked against the
 /// stored positions. Only valid for images of the same size taken with the same lens.</summary>

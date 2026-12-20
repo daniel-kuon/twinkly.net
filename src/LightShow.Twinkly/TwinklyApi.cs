@@ -46,8 +46,9 @@ internal sealed class MoviesReply : Reply
 
 internal sealed class MovieEntry
 {
+    public int Id { get; init; }
     public string Name { get; init; } = "";
-    public string UniqueId { get; init; } = "";
+    public string? UniqueId { get; init; }
     public string DescriptorType { get; init; } = "";
     public int LedsPerFrame { get; init; }
     public int FramesNumber { get; init; }
@@ -92,7 +93,7 @@ internal sealed class TwinklyApi(string address, HttpClient http)
 
     public Task<T> GetAsync<T>(string path, CancellationToken ct) where T : Reply => SendAsync<T>(HttpMethod.Get, path, null, ct);
 
-    /// <param name="mode">"off", "rt" or "movie".</param>
+    /// <param name="mode">"off", "rt", "movie" or "color".</param>
     public Task SetModeAsync(string mode, CancellationToken ct) => PostAsync<Reply>("led/mode", new { mode }, ct);
 
     public Task<T> PostAsync<T>(string path, object body, CancellationToken ct) where T : Reply =>

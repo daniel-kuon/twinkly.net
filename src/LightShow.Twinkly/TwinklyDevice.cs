@@ -11,7 +11,7 @@ namespace LightShow.Twinkly;
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>
-public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage
+public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, ISolidColorOutput
 {
     // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
     // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
@@ -24,13 +24,15 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     private ProtocolProfile _profile = TwinklyProtocol.ForFirmware("");
     private byte[] _frameBytes = [];
     private bool _connected;
-    private bool _realtime;
+    private string? _mode; // the led/mode this driver set last; null = unknown, set it again
     private long _lastFrameAt;
 
     public string Id { get; private set; } = address;
     public string Name { get; private set; } = address;
     public int PixelCount { get; private set; }
     public ColorFormat ColorFormat { get; private set; }
+    /// <summary><see cref="DeviceCapabilities.MaxFps"/> is the gestalt's <c>frame_rate</c>: the rate the controller measured
+    /// for itself, usually fractional (e.g. 14.87). Movie uploads need a whole rate — round down for <see cref="UploadMovieAsync"/>.</summary>
     public DeviceCapabilities Capabilities { get; private set; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: 0, MaxFps: 0);
 
     /// <summary>
@@ -59,7 +61,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         _profile = TwinklyProtocol.ForFirmware(firmware.Version);
         _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
         _udp.Connect(_address, TwinklyUdp.Port);
-        _realtime = false; // a reconnect must switch to rt again
+        _mode = null; // a reconnect must set the mode again
         _lastFrameAt = 0;
         _connected = true;
 
@@ -101,25 +103,54 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         bool renew = DateTime.UtcNow >= _api.TokenExpiresUtc - TokenRenewMargin;
         if (renew)
             await _api.LoginAsync(ct);
-        if (renew || !_realtime || Stopwatch.GetElapsedTime(_lastFrameAt) > RealtimeIdleLimit)
-        {
-            await _api.SetModeAsync("rt", ct);
-            _realtime = true;
-        }
+        if (renew || _mode != "rt" || Stopwatch.GetElapsedTime(_lastFrameAt) > RealtimeIdleLimit)
+            await SetModeAsync("rt", ct);
 
         foreach (var packet in TwinklyUdp.BuildPackets(_profile.RealtimeUdpVersion, _api.TokenBytes, frameBytes.Span, PixelCount))
             await _udp.SendAsync(packet, ct);
         _lastFrameAt = Stopwatch.GetTimestamp();
     }
 
+    /// <summary>
+    /// Shows one color on all LEDs through color mode (<c>led/color</c>), which costs the controller far less than a
+    /// real-time frame. Enters color mode on the first call; the next <see cref="SendFrameAsync"/> switches back to rt.
+    /// </summary>
+    /// <remarks>The color goes through <see cref="ColorEncoder"/> like a frame. RGB: red/green/blue. RGBW: plus white.
+    /// AWW: the amber, warm and cold bytes travel as red, green and blue, as in the old client (unverified on hardware).</remarks>
+    public async Task SetSolidColorAsync(Rgb color, CancellationToken ct = default)
+    {
+        if (!_connected)
+            throw NotConnected();
+
+        Span<byte> wire = stackalloc byte[ColorEncoder.BytesPerLed(ColorFormat)];
+        ColorEncoder.Encode([color], ColorFormat, wire);
+        object body = ColorFormat == ColorFormat.Rgbw
+            ? new { Red = wire[1], Green = wire[2], Blue = wire[3], White = wire[0] } // wire order is W,R,G,B
+            : new { Red = wire[0], Green = wire[1], Blue = wire[2] };
+
+        if (_mode != "color")
+            await SetModeAsync("color", ct);
+        await _api.PostAsync<Reply>("led/color", body, ct);
+    }
+
+    private async Task SetModeAsync(string mode, CancellationToken ct)
+    {
+        _mode = null; // unknown if the call fails half-way
+        await _api.SetModeAsync(mode, ct);
+        _mode = mode;
+    }
+
     /// <summary>Stores the movie on the device and selects it; <see cref="PlayMovieAsync"/> starts it.</summary>
     /// <param name="fps">Firmware with the movie list (2.5.6 and later) only takes whole frames per second. Older firmware
     /// takes a whole number of milliseconds per frame, to which 1000 / fps is rounded.</param>
     /// <exception cref="ArgumentException"><paramref name="fps"/> is not a whole number and the firmware needs one.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fps"/> is NaN, infinite, zero or negative.</exception>
     public async Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
     {
         if (!_connected)
             throw NotConnected();
+        if (!double.IsFinite(fps))
+            throw new ArgumentOutOfRangeException(nameof(fps), fps, "Frames per second must be a finite number.");
         if (_profile.NewMovieApi && !(Math.Abs(fps - Math.Round(fps)) < 1e-6))
             throw new ArgumentException(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"Device '{Name}' plays movies at whole frames per second only, not {fps}. Render the movie at a whole frame rate."), nameof(fps));
@@ -168,7 +199,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
 
     /// <summary>The movies stored on the device. Only reads (GET); changes nothing on the device.</summary>
     /// <remarks><see cref="DeviceMovieInfo.MovieId"/> is the movie's <c>unique_id</c>: it stays the same when the device
-    /// renumbers its list. Firmware without the movie list (before 2.5.6) holds one unnamed movie, listed as "current".</remarks>
+    /// renumbers its list. A movie without one is listed under its numeric <c>id</c>. Firmware without the movie list (before 2.5.6) holds one unnamed movie, listed as "current".</remarks>
     public async Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default)
     {
         if (!_connected)
@@ -177,7 +208,8 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         if (_profile.NewMovieApi)
         {
             var list = await _api.GetAsync<MoviesReply>("movies", ct);
-            return [.. list.Movies.Select(m => new DeviceMovieInfo(m.UniqueId, m.Name, m.Fps, m.LedsPerFrame, m.FramesNumber, m.DescriptorType))];
+            return [.. list.Movies.Select(m => new DeviceMovieInfo(
+                string.IsNullOrEmpty(m.UniqueId) ? m.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) : m.UniqueId, m.Name, m.Fps, m.LedsPerFrame, m.FramesNumber, m.DescriptorType))];
         }
 
         // Unverified on old firmware (none at hand); the reply shape is the one fw 2.11.0 gives for the same call.
@@ -198,17 +230,11 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     public Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default) =>
         _connected ? Task.FromResult<DownloadedMovie?>(null) : Task.FromException<DownloadedMovie?>(NotConnected());
 
-    public Task PlayMovieAsync(CancellationToken ct = default) => LeaveRealtimeAsync("movie", ct);
+    public Task PlayMovieAsync(CancellationToken ct = default) =>
+        _connected ? SetModeAsync("movie", ct) : Task.FromException(NotConnected());
 
-    public Task SetOffAsync(CancellationToken ct = default) => LeaveRealtimeAsync("off", ct);
-
-    private Task LeaveRealtimeAsync(string mode, CancellationToken ct)
-    {
-        if (!_connected)
-            return Task.FromException(NotConnected());
-        _realtime = false;
-        return _api.SetModeAsync(mode, ct);
-    }
+    public Task SetOffAsync(CancellationToken ct = default) =>
+        _connected ? SetModeAsync("off", ct) : Task.FromException(NotConnected());
 
     private InvalidOperationException NotConnected() => new($"Twinkly device at {_address} is not connected; call ConnectAsync first.");
 

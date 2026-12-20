@@ -60,6 +60,42 @@ public class HardwareTests
         }
     }
 
+    /// <summary>
+    /// Lights the string, so it needs someone watching: runs only with LIGHTSHOW_TWINKLY_VISUAL=1 on top of the IP.
+    /// Expect one second of white/black flashes (solid-color path), then one second of three-color blocks on a
+    /// quarter of the string, limited by a guessed cost model.
+    /// </summary>
+    [Fact]
+    public async Task Hardware_Visual_SolidColorAndLimitedFrames()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("LIGHTSHOW_TWINKLY_VISUAL") == "1", "LIGHTSHOW_TWINKLY_VISUAL is not 1.");
+        await using var device = await ConnectAsync();
+        try
+        {
+            var output = new DeviceOutput(device, new FrameCostModel(BaseMs: 20, PerChangedLedMs: 0.1, SolidColorMs: 50, ModeSwitchMs: 100), OutputMode.Auto);
+            await using (output)
+            {
+                foreach (var color in FrameRateProbe.SolidSequence(10))
+                {
+                    output.Submit(Enumerable.Repeat(color, device.PixelCount).ToArray());
+                    await Task.Delay(100, Ct);
+                }
+                foreach (var frame in FrameRateProbe.FrameSequence(device.PixelCount, 0.25, 60, seed: 1))
+                {
+                    output.Submit(frame);
+                    await Task.Delay(1000 / 60, Ct);
+                }
+            }
+            Log($"solid sends {output.SolidColorSends}, frames sent {output.FramesSent}, dropped {output.FramesDropped}, error {output.LastError?.Message}");
+            Assert.Null(output.LastError);
+            Assert.True(output.SolidColorSends > 0 && output.FramesSent > 0);
+        }
+        finally
+        {
+            await device.SetOffAsync(CancellationToken.None); // also after a failure or cancellation
+        }
+    }
+
     [Fact]
     public async Task Hardware_Discovery_FindsDevice()
     {

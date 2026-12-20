@@ -1,19 +1,34 @@
 namespace LightShow.Core;
 
-/// <summary>Splits a global frame (indexed like <see cref="Installation.Leds"/>) into per-device frames in local index order.</summary>
-public sealed class FrameRouter
+/// <summary>
+/// Splits a global frame (indexed like <see cref="Installation.Leds"/>) into per-device frames in local index order and
+/// hands each to that device's <see cref="DeviceOutput"/>, which limits the rate to what the controller can show
+/// (<see cref="DeviceInfo.Timing"/>) and picks the solid-color path for uniform frames (<see cref="DeviceInfo.Output"/>).
+/// Disposing stops the outputs; the devices stay open.
+/// </summary>
+public sealed class FrameRouter : IAsyncDisposable
 {
-    private readonly (ILightDevice Device, Rgb[] Buffer)?[] _targets; // per LED; null = device not connected
+    private readonly (DeviceOutput Output, Rgb[] Buffer)?[] _targets; // per LED; null = device not connected
     private readonly int[] _localIndex;
-    private readonly (ILightDevice Device, Rgb[] Buffer)[] _devices;
+    private readonly (DeviceOutput Output, Rgb[] Buffer)[] _devices;
 
-    /// <param name="inst">LED order is captured now; build a new router after changing <see cref="Installation.Leds"/>.</param>
+    /// <summary>The output stage of each connected device by id, e.g. to show sent and dropped frame counts.</summary>
+    public IReadOnlyDictionary<string, DeviceOutput> Outputs { get; }
+
+    /// <param name="inst">LED order and device settings are captured now; build a new router after changing them.</param>
     /// <param name="devices">Connected devices by id. LEDs of devices missing here are skipped.</param>
-    public FrameRouter(Installation inst, IReadOnlyDictionary<string, ILightDevice> devices)
+    /// <param name="time">Clock for the frame limiters; tests pass a fake.</param>
+    public FrameRouter(Installation inst, IReadOnlyDictionary<string, ILightDevice> devices, TimeProvider? time = null)
     {
-        var byId = devices.ToDictionary(d => d.Key, d => (d.Value, new Rgb[d.Value.PixelCount]));
+        var byId = devices.ToDictionary(d => d.Key, d =>
+        {
+            var info = inst.Devices.Find(i => i.Id == d.Key);
+            var output = new DeviceOutput(d.Value, info?.Timing ?? FrameCostModel.Unlimited, info?.Output ?? OutputMode.Auto, time);
+            return (output, new Rgb[d.Value.PixelCount]);
+        });
+        Outputs = byId.ToDictionary(d => d.Key, d => d.Value.output);
         _devices = [.. byId.Values];
-        _targets = new (ILightDevice, Rgb[])?[inst.Leds.Count];
+        _targets = new (DeviceOutput, Rgb[])?[inst.Leds.Count];
         _localIndex = new int[inst.Leds.Count];
         for (int i = 0; i < inst.Leds.Count; i++)
         {
@@ -26,17 +41,29 @@ public sealed class FrameRouter
         }
     }
 
+    /// <summary>Queues the frame for every device and returns; it does not wait for the devices. Send failures show
+    /// in <see cref="DeviceOutput.LastError"/>.</summary>
     // ponytail: buffers are reused, so calls must not overlap; allocate per call if concurrent senders appear.
     public Task SendAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
     {
         if (frame.Length != _targets.Length)
             return Task.FromException(new ArgumentException($"Frame has {frame.Length} colors, installation has {_targets.Length} LEDs.", nameof(frame)));
+        if (ct.IsCancellationRequested)
+            return Task.FromCanceled(ct);
 
         var src = frame.Span;
         for (int i = 0; i < src.Length; i++)
             if (_targets[i] is var (_, buffer))
                 buffer[_localIndex[i]] = src[i];
 
-        return Task.WhenAll(_devices.Select(d => d.Device.SendFrameAsync(d.Buffer, ct)));
+        foreach (var (output, buffer) in _devices)
+            output.Submit(buffer);
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var (output, _) in _devices)
+            await output.DisposeAsync().ConfigureAwait(false);
     }
 }

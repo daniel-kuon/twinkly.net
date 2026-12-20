@@ -1,5 +1,7 @@
 namespace LightShow.Core;
 
+/// <param name="MaxFps">The rate the device reports for itself; may be fractional (Twinkly: the measured gestalt
+/// rate, e.g. 14.87). Movie uploads may need a whole rate, see <see cref="ILightDevice.UploadMovieAsync"/>.</param>
 public sealed record DeviceCapabilities(bool Realtime, bool MovieUpload, int MovieCapacityFrames, double MaxFps);
 
 /// <summary>A brand-neutral light device. Frames are linear <see cref="Rgb"/>, one entry per pixel in local index order.</summary>
