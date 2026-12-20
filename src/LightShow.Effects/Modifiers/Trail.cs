@@ -13,7 +13,7 @@ public sealed class Trail : Modifier
     protected override void Clear() => _glow = [];
 
     /// <summary>Time until the glow has faded below one step of an 8-bit channel (decay^t &lt; 1/255); a seek may be off by that much.</summary>
-    public override double MemorySeconds => MaxParam("decay") switch
+    public override double GetMemorySeconds() => MaxParam("decay") switch
     {
         <= 0 => 0,
         < 1 and var decay => Math.Log(1 / 255.0) / Math.Log(decay),

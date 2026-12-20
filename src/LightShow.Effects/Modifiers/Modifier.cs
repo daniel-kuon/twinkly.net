@@ -16,11 +16,11 @@ public abstract class Modifier : CatalogEffect
     private long _steps;
 
     /// <summary>How far back this modifier remembers, in seconds: what was below it longer ago than this no longer shows in
-    /// its output. <see cref="ShowRenderer"/> replays no more than this after a seek. Infinity when it never forgets.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public virtual double MemorySeconds => double.PositiveInfinity;
+    /// its output. <see cref="ShowRenderer"/> replays no more than this after a seek. Infinity when it never forgets.
+    /// A method, not a property, so it is never written into a saved show (infinity is not valid JSON).</summary>
+    public virtual double GetMemorySeconds() => double.PositiveInfinity;
 
-    /// <summary>Largest value parameter <paramref name="name"/> can take, for <see cref="MemorySeconds"/>; NaN if it is not set.</summary>
+    /// <summary>Largest value parameter <paramref name="name"/> can take, for <see cref="GetMemorySeconds"/>; NaN if it is not set.</summary>
     protected double MaxParam(string name) => Params.GetValueOrDefault(name) switch
     {
         ConstantParam c => c.Value,

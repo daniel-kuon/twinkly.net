@@ -27,7 +27,7 @@ public abstract class ParticleModifier : Modifier
     protected override void Clear() => _particles.Clear();
 
     /// <summary>The particle lifetime: older particles are gone, wherever they flew or fell to.</summary>
-    public override double MemorySeconds => MaxParam("lifetime") is >= 0 and var lifetime ? lifetime : double.PositiveInfinity;
+    public override double GetMemorySeconds() => MaxParam("lifetime") is >= 0 and var lifetime ? lifetime : double.PositiveInfinity;
 
     /// <summary>Move one particle forward by <paramref name="dt"/> seconds.</summary>
     protected abstract void Move(ref Particle p, EffectContext c, double time, float dt);

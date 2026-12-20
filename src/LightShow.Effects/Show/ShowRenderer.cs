@@ -106,7 +106,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// <summary>Renders <paramref name="t"/> at <paramref name="time"/> seconds. If the time went backwards or jumped ahead by more
     /// than 0.5 s, all effects are reset and the clips active now are replayed, so remembered trails and particles are what
     /// they would be after playing straight through. The replay starts no earlier than the modifiers can remember
-    /// (<see cref="Modifier.MemorySeconds"/>), so its cost does not grow with the length of the clips.
+    /// (<see cref="Modifier.GetMemorySeconds"/>), so its cost does not grow with the length of the clips.
     /// With <see cref="LiveMode"/> on, a forward jump is not replayed at all.</summary>
     /// <param name="music">Music analysis at <paramref name="time"/>.</param>
     /// <param name="output">One entry per LED of the installation.</param>
@@ -148,7 +148,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             var now = clips.Where(c => time >= c.Start && time < c.Start + c.Duration).ToList();
             // Memories add up when modifiers are stacked. On top comes the stretch a modifier fills in by itself when it is
             // first rendered: those steps saw the wrong frame below and must have been forgotten again at the target time.
-            double memory = now.Select(c => c.Content).OfType<Modifier>().Sum(m => m.MemorySeconds)
+            double memory = now.Select(c => c.Content).OfType<Modifier>().Sum(m => m.GetMemorySeconds())
                             + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
             return Math.Max(now.Select(c => c.Start).DefaultIfEmpty(time).Min(), time - memory);
         });

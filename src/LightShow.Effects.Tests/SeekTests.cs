@@ -63,16 +63,16 @@ public class SeekTests
     [Fact]
     public void MemorySeconds_PerModifier()
     {
-        Assert.Equal(2.0, new Gravity().With(("lifetime", 2f)).MemorySeconds, 3);
-        Assert.Equal(3.0, new Drift().With(("lifetime", 3f)).MemorySeconds, 3);
-        Assert.Equal(0.0, new Spread().MemorySeconds);
-        Assert.Equal(Math.Log(1 / 255.0) / Math.Log(0.2), new Trail().With(("decay", 0.2f)).MemorySeconds, 3);
-        Assert.Equal(double.PositiveInfinity, new Trail().With(("decay", 1f)).MemorySeconds);
+        Assert.Equal(2.0, new Gravity().With(("lifetime", 2f)).GetMemorySeconds(), 3);
+        Assert.Equal(3.0, new Drift().With(("lifetime", 3f)).GetMemorySeconds(), 3);
+        Assert.Equal(0.0, new Spread().GetMemorySeconds());
+        Assert.Equal(Math.Log(1 / 255.0) / Math.Log(0.2), new Trail().With(("decay", 0.2f)).GetMemorySeconds(), 3);
+        Assert.Equal(double.PositiveInfinity, new Trail().With(("decay", 1f)).GetMemorySeconds());
 
         // A lifetime that changes over time counts with its largest value.
         var keyed = new Gravity();
         keyed.Params["lifetime"] = new KeyframeParam([new(0, 1f), new(10, 4f)]);
-        Assert.Equal(4.0, keyed.MemorySeconds, 3);
+        Assert.Equal(4.0, keyed.GetMemorySeconds(), 3);
     }
 
     [Fact]
