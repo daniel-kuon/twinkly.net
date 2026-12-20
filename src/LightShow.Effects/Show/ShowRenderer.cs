@@ -189,7 +189,9 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         bool same = ReferenceEquals(source, _playing);
         if (!same || target < _step || target - _step > Modifier.MaxCatchUpSteps && !StepThroughGaps)
         {
-            bool skip = same && target > _step && LiveMode; // live: carry on from the new time, do not replay
+            // Live: carry on from the new time without replaying — also inside a group, which starts over (not "same")
+            // whenever the renderer playing it skipped ahead.
+            bool skip = LiveMode && (same ? target > _step : _root != null);
             foreach (var effect in contents) effect.Reset();
             _playing = source;
             _step = (skip ? target : Math.Min(Modifier.StepAt(replayFrom()), target)) - 1;

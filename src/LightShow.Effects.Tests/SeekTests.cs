@@ -95,6 +95,36 @@ public class SeekTests
         Assert.Equal(2, counter.Renders - before);
     }
 
+    /// <summary>Like <see cref="Counting"/>, but can be saved, so it can sit inside a group.</summary>
+    public sealed class CountingInGroup : Effect
+    {
+        public static int Renders;
+        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) => Renders++;
+    }
+
+    [Fact]
+    public void LiveMode_ForwardJump_DoesNotReplayInsideGroupsEither()
+    {
+        EffectJson.Register<CountingInGroup>("test.countingInGroup");
+        var show = new Show();
+        show.Groups.Add(new GroupDefinition
+        {
+            Id = "g", Length = 1000,
+            Content = Kit.Timeline(
+                Kit.Track(0, Kit.Clip(new CountingInGroup(), duration: 1000)),
+                Kit.Track(1, Kit.Clip(new Gravity().With(("lifetime", 30f)), duration: 1000))),
+        });
+        var t = Kit.Timeline(Kit.Track(0, Kit.Clip(new GroupInstanceEffect { DefinitionId = "g" }, duration: 1000)));
+        var g = Kit.Line();
+        var r = new ShowRenderer(show, g) { LiveMode = true };
+        r.At(t, 0, g);
+        r.At(t, 1 / 60.0, g);
+
+        int before = CountingInGroup.Renders;
+        r.At(t, 500, g);
+        Assert.Equal(1, CountingInGroup.Renders - before);
+    }
+
     [Fact]
     public void LiveMode_Off_ForwardJumpReplaysTheMemoryHorizon()
     {
