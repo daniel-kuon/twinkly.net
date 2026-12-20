@@ -7,4 +7,11 @@ public class PageViewModel(string title) : ObservableObject
 {
     /// <summary>Shown in the navigation; also what <see cref="ShellViewModel.NavigateCommand"/> takes.</summary>
     public string Title => title;
+
+    /// <summary>The screen is being shown: read again what other screens may have changed.</summary>
+    public virtual void Entered() { }
+
+    /// <summary>The user moved to another screen: stop what must not go on unseen (output to the lights).
+    /// The shell does not wait for the task, so it must never fault.</summary>
+    public virtual Task LeaveAsync() => Task.CompletedTask;
 }

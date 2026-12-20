@@ -6,26 +6,31 @@ namespace LightShow.App.ViewModels;
 /// <summary>The app frame: the list of screens and the one that is showing.</summary>
 public sealed partial class ShellViewModel : ObservableObject
 {
-    /// <param name="notice">Something the user should know about the start, e.g. settings that could not be read.</param>
-    public ShellViewModel(Workspace workspace, AppSettings settings, string? notice = null)
+    private readonly StartupInfo _startup;
+
+    /// <param name="pages">The screens in navigation order (from the service container); the first one shows at the start.</param>
+    public ShellViewModel(IEnumerable<PageViewModel> pages, StartupInfo startup)
     {
-        Notice = notice;
-        Pages =
-        [
-            new PageViewModel("Devices"), new InstallationsViewModel(workspace, settings, () => Navigate("Scan")), new PageViewModel("Scan"),
-            new PageViewModel("Effects"), new PageViewModel("Timeline"), new PageViewModel("Music"),
-            new SettingsViewModel(workspace, settings),
-        ];
+        _startup = startup;
+        startup.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Notice));
+        Pages = [.. pages];
         CurrentPage = Pages[0];
     }
 
     public IReadOnlyList<PageViewModel> Pages { get; }
-    public string? Notice { get; }
+
+    /// <summary>Something the user should know whatever screen is showing, e.g. settings that could not be read.</summary>
+    public string? Notice => _startup.Notice;
 
     [ObservableProperty] public partial PageViewModel CurrentPage { get; set; }
 
-    // The devices screen may have changed the registry since the installations were read.
-    partial void OnCurrentPageChanged(PageViewModel value) => (value as InstallationsViewModel)?.Refresh();
+    partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue)
+    {
+        _ = oldValue?.LeaveAsync(); // null at the start; not awaited: see PageViewModel.LeaveAsync
+        newValue.Entered();
+        // The devices screen may have changed the registry since the installations were read.
+        (newValue as InstallationsViewModel)?.Refresh();
+    }
 
     /// <summary>Shows the screen with this title; an unknown title changes nothing.</summary>
     [RelayCommand]

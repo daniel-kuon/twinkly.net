@@ -2,7 +2,7 @@ using LightShow.Effects;
 
 namespace LightShow.App.ViewModels;
 
-/// <summary>The settings screen. Every change to the shared <see cref="AppSettings"/> is saved at once.</summary>
+/// <summary>The settings screen. Changes to the shared <see cref="AppSettings"/> are saved by <see cref="SettingsService"/>.</summary>
 public sealed class SettingsViewModel : PageViewModel
 {
     private readonly Workspace _workspace;
@@ -13,7 +13,6 @@ public sealed class SettingsViewModel : PageViewModel
         Settings = settings;
         settings.PropertyChanged += (_, e) =>
         {
-            workspace.SaveSettings(settings);
             if (e.PropertyName == nameof(AppSettings.DisplayUnit)) OnPropertyChanged(nameof(UsePercent));
         };
     }

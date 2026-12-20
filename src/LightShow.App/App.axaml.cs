@@ -30,22 +30,33 @@ public partial class App : Application
 
     private static ShellViewModel CreateShell()
     {
-        var workspace = Workspace.Open(Workspace.DefaultRoot);
-        AppSettings settings;
-        string? notice = null;
-        try { settings = workspace.LoadSettings(); }
-        catch (InvalidDataException e)
-        {
-            settings = new AppSettings();
-            notice = $"Settings could not be read, using defaults. {e.Message}";
-        }
-
-        var services = new ServiceCollection()
-            .AddSingleton(workspace)
-            .AddSingleton(settings)
-            .AddSingleton(s => new ShellViewModel(s.GetRequiredService<Workspace>(), s.GetRequiredService<AppSettings>(), notice));
+        var services = ConfigureServices(Workspace.Open(Workspace.DefaultRoot));
         RegisterPlatformServices?.Invoke(services);
         Services = services.BuildServiceProvider();
         return Services.GetRequiredService<ShellViewModel>();
+    }
+
+    /// <summary>A shell over this workspace with these settings, without platform services (tests).</summary>
+    public static ShellViewModel CreateShell(Workspace workspace, AppSettings settings) =>
+        ConfigureServices(workspace, settings).BuildServiceProvider().GetRequiredService<ShellViewModel>();
+
+    /// <summary>Everything the shared app registers: workspace, settings and the screens in navigation order.</summary>
+    /// <param name="settings">Tests pass their own; otherwise <see cref="SettingsService"/> reads and saves them.</param>
+    public static IServiceCollection ConfigureServices(Workspace workspace, AppSettings? settings = null)
+    {
+        var services = new ServiceCollection().AddSingleton(workspace).AddSingleton<StartupInfo>();
+        if (settings != null) services.AddSingleton(settings);
+        else services.AddSingleton<SettingsService>().AddSingleton(s => s.GetRequiredService<SettingsService>().Settings);
+
+        return services
+            .AddSingleton(_ => new PageViewModel("Devices"))
+            .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
+                () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
+            .AddSingleton(_ => new PageViewModel("Scan"))
+            .AddSingleton(_ => new PageViewModel("Effects"))
+            .AddSingleton(_ => new PageViewModel("Timeline"))
+            .AddSingleton(_ => new PageViewModel("Music"))
+            .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))
+            .AddSingleton<ShellViewModel>();
     }
 }

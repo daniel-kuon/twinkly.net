@@ -479,7 +479,7 @@ public sealed class InstallationsViewModelTests : IDisposable
     public void Shell_shows_the_installations_screen_and_open_scan_navigates_to_scan()
     {
         SaveScanned("tree");
-        var shell = new ShellViewModel(_ws, _settings);
+        var shell = App.CreateShell(_ws, _settings);
         shell.NavigateCommand.Execute("Installations");
         var vm = Assert.IsType<InstallationsViewModel>(shell.CurrentPage);
         vm.Selected = vm.Items.Single();
@@ -493,7 +493,7 @@ public sealed class InstallationsViewModelTests : IDisposable
     public void The_screen_renders_the_list_and_the_selected_installation()
     {
         SaveScanned("tree");
-        var shell = new ShellViewModel(_ws, _settings);
+        var shell = App.CreateShell(_ws, _settings);
         shell.NavigateCommand.Execute("Installations");
         var vm = (InstallationsViewModel)shell.CurrentPage;
         vm.Selected = vm.Items.Single();

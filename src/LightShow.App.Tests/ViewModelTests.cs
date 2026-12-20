@@ -8,7 +8,7 @@ public sealed class ViewModelTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-vm-" + Guid.NewGuid().ToString("N"));
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
-    private ShellViewModel Shell() => new(Workspace.Open(_root), new AppSettings());
+    private ShellViewModel Shell() => App.CreateShell(Workspace.Open(_root), new AppSettings());
 
     [Fact]
     public void Shell_lists_the_seven_screens_in_order_and_starts_on_devices()
@@ -43,7 +43,7 @@ public sealed class ViewModelTests : IDisposable
     public void Unit_toggle_raises_change_on_the_shared_settings_and_is_saved()
     {
         var ws = Workspace.Open(_root);
-        var settings = new AppSettings();
+        var settings = new SettingsService(ws, new StartupInfo()).Settings;
         var vm = new SettingsViewModel(ws, settings);
         var raised = new List<string?>();
         settings.PropertyChanged += (_, e) => raised.Add(e.PropertyName);

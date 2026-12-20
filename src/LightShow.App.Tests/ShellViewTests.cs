@@ -26,7 +26,7 @@ public sealed class ShellViewTests : IDisposable
         var window = new Window
         {
             Width = width, Height = 700,
-            Content = new MainView { DataContext = new ShellViewModel(Workspace.Open(_root), new AppSettings()) },
+            Content = new MainView { DataContext = App.CreateShell(Workspace.Open(_root), new AppSettings()) },
         };
         window.Show();
         return (window, window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Nav"));
