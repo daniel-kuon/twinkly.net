@@ -78,3 +78,51 @@ public class MemoryHorizonNotSerializedTests
         Assert.InRange(counter.Renders - before, 10 * 60 - 2, 10 * 60 + 2);
     }
 }
+
+public class GeometryThreadSafetyTests
+{
+    [Fact]
+    public void FirstUse_From8ThreadsAtOnce_GivesTheSameAnswersAsOneThread()
+    {
+        var random = new Random(3);
+        var inst = new Installation();
+        for (int i = 0; i < 3000; i++)
+            inst.Leds.Add(new Led
+            {
+                Ref = new LedRef("a", i),
+                Position = new Vector3(random.NextSingle(), random.NextSingle() * 2, random.NextSingle()),
+            });
+        var queries = Enumerable.Range(0, 40)
+            .Select(_ => new Vector3(random.NextSingle() * 1.4f - 0.2f, random.NextSingle() * 2.4f - 0.2f, random.NextSingle() * 1.4f - 0.2f)).ToArray();
+        var calm = LedGeometry.From(inst);
+        var expected = queries.Select(calm.Nearest).ToArray();
+
+        for (int round = 0; round < 100; round++)
+        {
+            var g = LedGeometry.From(inst); // nothing built yet
+            using var start = new Barrier(8);
+            var answers = new int[8][];
+            var neighbors = new int[8][][];
+            var failures = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+            var threads = Enumerable.Range(0, 8).Select(n => new Thread(() =>
+            {
+                try
+                {
+                    start.SignalAndWait();
+                    // Staggered, so some threads are already searching while others still build.
+                    Thread.SpinWait(n * 2000);
+                    answers[n] = [.. queries.Select(g.Nearest)];
+                    if (round < 3) neighbors[n] = g.Neighbors;
+                }
+                catch (Exception e) { failures.Add(e); }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+
+            Assert.Empty(failures);
+            foreach (var a in answers) Assert.Equal(expected, a);
+            if (round < 3)
+                foreach (var n in neighbors) Assert.Equal(calm.Neighbors, n);
+        }
+    }
+}
