@@ -161,10 +161,18 @@ internal static class BundleAdjuster
                     }
                 }
 
-                var dc = nc > 0 ? s.Solve(rhs).ToArray() : [];
+                double[] dc;
+                try
+                {
+                    dc = nc > 0 ? s.Solve(rhs).ToArray() : [];
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    continue; // singular / non-convergent solve: same as a rejected step, retry with more damping
+                }
                 if (dc.Any(d => !double.IsFinite(d))) continue;
 
-                var trial = Apply(state, dc, camOffset, focalIdx, k1Idx);
+                var trial = Apply(state, dc, camOffset, focalIdx, k1Idx, scene.FMin, scene.FMax);
                 for (var j = 0; j < ids.Length && points; j++)
                 {
                     if (vInv[j] is not { } inv) continue;
@@ -193,7 +201,7 @@ internal static class BundleAdjuster
         scene.K1 = state.K1;
     }
 
-    private static State Apply(State s, double[] dc, int[] camOffset, int focalIdx, int k1Idx)
+    private static State Apply(State s, double[] dc, int[] camOffset, int focalIdx, int k1Idx, double fMin, double fMax)
     {
         var cams = (Cam?[])s.Cams.Clone();
         for (var c = 0; c < cams.Length; c++)
@@ -203,8 +211,8 @@ internal static class BundleAdjuster
             cams[c] = new Cam(M3.Mul(cam.R, M3.Exp(new V3(dc[o], dc[o + 1], dc[o + 2]))), cam.C + new V3(dc[o + 3], dc[o + 4], dc[o + 5]));
         }
         return new State(cams, (V3[])s.Points.Clone(),
-            focalIdx >= 0 ? s.F * Math.Exp(Math.Clamp(dc[focalIdx], -0.5, 0.5)) : s.F,
-            k1Idx >= 0 ? s.K1 + dc[k1Idx] : s.K1);
+            focalIdx >= 0 ? Math.Clamp(s.F * Math.Exp(Math.Clamp(dc[focalIdx], -0.5, 0.5)), fMin, fMax) : s.F,
+            k1Idx >= 0 ? Math.Clamp(s.K1 + dc[k1Idx], -Scene.K1Limit, Scene.K1Limit) : s.K1);
     }
 
     private static double Cost(State s, List<Ob> obs)

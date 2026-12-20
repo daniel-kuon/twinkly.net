@@ -116,6 +116,14 @@ internal sealed class Scene(Dictionary<int, (double U, double V)>[] obs, double 
     public double F { get; set; } = f;
     public double K1 { get; set; }
 
+    /// <summary>Plausible range of the focal length: 0.3× to 3× the initial guess.</summary>
+    public double FMin { get; } = 0.3 * f;
+    public double FMax { get; } = 3 * f;
+    public const double K1Limit = 0.5;
+
+    /// <summary>True when the focal length or k1 ran into its bound, i.e. the intrinsics did not converge to anything plausible.</summary>
+    public bool IntrinsicsAtBound => !(F > FMin * 1.0001 && F < FMax * 0.9999 && Math.Abs(K1) < K1Limit * 0.9999);
+
     /// <summary>Predicted centered pixel; false when the point is not in front of the camera.</summary>
     public bool Project(Cam cam, V3 world, out double u, out double v)
     {

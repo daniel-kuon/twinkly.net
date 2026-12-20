@@ -35,7 +35,9 @@ public sealed record ReconstructionResult(bool Success, string? Error, IReadOnly
 public static class Reconstructor
 {
     private const double MinPairParallaxDeg = 3;
-    private const double EpipolarInlierPx = 3, OutlierPx = 6;
+    private const double OutlierPx = 6;
+    /// <summary>Epipolar inlier bounds tried in turn: tight first, loose for a poor focal guess or lens distortion.</summary>
+    private static readonly double[] EpipolarInlierPx = [3, 8];
     private const double MinNewPointAngleDeg = 2, MinPointAngleDeg = 1;
 
     /// <summary>Never throws for bad observations: failures come back as <c>Success == false</c> with an <c>Error</c>.</summary>
@@ -104,11 +106,11 @@ public static class Reconstructor
             BundleAdjuster.Run(scene, posed.Where(c => c != first).ToArray(), points: true, focal: posed.Length >= 3, k1: k1 && posed.Length >= 3, iterations);
         }
 
-        foreach (var (a, b, shared) in pairs)
+        foreach (var (inlierPx, (a, b, shared)) in from px in EpipolarInlierPx from pair in pairs select (px, pair))
         {
             var p1 = shared.Select(id => (obs[a][id].U / scene.F, obs[a][id].V / scene.F)).ToArray();
             var p2 = shared.Select(id => (obs[b][id].U / scene.F, obs[b][id].V / scene.F)).ToArray();
-            if (EssentialPose.Estimate(p1, p2, EpipolarInlierPx / scene.F, seed: 1 + a * n + b) is not { } pose
+            if (EssentialPose.Estimate(p1, p2, inlierPx / scene.F, seed: 1 + a * n + b) is not { } pose
                 || !(pose.MedianParallaxDeg > MinPairParallaxDeg)) continue;
             // Stop a defines the working frame; x_b = R·x_a + T.
             scene.Cams[a] = new Cam(M3.Identity, default);
@@ -153,6 +155,8 @@ public static class Reconstructor
         PruneOutliers(scene);
         Adjust(30, k1: true);
 
+        if (scene.IntrinsicsAtBound)
+            return Fail(n, "The camera intrinsics did not converge (focal length or lens distortion ran into its limit). Check the field-of-view setting and rescan.");
         return BuildResult(scene, o.TreeHeight);
     }
 

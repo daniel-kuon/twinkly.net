@@ -13,8 +13,8 @@ public class ReconstructionTests(ITestOutputHelper output)
     private static List<StopObservations> RingStops(double noisePx = 0.5) =>
         SimCamera.Ring(8).Select((cam, i) => SyntheticObservations.Observe(Tree, cam, noisePx, seed: 100 + i)).ToList();
 
-    /// <summary>Umeyama: least-squares similarity (s, R, t) with dst ≈ s·R·src + t; returns src mapped onto dst.</summary>
-    private static Vector3[] AlignSimilarity(Vector3[] src, Vector3[] dst)
+    /// <summary>Umeyama: least-squares similarity (s, R, t) with dst ≈ s·R·src + t; returns the map src → dst frame.</summary>
+    private static Func<Vector3, Vector3> Similarity(Vector3[] src, Vector3[] dst)
     {
         var n = src.Length;
         var ms = src.Aggregate(Vector3.Zero, (a, b) => a + b) / n;
@@ -35,12 +35,29 @@ public class ReconstructionTests(ITestOutputHelper output)
         if (svd.U.Determinant() * svd.VT.Determinant() < 0) sign[2, 2] = -1;
         var rot = svd.U * sign * svd.VT;
         var scale = (svd.S[0] + svd.S[1] + sign[2, 2] * svd.S[2]) / varSrc;
-        return src.Select(p =>
+        return p =>
         {
             var v = rot * MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense([p.X - ms.X, p.Y - ms.Y, p.Z - ms.Z]) * scale;
             return new Vector3((float)v[0], (float)v[1], (float)v[2]) + md;
-        }).ToArray();
+        };
     }
+
+    /// <summary>Map from the result's frame to the ground-truth frame, fitted on the LED positions.</summary>
+    private static Func<Vector3, Vector3> ToTruth(ReconstructionResult r)
+    {
+        var ids = r.Points.Keys.Order().ToArray();
+        return Similarity(ids.Select(id => r.Points[id].Position).ToArray(), ids.Select(id => Tree.Positions[id]).ToArray());
+    }
+
+    /// <summary>Observations through a lens with radial distortion k1 (same model as the reconstruction), f = 1000.</summary>
+    private static StopObservations Distort(StopObservations s, double k1) => s with
+    {
+        ById = s.ById.ToDictionary(kv => kv.Key, kv =>
+        {
+            double x = (kv.Value.Pixel.X - s.Width / 2.0) / 1000, y = (kv.Value.Pixel.Y - s.Height / 2.0) / 1000, g = 1 + k1 * (x * x + y * y);
+            return new Observation(new Vector2((float)(s.Width / 2.0 + 1000 * g * x), (float)(s.Height / 2.0 + 1000 * g * y)), 1f);
+        }),
+    };
 
     private static void AssertFinite(ReconstructionResult r)
     {
@@ -54,9 +71,8 @@ public class ReconstructionTests(ITestOutputHelper output)
 
     private static double[] SortedErrors(ReconstructionResult r)
     {
-        var ids = r.Points.Keys.Order().ToArray();
-        var aligned = AlignSimilarity(ids.Select(id => r.Points[id].Position).ToArray(), ids.Select(id => Tree.Positions[id]).ToArray());
-        return ids.Select((id, i) => (double)Vector3.Distance(aligned[i], Tree.Positions[id])).Order().ToArray();
+        var toTruth = ToTruth(r);
+        return r.Points.Select(kv => (double)Vector3.Distance(toTruth(kv.Value.Position), Tree.Positions[kv.Key])).Order().ToArray();
     }
 
     [Fact]
@@ -85,6 +101,65 @@ public class ReconstructionTests(ITestOutputHelper output)
         Assert.True(p95 < 0.03, $"p95 {p95}");
         Assert.InRange(r.FocalPixels, 950, 1050);
         Assert.True(sw.Elapsed.TotalSeconds < 30);
+    }
+
+    [Fact]
+    public void Solve_RecoversCameraPoses()
+    {
+        var truth = SimCamera.Ring(8);
+        var r = Reconstructor.Solve(RingStops(), Options);
+        Assert.True(r.Success, r.Error);
+
+        var toTruth = ToTruth(r);
+        double worstCm = 0, worstDeg = 0;
+        for (var i = 0; i < 8; i++)
+        {
+            var center = toTruth(r.Cameras[i]!.Position);
+            var forward = Vector3.Normalize(toTruth(r.Cameras[i]!.Position + Vector3.Transform(Vector3.UnitZ, r.Cameras[i]!.Rotation)) - center);
+            var toTree = Vector3.Normalize(new Vector3(0, 1, 0) - center);
+            worstCm = Math.Max(worstCm, Vector3.Distance(center, truth[i].Position) * 100);
+            worstDeg = Math.Max(worstDeg, Math.Acos(Math.Clamp(Vector3.Dot(forward, toTree), -1f, 1f)) * 180 / Math.PI);
+            // Image-down must point down in the world too (no flipped cameras).
+            Assert.True(Vector3.Normalize(toTruth(r.Cameras[i]!.Position + Vector3.Transform(Vector3.UnitY, r.Cameras[i]!.Rotation)) - center).Y < -0.9f);
+        }
+        output.WriteLine($"camera centers: worst {worstCm:F2} cm, forward axis: worst {worstDeg:F2} deg off the tree center");
+        Assert.True(worstCm < 2, $"camera center off by {worstCm} cm");
+        Assert.True(worstDeg < 2, $"forward axis off by {worstDeg} deg");
+    }
+
+    [Theory]
+    [InlineData(45)] // true FOV is 65.2 deg (f = 1000 at 1280 px): focal guess 1545, 55 % too long
+    [InlineData(90)] // focal guess 640, 36 % too short
+    public void Solve_RecoversFromPoorFovGuess(double fovGuess)
+    {
+        var r = Reconstructor.Solve(RingStops(), new ReconstructionOptions(fovGuess));
+
+        Assert.True(r.Success, r.Error);
+        Assert.All(r.Cameras, Assert.NotNull);
+        var errors = SortedErrors(r);
+        output.WriteLine($"fov {fovGuess}: points {r.Points.Count}, median {errors[errors.Length / 2] * 100:F2} cm, p95 {errors[(int)(errors.Length * 0.95)] * 100:F2} cm, " +
+                         $"focal {r.FocalPixels:F1}, rms {r.RmsReprojectionError:F3} px");
+        Assert.True(errors[errors.Length / 2] < 0.01);
+        Assert.True(errors[(int)(errors.Length * 0.95)] < 0.03);
+        Assert.InRange(r.FocalPixels, 950, 1050);
+    }
+
+    [Theory]
+    [InlineData(-0.1)] // barrel
+    [InlineData(0.1)]  // pincushion
+    public void Solve_HandlesRadialDistortion(double k1)
+    {
+        var r = Reconstructor.Solve(RingStops().Select(s => Distort(s, k1)).ToList(), Options);
+
+        Assert.True(r.Success, r.Error);
+        Assert.All(r.Cameras, Assert.NotNull);
+        var errors = SortedErrors(r);
+        output.WriteLine($"k1 {k1}: points {r.Points.Count}, median {errors[errors.Length / 2] * 100:F2} cm, p95 {errors[(int)(errors.Length * 0.95)] * 100:F2} cm, " +
+                         $"focal {r.FocalPixels:F1}, rms {r.RmsReprojectionError:F3} px");
+        Assert.True(errors[errors.Length / 2] < 0.01);
+        Assert.True(errors[(int)(errors.Length * 0.95)] < 0.03);
+        Assert.InRange(r.FocalPixels, 950, 1050);
+        Assert.True(r.RmsReprojectionError < 1);
     }
 
     [Fact]
