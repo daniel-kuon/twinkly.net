@@ -1,0 +1,10 @@
+<Solution>
+  <Project Path="LightShow.Core.Tests/LightShow.Core.Tests.csproj" />
+  <Project Path="LightShow.Core/LightShow.Core.csproj" />
+  <Project Path="LightShow.Effects.Tests/LightShow.Effects.Tests.csproj" />
+  <Project Path="LightShow.Effects/LightShow.Effects.csproj" />
+  <Project Path="LightShow.Scanning.Tests/LightShow.Scanning.Tests.csproj" />
+  <Project Path="LightShow.Scanning/LightShow.Scanning.csproj" />
+  <Project Path="LightShow.Twinkly.Tests/LightShow.Twinkly.Tests.csproj" />
+  <Project Path="LightShow.Twinkly/LightShow.Twinkly.csproj" />
+</Solution>

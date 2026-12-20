@@ -1,0 +1,59 @@
+using System.Numerics;
+using LightShow.Core;
+
+namespace LightShow.Core.Tests;
+
+public class InstallationTests
+{
+    private static readonly DeviceInfo A = new("a", "twinkly", "192.168.1.10", "Tree A", 3, ColorFormat.Rgb);
+    private static readonly DeviceInfo B = new("b", "twinkly", "192.168.1.11", "Tree B", 2, ColorFormat.Aww);
+
+    [Fact]
+    public void CreateUnscanned_ListsLedsInChainOrder()
+    {
+        var inst = Installation.CreateUnscanned([A, B]);
+        Assert.Equal([A, B], inst.Devices);
+        Assert.Equal(
+            [new LedRef("a", 0), new LedRef("a", 1), new LedRef("a", 2), new LedRef("b", 0), new LedRef("b", 1)],
+            inst.Leds.Select(l => l.Ref));
+        Assert.Equal(2.0f, inst.Height);
+        Assert.Equal(ScanMode.Tree3D, inst.Mode);
+    }
+
+    [Fact]
+    public void Installation_RoundTrip()
+    {
+        var inst = Installation.CreateUnscanned([A, B]);
+        inst.Mode = ScanMode.Wall2D;
+        inst.Height = 1.5f;
+        inst.Leds[1].Position = new Vector3(0.1f, 1.2f, -0.3f);
+        inst.Leds[1].Status = LedStatus.Measured;
+        inst.Leds[1].Confidence = 0.9f;
+        inst.Leds[1].Observations = 4;
+        inst.Leds[4].Status = LedStatus.Interpolated;
+
+        var path = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}.json");
+        try
+        {
+            InstallationStore.Save(inst, path);
+            var loaded = InstallationStore.Load(path);
+
+            Assert.Equal(inst.Devices, loaded.Devices);
+            Assert.Equal(ScanMode.Wall2D, loaded.Mode);
+            Assert.Equal(1.5f, loaded.Height);
+            Assert.Equal(inst.Leds.Count, loaded.Leds.Count);
+            for (int i = 0; i < inst.Leds.Count; i++)
+            {
+                Assert.Equal(inst.Leds[i].Ref, loaded.Leds[i].Ref);
+                Assert.Equal(inst.Leds[i].Position, loaded.Leds[i].Position);
+                Assert.Equal(inst.Leds[i].Status, loaded.Leds[i].Status);
+                Assert.Equal(inst.Leds[i].Confidence, loaded.Leds[i].Confidence);
+                Assert.Equal(inst.Leds[i].Observations, loaded.Leds[i].Observations);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}
