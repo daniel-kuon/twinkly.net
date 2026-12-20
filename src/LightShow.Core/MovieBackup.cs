@@ -27,9 +27,14 @@ public sealed record BackupReport(int Saved, int AlreadyPresent, int NotDownload
 /// <para>One instance is not thread-safe, but several instances (also in several processes) may work on the same folder:
 /// each operation holds <c>&lt;root&gt;/.lock</c> and reads the index again before changing it.</para>
 /// </summary>
+/// <param name="backupRoot">The backup folder; created when first written to.</param>
+/// <param name="lockTimeout">How long an operation waits for another instance to let go of the folder; 30 seconds if null
+/// (an upload may have to wait for a running backup).</param>
 /// <exception cref="InvalidDataException">The folder's <c>index.json</c> is damaged or was saved by a newer release.</exception>
-public sealed class MovieBackup(string backupRoot)
+public sealed class MovieBackup(string backupRoot, TimeSpan? lockTimeout = null)
 {
+    private readonly TimeSpan _lockTimeout = lockTimeout ?? TimeSpan.FromSeconds(30);
+
     /// <summary>The newest index.json / metadata format this release reads and the one it writes.</summary>
     public const int CurrentVersion = 1;
 
@@ -47,13 +52,15 @@ public sealed class MovieBackup(string backupRoot)
     public IReadOnlyList<BackupEntry> Index => _index;
 
     /// <summary>What makes two movies "the same version": lowercase hex SHA-256 over the UTF-8 line
-    /// <c>"fps|leds per frame|frame count|byte format|byte count\n"</c> followed by the raw frames. The byte count frames
-    /// the two parts, so no byte can pass for the other part's. Name and id are not part of it, so a rename is not a new version.</summary>
+    /// <c>[fps,leds per frame,frame count,"byte format",byte count]\n</c> (a JSON array as System.Text.Json writes it)
+    /// followed by the raw frames. JSON escapes whatever the byte format contains and the byte count frames the two parts,
+    /// so no byte can pass for another field's. Name and id are not part of it, so a rename is not a new version.</summary>
     public static string Hash(DownloadedMovie m)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        sha.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture,
-            $"{m.Info.Fps}|{m.Info.LedsPerFrame}|{m.Info.FrameCount}|{m.Info.ByteFormat}|{m.RawFrames.Length}\n")));
+        sha.AppendData(JsonSerializer.SerializeToUtf8Bytes<object[]>(
+            [m.Info.Fps, m.Info.LedsPerFrame, m.Info.FrameCount, m.Info.ByteFormat, m.RawFrames.Length]));
+        sha.AppendData("\n"u8);
         sha.AppendData(m.RawFrames);
         return Convert.ToHexStringLower(sha.GetHashAndReset());
     }
@@ -122,9 +129,10 @@ public sealed class MovieBackup(string backupRoot)
 
     /// <summary>Saves a movie the app is about to upload to <paramref name="device"/>. Call it BEFORE the upload: Twinkly
     /// firmware cannot export a stored movie, so afterwards there is nothing to back up from. Content that is already in
-    /// the backup is not written again; a device that is already listed with this content keeps its entry.</summary>
+    /// the backup is not written again; a device that is already listed with this content keeps its entry, which gets
+    /// the movie's current name (the old one moves to <see cref="BackupEntry.PreviousNames"/>) and a new <see cref="BackupEntry.LastSeen"/>.</summary>
     /// <param name="movie">The frames as they are sent to the device. An empty <see cref="DeviceMovieInfo.MovieId"/>
-    /// (the device has not given one yet) is recorded as <c>"upload:" + hash</c>; the next <see cref="BackupAsync"/>
+    /// (the device has not given one yet) keeps the id already recorded for this content, or else is recorded as <c>"upload:" + hash</c>; the next <see cref="BackupAsync"/>
     /// that finds the movie on the device replaces it with the real id.</param>
     /// <returns>The movie's <see cref="Hash"/>.</returns>
     /// <exception cref="IOException">The movie could not be saved, or another backup kept the folder locked for too long.</exception>
@@ -134,12 +142,11 @@ public sealed class MovieBackup(string backupRoot)
         using var folderLock = await LockAndReloadAsync(ct);
         string hash = Hash(movie);
         Store(movie, hash);
-        if (!_index.Exists(e => e.DeviceId == device.Id && e.Hash == hash))
-        {
-            var info = string.IsNullOrEmpty(movie.Info.MovieId) ? movie.Info with { MovieId = "upload:" + hash } : movie.Info;
-            Record(device.Id, device.Name, info, hash, []);
-            SaveIndex();
-        }
+        string id = movie.Info.MovieId;
+        if (string.IsNullOrEmpty(id))
+            id = _index.Find(e => e.DeviceId == device.Id && e.Hash == hash)?.MovieId ?? "upload:" + hash;
+        Record(device.Id, device.Name, movie.Info with { MovieId = id }, hash, []);
+        SaveIndex();
         return hash;
     }
 
@@ -151,7 +158,7 @@ public sealed class MovieBackup(string backupRoot)
     private async Task<IDisposable> LockAndReloadAsync(CancellationToken ct)
     {
         Directory.CreateDirectory(backupRoot);
-        var giveUp = DateTime.UtcNow.AddSeconds(5);
+        var giveUp = DateTime.UtcNow + _lockTimeout;
         FileStream folderLock;
         while (true)
         {
@@ -163,7 +170,7 @@ public sealed class MovieBackup(string backupRoot)
             }
             catch (IOException e) when (DateTime.UtcNow >= giveUp)
             {
-                throw new IOException($"The movie backup folder '{backupRoot}' is in use by another backup ('{_lockPath}' stayed locked for 5 seconds). Try again when it has finished.", e);
+                throw new IOException($"The movie backup folder '{backupRoot}' is in use by another backup ('{_lockPath}' stayed locked for {_lockTimeout.TotalSeconds:0.#} seconds). Try again when it has finished.", e);
             }
             catch (IOException) { }
             await Task.Delay(50, ct);

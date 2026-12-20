@@ -76,9 +76,46 @@ public class MovieBackupTests
     }
 
     [Fact]
+    public void Hash_ByteFormatWithSeparators_CannotPassForOtherFields()
+    {
+        // With a plain "fps|leds|frames|format|length\n" header both of these read "15|2|2|x|4\n|1\n\t".
+        var a = new DownloadedMovie(Info with { ByteFormat = "x" }, [(byte)'|', (byte)'1', (byte)'\n', 9]);
+        var b = new DownloadedMovie(Info with { ByteFormat = "x|4\n" }, [9]);
+        Assert.NotEqual(MovieBackup.Hash(a), MovieBackup.Hash(b));
+
+        // A format that tries to close the array early does not get out of its string either.
+        var c = new DownloadedMovie(Info with { ByteFormat = "x\",4]\n" }, [9]);
+        Assert.NotEqual(MovieBackup.Hash(a), MovieBackup.Hash(c));
+        Assert.NotEqual(MovieBackup.Hash(b), MovieBackup.Hash(c));
+    }
+
+    [Fact]
+    public async Task LockHeldByAnother_TimesOutWithClearMessage()
+    {
+        await WithRoot(async root =>
+        {
+            Directory.CreateDirectory(root);
+            await using var device = TwoMovies();
+            var info = new DeviceInfo("tree", "virtual", "", "Tree", 2, ColorFormat.Rgb);
+            var backup = new MovieBackup(root, TimeSpan.FromMilliseconds(200));
+
+            using (new FileStream(Path.Combine(root, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                var e = await Assert.ThrowsAsync<IOException>(() => backup.BackupAsync(device, device, Ct));
+                Assert.Contains("in use by another backup", e.Message);
+                Assert.Contains(root, e.Message);
+                await Assert.ThrowsAsync<IOException>(() => backup.RecordUploadAsync(info, new DownloadedMovie(Info, Frames), Ct));
+                Assert.False(Directory.Exists(Path.Combine(root, "movies"))); // nothing was written without the lock
+            }
+
+            Assert.Equal(2, (await backup.BackupAsync(device, device, Ct)).Saved); // free again
+        });
+    }
+
+    [Fact]
     public void Hash_IsSha256OfMetadataLineThenFrames()
     {
-        byte[] framed = [.. System.Text.Encoding.UTF8.GetBytes("15|2|2|rgb_raw|12\n"), .. Frames];
+        byte[] framed = [.. "[15,2,2,\"rgb_raw\",12]\n"u8, .. Frames];
 
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(framed)), MovieBackup.Hash(new DownloadedMovie(Info, Frames)));
     }
@@ -101,14 +138,14 @@ public class MovieBackupTests
         var uploaded = Assert.Single(new MovieBackup(root).Index);
         Assert.Equal((hash, "tree", "Tree", "Snow", "upload:" + hash), (uploaded.Hash, uploaded.DeviceId, uploaded.DeviceName, uploaded.MovieName, uploaded.MovieId));
 
-        // Recording the same upload again writes nothing.
+        // The same content again under another name: nothing stored, the entry gets the new name.
         File.SetLastWriteTimeUtc(bin, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        string index = Path.Combine(root, "index.json");
-        File.SetLastWriteTimeUtc(index, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        Assert.Equal(hash, await backup.RecordUploadAsync(info, onDevice, Ct));
+        Assert.Equal(hash, await backup.RecordUploadAsync(info, onDevice with { Info = onDevice.Info with { MovieId = "", Name = "Blizzard" } }, Ct));
         Assert.Equal(2020, File.GetLastWriteTimeUtc(bin).Year);
-        Assert.Equal(2020, File.GetLastWriteTimeUtc(index).Year);
-        Assert.Single(backup.Index);
+        var renamed = Assert.Single(new MovieBackup(root).Index);
+        Assert.Equal(("Blizzard", "upload:" + hash, uploaded.FirstSeen), (renamed.MovieName, renamed.MovieId, renamed.FirstSeen));
+        Assert.Equal(["Snow"], renamed.PreviousNames);
+        Assert.True(renamed.LastSeen >= uploaded.LastSeen);
 
         var report = await backup.BackupAsync(device, device, Ct);
 
@@ -117,7 +154,11 @@ public class MovieBackupTests
         Assert.Equal(2020, File.GetLastWriteTimeUtc(bin).Year);
         // The sighting on the device takes over the upload's entry and gives it the real id.
         var seen = Assert.Single(backup.Index);
-        Assert.Equal((hash, "1", uploaded.FirstSeen), (seen.Hash, seen.MovieId, seen.FirstSeen));
+        Assert.Equal((hash, "1", "Snow", uploaded.FirstSeen), (seen.Hash, seen.MovieId, seen.MovieName, seen.FirstSeen));
+
+        // An upload without an id does not take the real id away again.
+        await backup.RecordUploadAsync(info, onDevice with { Info = onDevice.Info with { MovieId = "" } }, Ct);
+        Assert.Equal("1", Assert.Single(backup.Index).MovieId);
     });
 
     /// <summary>Downloads take a while, so two backups started together overlap.</summary>
