@@ -134,6 +134,57 @@ public class ExpressionTests
     }
 
     [Fact]
-    public void Effect_BadExpression_ThrowsWhenAssigned() =>
-        Assert.Throws<FormatException>(() => new ExpressionEffect { Channel1 = "(1+" });
+    public void Effect_BadExpressionInSavedShow_LoadsReportsErrorAndRendersZero()
+    {
+        EffectRegistry.EnsureRegistered();
+        string json = """{"$type":"expression","Mode":"Rgb","Channel1":"(1+","Channel2":"0.5","Channel3":null,"Params":{}}""";
+        var e = Assert.IsType<ExpressionEffect>(System.Text.Json.JsonSerializer.Deserialize<Effect>(json, EffectJson.Options));
+
+        Assert.Equal("(1+", e.Channel1);
+        Assert.EndsWith("at position 3.", e.Errors[0]);
+        Assert.Null(e.Errors[1]);
+        Assert.NotNull(e.Errors[2]);
+        Assert.All(Render(e), px => Assert.Equal(new Rgba(0f, 0.5f, 0f, 1f), px));
+
+        e.Channel1 = "1";
+        Assert.Null(e.Errors[0]);
+        Assert.Equal(1f, Render(e)[0].R);
+    }
+
+    [Fact]
+    public void TryCompile_ReportsInsteadOfThrowing()
+    {
+        Assert.True(ExpressionCompiler.TryCompile("1 + 1", out var fn, out string? error));
+        Assert.Equal(2f, fn!(default));
+        Assert.Null(error);
+
+        Assert.False(ExpressionCompiler.TryCompile("1 +", out fn, out error));
+        Assert.Null(fn);
+        Assert.EndsWith("at position 3.", error);
+    }
+
+    [Theory]
+    [InlineData("(", ")", 1000)]
+    [InlineData("-", "", 1000)]
+    [InlineData("2^", "", 1000)]
+    [InlineData("sin(", ")", 800)]
+    [InlineData("(", ")", 10_000)]
+    [InlineData("-", "", 10_000)]
+    public void HostileNesting_ThrowsFormatExceptionInsteadOfOverflowingTheStack(string open, string close, int levels)
+    {
+        string expression = string.Concat(Enumerable.Repeat(open, levels)) + "1" + string.Concat(Enumerable.Repeat(close, levels));
+        Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(expression));
+        Assert.False(ExpressionCompiler.TryCompile(expression, out _, out _));
+    }
+
+    [Fact]
+    public void NestingAndLength_WithinLimits_Compile()
+    {
+        string nested = new string('(', 50) + "1" + new string(')', 50);
+        Assert.Equal(1f, Eval(nested));
+        Assert.Equal(-1f, Eval(new string('-', 51) + "1"));
+        string longest = string.Join("+", Enumerable.Repeat("1", 2048)); // 4095 characters
+        Assert.Equal(2048f, Eval(longest));
+        Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(longest + "+1"));
+    }
 }

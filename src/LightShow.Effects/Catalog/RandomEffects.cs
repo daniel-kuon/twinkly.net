@@ -77,10 +77,11 @@ public sealed class Meteors : PaletteEffect
         var pal = Pal;
         int count = (int)Math.Clamp(MathF.Round(P("count", c, localTime)), 0f, Max);
         float tail = MathF.Max(P("tail", c, localTime), 1e-3f), width = MathF.Max(P("width", c, localTime), 1e-3f);
+        float fallen = Phase("speed", c, localTime);
         Span<float> angle = stackalloc float[Max], head = stackalloc float[Max];
         for (int m = 0; m < count; m++)
         {
-            float falls = (float)localTime * P("speed", c, localTime) + Hash(c.Seed, m, -1);
+            float falls = fallen + Hash(c.Seed, m, -1);
             angle[m] = Hash(c.Seed, m, (int)MathF.Floor(falls)) * Tau;
             head[m] = 1.05f - Frac(falls) * (1.1f + tail); // from just above the top until the tail has left the bottom
         }
@@ -115,18 +116,18 @@ public sealed class Fireworks : PaletteEffect
         if (g.Count == 0) return;
         var pal = Pal;
         int count = (int)Math.Clamp(MathF.Round(P("count", c, localTime)), 0f, Max);
-        float size = P("size", c, localTime);
+        float size = P("size", c, localTime), fired = Phase("rate", c, localTime);
         Span<Vector3> center = stackalloc Vector3[Max];
         Span<Rgb> color = stackalloc Rgb[Max];
         Span<float> age = stackalloc float[Max];
         Span<int> burst = stackalloc int[Max];
         for (int s = 0; s < count; s++)
         {
-            float bursts = (float)localTime * P("rate", c, localTime) + Hash(c.Seed, s, -1);
+            float bursts = fired + Hash(c.Seed, s, -1);
             burst[s] = (int)MathF.Floor(bursts);
             age[s] = Frac(bursts);
             // Centered on a random LED, so every burst is where there are lights to show it.
-            center[s] = g.Normalized[(int)(Hash(c.Seed, s, burst[s]) * g.Count)];
+            center[s] = g.Normalized[Math.Min((int)(Hash(c.Seed, s, burst[s]) * g.Count), g.Count - 1)];
             color[s] = pal.Sample(Hash(c.Seed, s, burst[s], 1));
         }
         for (int i = 0; i < g.Count; i++)

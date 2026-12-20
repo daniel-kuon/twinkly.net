@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using LightShow.Core;
 
 namespace LightShow.Effects;
@@ -5,13 +6,21 @@ namespace LightShow.Effects;
 public enum ExpressionMode { Rgb, Hsv }
 
 /// <summary>Colors every LED from three user-written expressions (see <see cref="ExpressionCompiler"/> and <see cref="ExprVars"/>).
-/// Assigning a malformed expression throws <see cref="FormatException"/>.</summary>
+/// A malformed expression is kept as written, reported in <see cref="Errors"/> and renders as 0, so a show containing one still loads.</summary>
 public sealed class ExpressionEffect : Effect
 {
-    private readonly string[] _source = ["a / (2*pi) + h * 0.5 - t * 0.1", "1", "0.55 + 0.45 * sin(6*h - 2*t)"];
-    private readonly Func<ExprVars, float>[] _compiled;
+    private static readonly Func<ExprVars, float> Broken = _ => 0f;
 
-    public ExpressionEffect() => _compiled = [.. _source.Select(ExpressionCompiler.Compile)];
+    private readonly string[] _source = new string[3];
+    private readonly Func<ExprVars, float>[] _compiled = new Func<ExprVars, float>[3];
+    private readonly string?[] _errors = new string?[3];
+
+    public ExpressionEffect()
+    {
+        Channel1 = "a / (2*pi) + h * 0.5 - t * 0.1";
+        Channel2 = "1";
+        Channel3 = "0.55 + 0.45 * sin(6*h - 2*t)";
+    }
 
     /// <summary>What the three channels mean: red/green/blue, or hue/saturation/value. All 0..1; hue wraps, the rest is clamped.</summary>
     public ExpressionMode Mode { get; set; } = ExpressionMode.Hsv;
@@ -19,10 +28,14 @@ public sealed class ExpressionEffect : Effect
     public string Channel2 { get => _source[1]; set => Set(1, value); }
     public string Channel3 { get => _source[2]; set => Set(2, value); }
 
-    private void Set(int channel, string expression)
+    /// <summary>Per channel (index 0..2): what is wrong with its expression, or null if it compiled.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string?> Errors => _errors;
+
+    private void Set(int channel, string? expression)
     {
-        _compiled[channel] = ExpressionCompiler.Compile(expression);
-        _source[channel] = expression;
+        _source[channel] = expression ?? "";
+        _compiled[channel] = ExpressionCompiler.TryCompile(expression, out var fn, out _errors[channel]) ? fn! : Broken;
     }
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)

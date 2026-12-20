@@ -20,9 +20,9 @@ public sealed class PlaneSweep : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float t = (float)localTime, width = MathF.Max(P("width", c, localTime), 1e-3f);
+        float width = MathF.Max(P("width", c, localTime), 1e-3f);
         // Starts and ends fully outside, so the wrap-around is never visible.
-        float center = Frac(t * P("speed", c, localTime)) * (1f + 2f * width) - width;
+        float center = Frac(Phase("speed", c, localTime)) * (1f + 2f * width) - width;
         for (int i = 0; i < g.Count; i++)
         {
             var n = g.Normalized[i];
@@ -48,7 +48,7 @@ public sealed class Spiral : PaletteEffect
         var pal = Pal;
         float t = (float)localTime, twists = P("twists", c, localTime), width = MathF.Max(P("width", c, localTime), 1e-3f);
         float arms = MathF.Max(1f, MathF.Round(P("arms", c, localTime))); // whole number, or there is a seam at ±π
-        float turn = t * P("speed", c, localTime);
+        float turn = Phase("speed", c, localTime);
         for (int i = 0; i < g.Count; i++)
         {
             float phase = Frac((g.Angle[i] / Tau - turn) * arms + g.Height[i] * twists);
@@ -66,7 +66,7 @@ public sealed class RainbowAngle : CatalogEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        float turn = (float)localTime * P("speed", c, localTime), twist = P("twist", c, localTime);
+        float turn = Phase("speed", c, localTime), twist = P("twist", c, localTime);
         float saturation = Sat(P("saturation", c, localTime));
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(Rgb.FromHsv(g.Angle[i] / Tau + g.Height[i] * twist - turn, saturation, 1f), 1f);
@@ -85,7 +85,7 @@ public sealed class SpherePulse : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        float beat = (float)localTime * P("speed", c, localTime), p = Frac(beat), width = P("width", c, localTime);
+        float beat = Phase("speed", c, localTime), p = Frac(beat), width = P("width", c, localTime);
         var color = Pal.Sample(MathF.Floor(beat) * 0.17f);
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(color, Shell(g.Normalized[i], Center, p * (1f + width), width) * (1f - p));
@@ -109,7 +109,7 @@ public sealed class Ripples : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float shift = (float)localTime * P("speed", c, localTime), frequency = P("frequency", c, localTime);
+        float shift = Phase("speed", c, localTime), frequency = P("frequency", c, localTime);
         for (int i = 0; i < g.Count; i++)
         {
             float d = Vector3.Distance(g.Normalized[i], Center);
@@ -132,7 +132,7 @@ public sealed class Noise3D : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float drift = (float)localTime * P("speed", c, localTime), scale = P("scale", c, localTime);
+        float drift = Phase("speed", c, localTime), scale = P("scale", c, localTime);
         for (int i = 0; i < g.Count; i++)
         {
             var n = g.Normalized[i] * scale;
@@ -156,7 +156,7 @@ public sealed class Fire : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float rise = (float)localTime * P("speed", c, localTime), scale = P("scale", c, localTime);
+        float rise = Phase("speed", c, localTime), scale = P("scale", c, localTime);
         float height = MathF.Max(P("height", c, localTime), 1e-3f);
         for (int i = 0; i < g.Count; i++)
         {
@@ -180,7 +180,7 @@ public sealed class Lighthouse : ColorEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
-        float turn = (float)localTime * P("speed", c, localTime), width = MathF.Max(P("width", c, localTime), 1e-3f);
+        float turn = Phase("speed", c, localTime), width = MathF.Max(P("width", c, localTime), 1e-3f);
         float beams = MathF.Max(1f, MathF.Round(P("beams", c, localTime)));
         for (int i = 0; i < g.Count; i++)
         {
@@ -205,7 +205,7 @@ public sealed class HeightGradient : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float scroll = (float)localTime * P("speed", c, localTime), stretch = P("stretch", c, localTime);
+        float scroll = Phase("speed", c, localTime), stretch = P("stretch", c, localTime);
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(pal.Sample(MathF.Min(g.Height[i] * stretch, 0.999f) + scroll), 1f);
     }

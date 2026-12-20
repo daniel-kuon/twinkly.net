@@ -30,7 +30,7 @@ public sealed class Chase : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float travelled = (float)localTime * P("speed", c, localTime), spacing = MathF.Max(P("spacing", c, localTime), 1f);
+        float travelled = Phase("speed", c, localTime), spacing = MathF.Max(P("spacing", c, localTime), 1f);
         for (int i = 0; i < g.Count; i++)
         {
             float x = (g.Ref[i].LocalIndex - travelled) / spacing, f = Frac(x);
@@ -48,9 +48,9 @@ public sealed class Snowfall : ColorEffect
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
-        float speed = P("speed", c, localTime), density = P("density", c, localTime), scale = P("scale", c, localTime);
+        float fallen = Phase("speed", c, localTime), density = P("density", c, localTime), scale = P("scale", c, localTime);
         for (int i = 0; i < output.Length; i++)
-            output[i] = Px(Color, Fall(c, i, (float)localTime, speed, density, scale, 1f));
+            output[i] = Px(Color, Fall(c, i, fallen, density, scale, 1f));
     }
 }
 
@@ -66,9 +66,9 @@ public sealed class Rain : ColorEffect
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
-        float speed = P("speed", c, localTime), density = P("density", c, localTime), scale = P("scale", c, localTime);
+        float fallen = Phase("speed", c, localTime), density = P("density", c, localTime), scale = P("scale", c, localTime);
         for (int i = 0; i < output.Length; i++)
-            output[i] = Px(Color, Fall(c, i, (float)localTime, speed, density, scale, 0.3f));
+            output[i] = Px(Color, Fall(c, i, fallen, density, scale, 0.3f));
     }
 }
 
@@ -85,7 +85,7 @@ public sealed class Twinkle : PaletteEffect
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var pal = Pal;
-        float breaths = (float)localTime * P("speed", c, localTime), min = Sat(P("min", c, localTime));
+        float breaths = Phase("speed", c, localTime), min = Sat(P("min", c, localTime));
         for (int i = 0; i < output.Length; i++)
         {
             float s = 0.5f + 0.5f * MathF.Sin(Tau * (breaths * (0.5f + Hash(c.Seed, i)) + Hash(c.Seed, i, 1)));
@@ -101,5 +101,5 @@ public sealed class Strobe : ColorEffect
     public Strobe() => Defaults(("rate", 3f), ("duty", 0.35f));
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) =>
-        output.Fill(Px(Color, Frac((float)localTime * P("rate", c, localTime)) < P("duty", c, localTime) ? 1f : 0f));
+        output.Fill(Px(Color, Frac(Phase("rate", c, localTime)) < P("duty", c, localTime) ? 1f : 0f));
 }

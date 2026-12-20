@@ -29,16 +29,36 @@ public struct ExprVars
 /// clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x) smoothstep(edge0,edge1,x).</summary>
 public static class ExpressionCompiler
 {
-    /// <exception cref="FormatException">The expression is malformed; the message ends with the character position.</exception>
+    public const int MaxLength = 4096;
+    private const int MaxDepth = 64;
+
+    /// <exception cref="FormatException">The expression is malformed (the message ends with the character position),
+    /// longer than <see cref="MaxLength"/> or nested more than 64 levels deep.</exception>
     public static Func<ExprVars, float> Compile(string expression)
     {
+        if (expression.Length > MaxLength) throw new FormatException($"Expression is longer than {MaxLength} characters.");
         var p = new Parser(expression);
         var body = p.Comparison();
         if (p.Peek() != '\0') throw p.Error($"Unexpected '{p.Peek()}'");
         return Expression.Lambda<Func<ExprVars, float>>(body, p.Vars).Compile();
     }
 
-    // ponytail: recursion depth follows nesting depth, so thousands of nested parentheses overflow the stack. Add a depth limit if expressions ever come from untrusted files.
+    /// <summary>Like <see cref="Compile"/>, but reports a malformed expression instead of throwing.</summary>
+    public static bool TryCompile(string? expression, out Func<ExprVars, float>? fn, out string? error)
+    {
+        (fn, error) = (null, null);
+        try
+        {
+            fn = Compile(expression ?? throw new FormatException("Expression is missing."));
+            return true;
+        }
+        catch (FormatException e)
+        {
+            error = e.Message;
+            return false;
+        }
+    }
+
     private sealed class Parser(string s)
     {
         private static readonly Expression Zero = Expression.Constant(0f), One = Expression.Constant(1f);
@@ -48,7 +68,7 @@ public static class ExpressionCompiler
             ("!=", ExpressionType.NotEqual), ("<", ExpressionType.LessThan), (">", ExpressionType.GreaterThan),
         ];
 
-        private int _pos;
+        private int _pos, _depth;
         public ParameterExpression Vars { get; } = Expression.Parameter(typeof(ExprVars), "v");
 
         public FormatException Error(string message, int? at = null) => new($"{message} at position {at ?? _pos}.");
@@ -107,7 +127,14 @@ public static class ExpressionCompiler
             }
         }
 
-        private Expression Unary() => Eat("-") ? Expression.Negate(Unary()) : Power();
+        // Parentheses, function arguments, unary minus and ^ all recurse through here, so this one counter bounds the stack.
+        private Expression Unary()
+        {
+            if (++_depth > MaxDepth) throw Error("Expression nested too deeply");
+            var result = Eat("-") ? Expression.Negate(Unary()) : Power();
+            _depth--;
+            return result;
+        }
 
         private Expression Power()
         {

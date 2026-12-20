@@ -9,6 +9,9 @@ public sealed class EffectContext
     public double Dt { get; set; }
     public required LedGeometry Geometry { get; set; }
     public MusicFrame Music { get; set; } = MusicFrame.Silent;
+    /// <summary>Music analysis at any show time, for effects that add up a music-driven speed over the time already played.
+    /// Without it, <see cref="Music"/> stands in for every past moment.</summary>
+    public Func<double, MusicFrame>? MusicAt { get; init; }
     /// <summary>Base seed for effect randomness, so a show renders identically every time.</summary>
     public int Seed { get; set; }
 }

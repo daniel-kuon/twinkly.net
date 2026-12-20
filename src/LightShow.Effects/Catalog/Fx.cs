@@ -12,6 +12,39 @@ public abstract class CatalogEffect : Effect
     }
 
     protected float P(string name, EffectContext c, double localTime) => P(name, c, localTime, 0f);
+
+    private const double Step = 1.0 / 60.0;
+    private readonly Dictionary<string, (int Steps, double Sum)> _phases = [];
+
+    /// <summary>Distance travelled so far at the speed given by parameter <paramref name="name"/>: its integral from 0 to
+    /// <paramref name="localTime"/>. A changing speed therefore speeds the motion up or slows it down instead of making it jump.
+    /// A constant speed gives exactly speed × time. Anything else is summed on a fixed 1/60 s grid starting at 0, so the result
+    /// depends only on <paramref name="localTime"/>, not on which frames were rendered before; progress is remembered between calls.</summary>
+    protected float Phase(string name, EffectContext c, double localTime)
+    {
+        if (!Params.TryGetValue(name, out var speed)) return 0f;
+        if (speed is ConstantParam constant) return (float)(constant.Value * localTime);
+        if (!(localTime > 0)) return 0f;
+
+        double start = c.Time - localTime; // show time at which this effect began
+        var past = new EffectContext { Geometry = c.Geometry, Seed = c.Seed, Dt = c.Dt, MusicAt = c.MusicAt };
+        double SpeedAt(double tau)
+        {
+            past.Time = start + tau;
+            past.Music = c.MusicAt?.Invoke(past.Time) ?? c.Music;
+            return speed.Eval(past, tau);
+        }
+
+        int target = (int)Math.Min(localTime / Step, int.MaxValue);
+        var (steps, sum) = _phases.GetValueOrDefault(name);
+        if (steps > target) (steps, sum) = (0, 0.0); // went back in time
+        for (; steps < target; steps++) sum += SpeedAt((steps + 0.5) * Step) * Step;
+        _phases[name] = (steps, sum);
+        double rest = localTime - target * Step;
+        return (float)(sum + SpeedAt(target * Step + rest / 2) * rest);
+    }
+
+    public override void Reset() => _phases.Clear();
 }
 
 /// <summary>An effect colored from one of the <see cref="Palette.BuiltIn"/> palettes.</summary>
@@ -88,11 +121,12 @@ internal static class Fx
     }
 
     /// <summary>Brightness 0..1 of soft blobs drifting down through LED <paramref name="i"/>.</summary>
+    /// <param name="fallen">Heights fallen so far.</param>
     /// <param name="stretch">Below 1 stretches the blobs vertically into streaks.</param>
-    public static float Fall(EffectContext c, int i, float t, float speed, float density, float scale, float stretch)
+    public static float Fall(EffectContext c, int i, float fallen, float density, float scale, float stretch)
     {
         var n = c.Geometry.Normalized[i];
-        float noise = Noise(n.X * scale, (n.Y + t * speed) * scale * stretch, n.Z * scale, c.Seed);
+        float noise = Noise(n.X * scale, (n.Y + fallen) * scale * stretch, n.Z * scale, c.Seed);
         return Smooth((noise - (0.85f - 0.5f * density)) / 0.15f);
     }
 

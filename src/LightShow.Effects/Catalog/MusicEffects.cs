@@ -18,7 +18,7 @@ public sealed class BeatPulse : PaletteEffect
     {
         var g = c.Geometry;
         var pal = Pal;
-        float floor = Sat(P("floor", c, localTime)), shift = (float)localTime * P("colorSpeed", c, localTime);
+        float floor = Sat(P("floor", c, localTime)), shift = Phase("colorSpeed", c, localTime);
         float alpha = floor + (1f - floor) * c.Music.BeatPulse;
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(pal.Sample(shift + g.Height[i] * 0.2f), alpha);
@@ -77,7 +77,7 @@ public sealed class BeatBurst : PaletteEffect
         var g = c.Geometry;
         float pulse = Sat(c.Music.BeatPulse), width = P("width", c, localTime);
         float radius = (1f - pulse) * P("size", c, localTime);
-        var color = Pal.Sample((float)localTime * P("colorSpeed", c, localTime));
+        var color = Pal.Sample(Phase("colorSpeed", c, localTime));
         for (int i = 0; i < g.Count; i++)
             output[i] = Px(color, Shell(g.Normalized[i], Center, radius, width) * pulse);
     }
