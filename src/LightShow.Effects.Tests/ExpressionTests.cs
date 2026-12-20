@@ -1,0 +1,139 @@
+using System.Diagnostics;
+using LightShow.Core;
+
+namespace LightShow.Effects.Tests;
+
+public class ExpressionTests
+{
+    private static float Eval(string expression, ExprVars v = default) => ExpressionCompiler.Compile(expression)(v);
+
+    [Theory]
+    [InlineData("sin(pi/2)", 1f)]
+    [InlineData("clamp(-1,0,1)", 0f)]
+    [InlineData("1 + 2 * 3", 7f)]
+    [InlineData("(1 + 2) * 3", 9f)]
+    [InlineData("-2^2", -4f)]
+    [InlineData("2^3^2", 512f)]
+    [InlineData("2^-1", 0.5f)]
+    [InlineData("10 - 4 - 3", 3f)]
+    [InlineData("7 % 4", 3f)]
+    [InlineData("1.5e1 / 2", 7.5f)]
+    [InlineData("1 < 2", 1f)]
+    [InlineData("2 <= 1", 0f)]
+    [InlineData("1 + 1 == 2", 1f)]
+    [InlineData("3 != 3", 0f)]
+    [InlineData("(2 > 1) + (2 >= 2)", 2f)]
+    [InlineData("cos(0) + tan(0) + abs(-2)", 3f)]
+    [InlineData("min(3, 2) + max(3, 2)", 5f)]
+    [InlineData("pow(2, 10) + sqrt(16)", 1028f)]
+    [InlineData("floor(2.75) + frac(2.75)", 2.75f)]
+    [InlineData("mix(10, 20, 0.25)", 12.5f)]
+    [InlineData("step(0.5, 0.4) + step(0.5, 0.6)", 1f)]
+    [InlineData("smoothstep(0, 2, 1)", 0.5f)]
+    public void Evaluates(string expression, float expected) => Assert.Equal(expected, Eval(expression), 1e-5f);
+
+    [Fact]
+    public void ReadsVariables()
+    {
+        Assert.Equal(5f, Eval("x*2+y", new ExprVars { x = 1, y = 3 }));
+        var v = new ExprVars { x = 1, y = 2, z = 3, r = 4, a = 5, h = 6, t = 7, i = 8, bass = 9, mid = 10, treble = 11, level = 12, beat = 13 };
+        Assert.Equal(91f, Eval("x+y+z+r+a+h+t+i+bass+mid+treble+level+beat", v));
+    }
+
+    [Fact]
+    public void Noise_IsSmoothAndWithinUnitRange()
+    {
+        var f = ExpressionCompiler.Compile("noise(x, y, z)");
+        float min = 1f, max = 0f;
+        for (int n = 0; n < 2000; n++)
+        {
+            var v = new ExprVars { x = n * 0.37f, y = n * 0.11f, z = n * 0.05f };
+            float a = f(v);
+            min = MathF.Min(min, a);
+            max = MathF.Max(max, a);
+            Assert.InRange(a, 0f, 1f);
+            Assert.InRange(MathF.Abs(f(v with { x = v.x + 0.001f }) - a), 0f, 0.01f);
+        }
+        Assert.True(max - min > 0.5f);
+    }
+
+    [Theory]
+    [InlineData("(1+", 3)]
+    [InlineData("", 0)]
+    [InlineData("1 + * 2", 4)]
+    [InlineData("1 2", 2)]
+    [InlineData("foo + 1", 0)]
+    [InlineData("1 + bar(2)", 4)]
+    [InlineData("sin(1, 2)", 0)]
+    [InlineData("clamp(1)", 0)]
+    [InlineData("1..2", 0)]
+    [InlineData("2 $ 3", 2)]
+    [InlineData("sin(1", 5)]
+    public void BadInput_ThrowsFormatExceptionWithPosition(string expression, int position)
+    {
+        var e = Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(expression));
+        Assert.EndsWith($"at position {position}.", e.Message);
+    }
+
+    [Fact]
+    public void Compiled_Evaluates1000LedsFor30FramesUnder20Ms()
+    {
+        var f = ExpressionCompiler.Compile("0.5 + 0.5*sin(6*h - 2*t) * smoothstep(0, 1, r) + noise(x*3, y*3 + t, z*3) * (i % 2)");
+        var vars = new ExprVars[1000];
+        for (int n = 0; n < vars.Length; n++)
+            vars[n] = new ExprVars { x = n * 0.001f, y = n * 0.002f, z = n * 0.003f, r = n * 0.001f, h = n * 0.001f, i = n };
+
+        float Pass()
+        {
+            float sum = 0f;
+            for (int frame = 0; frame < 30; frame++)
+                for (int n = 0; n < vars.Length; n++)
+                    sum += f(vars[n] with { t = frame / 30f });
+            return sum;
+        }
+
+        for (int warmup = 0; warmup < 20; warmup++) Pass();
+        var sw = Stopwatch.StartNew();
+        float result = Pass();
+        sw.Stop();
+        Assert.True(float.IsFinite(result));
+        Assert.True(sw.Elapsed.TotalMilliseconds < 20, $"Took {sw.Elapsed.TotalMilliseconds} ms");
+    }
+
+    private static Rgba[] Render(ExpressionEffect e, double t = 0, MusicFrame? music = null)
+    {
+        var c = new EffectContext { Geometry = CatalogTests.Cone(), Music = music ?? MusicFrame.Silent };
+        var output = new Rgba[c.Geometry.Count];
+        e.Render(c, t, new Rgb[c.Geometry.Count], output);
+        return output;
+    }
+
+    [Fact]
+    public void Effect_RgbMode_FeedsGeometryTimeAndMusic()
+    {
+        var o = Render(new ExpressionEffect { Mode = ExpressionMode.Rgb, Channel1 = "h", Channel2 = "i / 399", Channel3 = "t * bass" },
+            t: 0.5, music: MusicFrame.Silent with { Bass = 0.5f });
+        Assert.Equal(new Rgba(0f, 0f, 0.25f, 1f), o[0]);
+        Assert.Equal(new Rgba(1f, 1f, 0.25f, 1f), o[^1]);
+    }
+
+    [Fact]
+    public void Effect_HsvMode_WrapsHueAndClampsTheRest()
+    {
+        var o = Render(new ExpressionEffect { Mode = ExpressionMode.Hsv, Channel1 = "1 + 1/3", Channel2 = "5", Channel3 = "2" });
+        Assert.Equal(0f, o[0].R, 1e-4f);
+        Assert.Equal(1f, o[0].G, 1e-4f);
+        Assert.Equal(0f, o[0].B, 1e-4f);
+    }
+
+    [Fact]
+    public void Effect_NonFiniteResult_RendersBlackInsteadOfNaN()
+    {
+        var o = Render(new ExpressionEffect { Mode = ExpressionMode.Rgb, Channel1 = "1/0", Channel2 = "sqrt(-1)", Channel3 = "0/0" });
+        Assert.All(o, px => Assert.Equal(new Rgba(0f, 0f, 0f, 1f), px));
+    }
+
+    [Fact]
+    public void Effect_BadExpression_ThrowsWhenAssigned() =>
+        Assert.Throws<FormatException>(() => new ExpressionEffect { Channel1 = "(1+" });
+}

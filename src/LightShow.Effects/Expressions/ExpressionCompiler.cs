@@ -1,0 +1,191 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Reflection;
+
+namespace LightShow.Effects;
+
+/// <summary>Inputs of a compiled expression, for one LED at one instant.</summary>
+public struct ExprVars
+{
+    /// <summary>Position inside the bounding box, 0..1.</summary>
+    public float x, y, z;
+    /// <summary>Distance from the vertical axis, 0..1.</summary>
+    public float r;
+    /// <summary>Angle around the vertical axis, radians, -π..π.</summary>
+    public float a;
+    /// <summary>Height, 0..1.</summary>
+    public float h;
+    /// <summary>Seconds since the effect started.</summary>
+    public float t;
+    /// <summary>Index of the LED within its own device chain.</summary>
+    public float i;
+    /// <summary>Music analysis, 0..1.</summary>
+    public float bass, mid, treble, level, beat;
+}
+
+/// <summary>Compiles math expressions over <see cref="ExprVars"/> to delegates.
+/// Operators, loosest first: comparisons (<c>&lt; &gt; &lt;= &gt;= == !=</c>, giving 0 or 1), <c>+ -</c>, <c>* / %</c>,
+/// unary <c>-</c>, <c>^</c> (right-associative). Constant <c>pi</c>. Functions: sin cos tan abs min max pow sqrt floor frac
+/// clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x) smoothstep(edge0,edge1,x).</summary>
+public static class ExpressionCompiler
+{
+    /// <exception cref="FormatException">The expression is malformed; the message ends with the character position.</exception>
+    public static Func<ExprVars, float> Compile(string expression)
+    {
+        var p = new Parser(expression);
+        var body = p.Comparison();
+        if (p.Peek() != '\0') throw p.Error($"Unexpected '{p.Peek()}'");
+        return Expression.Lambda<Func<ExprVars, float>>(body, p.Vars).Compile();
+    }
+
+    // ponytail: recursion depth follows nesting depth, so thousands of nested parentheses overflow the stack. Add a depth limit if expressions ever come from untrusted files.
+    private sealed class Parser(string s)
+    {
+        private static readonly Expression Zero = Expression.Constant(0f), One = Expression.Constant(1f);
+        private static readonly (string Text, ExpressionType Op)[] Comparisons =
+        [
+            ("<=", ExpressionType.LessThanOrEqual), (">=", ExpressionType.GreaterThanOrEqual), ("==", ExpressionType.Equal),
+            ("!=", ExpressionType.NotEqual), ("<", ExpressionType.LessThan), (">", ExpressionType.GreaterThan),
+        ];
+
+        private int _pos;
+        public ParameterExpression Vars { get; } = Expression.Parameter(typeof(ExprVars), "v");
+
+        public FormatException Error(string message, int? at = null) => new($"{message} at position {at ?? _pos}.");
+
+        /// <summary>Next non-blank character, or '\0' at the end.</summary>
+        public char Peek()
+        {
+            while (_pos < s.Length && char.IsWhiteSpace(s[_pos])) _pos++;
+            return _pos < s.Length ? s[_pos] : '\0';
+        }
+
+        private bool Eat(string text)
+        {
+            Peek();
+            if (string.CompareOrdinal(s, _pos, text, 0, text.Length) != 0) return false;
+            _pos += text.Length;
+            return true;
+        }
+
+        private void Expect(string text)
+        {
+            if (!Eat(text)) throw Error($"Expected '{text}'");
+        }
+
+        public Expression Comparison()
+        {
+            var left = Additive();
+            while (true)
+            {
+                var (text, op) = Comparisons.FirstOrDefault(c => Eat(c.Text));
+                if (text is null) return left;
+                left = Expression.Condition(Expression.MakeBinary(op, left, Additive()), One, Zero);
+            }
+        }
+
+        private Expression Additive()
+        {
+            var left = Term();
+            while (true)
+            {
+                if (Eat("+")) left = Expression.Add(left, Term());
+                else if (Eat("-")) left = Expression.Subtract(left, Term());
+                else return left;
+            }
+        }
+
+        private Expression Term()
+        {
+            var left = Unary();
+            while (true)
+            {
+                if (Eat("*")) left = Expression.Multiply(left, Unary());
+                else if (Eat("/")) left = Expression.Divide(left, Unary());
+                else if (Eat("%")) left = Expression.Modulo(left, Unary());
+                else return left;
+            }
+        }
+
+        private Expression Unary() => Eat("-") ? Expression.Negate(Unary()) : Power();
+
+        private Expression Power()
+        {
+            var b = Primary();
+            return Eat("^") ? Expression.Call(Function("pow", 2, _pos), b, Unary()) : b;
+        }
+
+        private Expression Primary()
+        {
+            char c = Peek();
+            int start = _pos;
+            if (c == '(')
+            {
+                _pos++;
+                var inner = Comparison();
+                Expect(")");
+                return inner;
+            }
+            if (char.IsAsciiDigit(c) || c == '.')
+            {
+                while (_pos < s.Length && (char.IsAsciiDigit(s[_pos]) || s[_pos] == '.')) _pos++;
+                if (_pos + 1 < s.Length && s[_pos] is 'e' or 'E' && (char.IsAsciiDigit(s[_pos + 1]) || s[_pos + 1] is '-' or '+'))
+                {
+                    _pos += 2;
+                    while (_pos < s.Length && char.IsAsciiDigit(s[_pos])) _pos++;
+                }
+                return float.TryParse(s.AsSpan(start, _pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out float number)
+                    ? Expression.Constant(number)
+                    : throw Error($"Invalid number '{s[start.._pos]}'", start);
+            }
+            if (char.IsAsciiLetter(c))
+            {
+                while (_pos < s.Length && char.IsAsciiLetterOrDigit(s[_pos])) _pos++;
+                string name = s[start.._pos];
+                if (Eat("("))
+                {
+                    var args = new List<Expression>();
+                    if (!Eat(")"))
+                    {
+                        do args.Add(Comparison()); while (Eat(","));
+                        Expect(")");
+                    }
+                    return Expression.Call(Function(name, args.Count, start), args);
+                }
+                if (name == "pi") return Expression.Constant(MathF.PI);
+                return typeof(ExprVars).GetField(name) is { } field
+                    ? Expression.Field(Vars, field)
+                    : throw Error($"Unknown variable '{name}'", start);
+            }
+            throw Error(c == '\0' ? "Unexpected end of expression" : $"Unexpected '{c}'");
+        }
+
+        private MethodInfo Function(string name, int argCount, int at)
+        {
+            var m = typeof(Functions).GetMethod(name, BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                ?? throw Error($"Unknown function '{name}'", at);
+            int expected = m.GetParameters().Length;
+            return expected == argCount ? m : throw Error($"'{name}' takes {expected} argument(s), got {argCount}", at);
+        }
+    }
+
+    /// <summary>The callable functions: the method name is the name used in expressions.</summary>
+    private static class Functions
+    {
+        public static float sin(float x) => MathF.Sin(x);
+        public static float cos(float x) => MathF.Cos(x);
+        public static float tan(float x) => MathF.Tan(x);
+        public static float abs(float x) => MathF.Abs(x);
+        public static float min(float a, float b) => MathF.Min(a, b);
+        public static float max(float a, float b) => MathF.Max(a, b);
+        public static float pow(float x, float y) => MathF.Pow(x, y);
+        public static float sqrt(float x) => MathF.Sqrt(x);
+        public static float floor(float x) => MathF.Floor(x);
+        public static float frac(float x) => x - MathF.Floor(x);
+        public static float clamp(float x, float lo, float hi) => MathF.Min(MathF.Max(x, lo), hi);
+        public static float mix(float a, float b, float t) => a + (b - a) * t;
+        public static float noise(float x, float y, float z) => Fx.Noise(x, y, z, 0);
+        public static float step(float edge, float x) => x < edge ? 0f : 1f;
+        public static float smoothstep(float edge0, float edge1, float x) => Fx.Smooth((x - edge0) / (edge1 - edge0));
+    }
+}
