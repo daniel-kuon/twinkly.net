@@ -104,3 +104,54 @@ public class CalibrationStoreTests
         }
     }
 }
+
+public class StoreRobustnessTests
+{
+    private static void WithFile(Action<string> test)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"lightshow-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try { test(Path.Combine(dir, "installation.json")); }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Save_LeavesOnlyTheFile() => WithFile(path =>
+    {
+        InstallationStore.Save(new Installation(), path);
+        InstallationStore.Save(new Installation { Height = 3 }, path);
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+        Assert.Equal(3f, InstallationStore.Load(path).Height);
+    });
+
+    [Theory]
+    [InlineData("not json at all")]
+    [InlineData("{ \"Leds\": 5 }")]
+    [InlineData("{ \"Mode\": \"Sideways\" }")]
+    [InlineData("null")]
+    [InlineData("")]
+    public void Load_UnreadableFile_ThrowsInvalidData(string content) => WithFile(path =>
+    {
+        File.WriteAllText(path, content);
+        var e = Assert.Throws<InvalidDataException>(() => InstallationStore.Load(path));
+        Assert.Contains(path, e.Message);
+    });
+
+    [Fact]
+    public void Load_NewerVersion_ThrowsInvalidData() => WithFile(path =>
+    {
+        File.WriteAllText(path, "{ \"Version\": 2, \"Height\": 1.25 }");
+        var e = Assert.Throws<InvalidDataException>(() => InstallationStore.Load(path));
+        Assert.Contains("version 2", e.Message);
+    });
+
+    [Fact]
+    public void AtomicFile_FailedWrite_KeepsTheOldFileAndNoLeftovers() => WithFile(path =>
+    {
+        AtomicFile.WriteAllText(path, "old");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) // the swap cannot replace an open file
+            Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, "new"));
+        Assert.Equal("old", File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+    });
+}

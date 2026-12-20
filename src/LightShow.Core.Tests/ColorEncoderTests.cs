@@ -66,6 +66,21 @@ public class ColorEncoderTests
     }
 
     [Fact]
+    public void Encode_Aww_GreenIsNotDark()
+    {
+        var green = Aww(new Rgb(0f, 1f, 0f));
+        Assert.True(green.Warm > 60, $"warm {green.Warm}");
+        Assert.Equal((0, 0), (green.Amber, green.Cold));
+        Assert.True(Aww(new Rgb(0f, 0.5f, 0f)).Warm < green.Warm);
+
+        // The green of a palette color adds to it, without washing out what the color is mostly made of.
+        var yellow = Aww(new Rgb(1f, 1f, 0f));
+        Assert.True(yellow.Amber > yellow.Warm && yellow.Warm > 0);
+        var cyan = Aww(new Rgb(0f, 1f, 1f));
+        Assert.True(cyan.Cold > cyan.Warm && cyan.Warm > 0);
+    }
+
+    [Fact]
     public void Encode_Aww_DefaultOrderIsAmberWarmCold() =>
         Assert.Equal(new[] { AwwChannel.Amber, AwwChannel.Warm, AwwChannel.Cold }, ColorEncoder.AwwOrder.ToArray());
 

@@ -31,7 +31,9 @@ public sealed record ScanCalibration(double FocalPixels, double K1, int ImageWid
 public sealed class Installation
 {
     /// <summary>File format version, for migrating files saved by older releases. Files without it count as 1.</summary>
-    public int Version = 1;
+    public int Version = CurrentVersion;
+    /// <summary>The newest file format this release reads and the one it writes.</summary>
+    public const int CurrentVersion = 1;
     public List<DeviceInfo> Devices = [];
     /// <summary>Chain order: device by device, local index ascending.</summary>
     public List<Led> Leds = [];

@@ -74,6 +74,8 @@ public static class Reconstructor
     /// <summary>
     /// Flat (wall / window) layout from a single stop: image coordinates mapped to the plane z = 0 with
     /// x right, y up, scaled so the LED bounding box is <paramref name="wallWidth"/> wide, origin at its bottom center.
+    /// There is no camera model in the result (<see cref="ReconstructionResult.FocalPixels"/> and
+    /// <see cref="ReconstructionResult.K1"/> are 0, no camera pose), so <see cref="Verifier.Verify"/> cannot check a wall layout.
     /// </summary>
     public static ReconstructionResult Solve2D(StopObservations stop, float wallWidth)
     {

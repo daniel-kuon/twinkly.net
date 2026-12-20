@@ -13,14 +13,24 @@ public static class InstallationStore
         Converters = { new JsonStringEnumConverter() },
     };
 
-    /// <summary>Writes a temporary file next to <paramref name="path"/> and swaps it in, so a crash mid-save cannot leave a half-written file.</summary>
-    public static void Save(Installation i, string path)
-    {
-        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(i, Options));
-        File.Move(path + ".tmp", path, overwrite: true);
-    }
+    /// <summary>Saved through <see cref="AtomicFile"/>, so a crash mid-save cannot leave a half-written file.</summary>
+    public static void Save(Installation i, string path) => AtomicFile.WriteAllText(path, JsonSerializer.Serialize(i, Options));
 
-    public static Installation Load(string path) =>
-        JsonSerializer.Deserialize<Installation>(File.ReadAllText(path), Options)
-        ?? throw new InvalidDataException($"'{path}' does not contain an installation.");
+    /// <exception cref="InvalidDataException">The file is not an installation this version can read: damaged, something
+    /// else, or saved by a newer release. (A missing or locked file still throws the usual <see cref="IOException"/>.)</exception>
+    public static Installation Load(string path)
+    {
+        Installation? i;
+        try { i = JsonSerializer.Deserialize<Installation>(File.ReadAllText(path), Options); }
+        catch (Exception e) when (e is JsonException or NotSupportedException)
+        {
+            throw new InvalidDataException($"'{path}' is not an installation file: {e.Message}", e);
+        }
+
+        if (i == null) throw new InvalidDataException($"'{path}' does not contain an installation.");
+        if (i.Version > Installation.CurrentVersion)
+            throw new InvalidDataException(
+                $"'{path}' is installation version {i.Version}; this program reads up to version {Installation.CurrentVersion}. Update the program to open it.");
+        return i;
+    }
 }

@@ -8,6 +8,10 @@ public static class ColorEncoder
     /// <summary>AWW byte order on the wire. Unverified on hardware — confirm or correct here only.</summary>
     public static ReadOnlySpan<AwwChannel> AwwOrder => [AwwChannel.Amber, AwwChannel.Warm, AwwChannel.Cold];
 
+    /// <summary>How much warm white stands in for green that an AWW LED cannot show (0 = green is dark, 1 = as bright as white).
+    /// Unverified on hardware — tune here only.</summary>
+    public const float AwwGreenToWarm = 0.5f;
+
     public static int BytesPerLed(ColorFormat f) => f switch
     {
         ColorFormat.Rgb or ColorFormat.Aww => 3,
@@ -37,11 +41,12 @@ public static class ColorEncoder
                 case ColorFormat.Aww:
                     // ponytail: naive mapping, tune against real AWW hardware. The neutral (min) part is split
                     // warm/cold by blue-vs-red balance (equal for pure white), leftover red -> amber,
-                    // leftover blue -> cold. Leftover green is dropped: AWW LEDs cannot show it.
+                    // leftover blue -> cold. AWW LEDs cannot show green: leftover green becomes some warm white
+                    // (AwwGreenToWarm), so the green parts of a palette are dimmer rather than dark.
                     float maxRb = MathF.Max(c.R, c.B);
                     float coldShare = maxRb > 0f ? 0.5f + 0.5f * (c.B - c.R) / maxRb : 0.5f;
                     float amber = c.R - white;
-                    float warm = white * (1f - coldShare);
+                    float warm = MathF.Min(1f, white * (1f - coldShare) + (c.G - white) * AwwGreenToWarm);
                     float cold = MathF.Min(1f, white * coldShare + (c.B - white));
                     var order = AwwOrder;
                     for (int k = 0; k < 3; k++)
