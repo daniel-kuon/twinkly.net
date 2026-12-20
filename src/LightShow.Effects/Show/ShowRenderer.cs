@@ -5,7 +5,9 @@ namespace LightShow.Effects;
 /// <summary>Renders timelines and scenes of one show for one installation.
 /// Anything containing a <see cref="Modifier"/> is rendered in fixed steps of <see cref="Modifier.StepSeconds"/>, every step in turn,
 /// and the output is the frame of the latest step — so a frame looks the same whatever the frame rate and however playback got there.
-/// One renderer plays one thing at a time; use a second renderer to play two at once.</summary>
+/// One renderer plays one thing at a time. The effects of a show remember what they played (trails, particles), so a
+/// second renderer on the same show objects would disturb the first: to render the same show twice at once, give the
+/// second renderer its own copy of the show, as <see cref="Baker"/> does.</summary>
 public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 {
     /// <summary>How deep groups may sit inside groups; deeper ones draw nothing.</summary>
@@ -38,6 +40,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     public Func<double, MusicFrame>? MusicAt { get; set; }
 
     internal LedGeometry Geometry => geo;
+    internal int Seed => seed;
 
     /// <summary>For playing live: after a forward jump of more than 0.5 s (a stall, a suspended app) trails and particles start
     /// afresh at the new time instead of being replayed, so a slow frame can never cause more work for the next one.
