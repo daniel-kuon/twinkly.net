@@ -26,7 +26,8 @@ public static class FrameAligner
     // hypotheses low and rules out absurd alignments. Widen for footage that moves more.
     private const double MinScale = 0.8, MaxScale = 1.25, MaxRotationTan = 0.268; // tan 15 degrees
     private const double MinInlierFraction = 0.7;
-    private const int Trials = 40, Seed = 12345;
+    // A sample that reaches the inlier target is not trusted on its own: a few more samples get the chance to beat it.
+    private const int Trials = 40, TrialsAfterSuccess = 4, Seed = 12345;
 
     /// <summary>
     /// The similarity that maps <paramref name="moving"/> points onto <paramref name="reference"/> points,
@@ -54,8 +55,10 @@ public static class FrameAligner
         Fit? best = null;
         var bestCount = 0;
         var bestMotion = float.MaxValue;
-        for (var trial = 0; trial < Trials && bestCount < need; trial++)
+        for (int trial = 0, last = Trials; trial < last; trial++)
         {
+            if (bestCount >= need) last = Math.Min(last, trial + TrialsAfterSuccess);
+
             // A baseline near 150 px: long enough to pin down rotation, short enough for few candidates.
             var a = moving[rng.Next(moving.Count)];
             var b = a;

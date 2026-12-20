@@ -11,7 +11,7 @@ public class StopDecoderTests(ITestOutputHelper output)
     private static readonly IReadOnlyList<SimCamera> Cams = SimCamera.Ring(8);
 
     /// <summary>A decoded id is wrong if it is not where that LED really is in the AllOnStart frame.</summary>
-    private const float WrongIdPx = 2f;
+    private const float WrongIdPx = 1f;
 
     private sealed record Score(int Visible, int Decoded, int Wrong, float MaxError, double MeanError)
     {
@@ -84,6 +84,7 @@ public class StopDecoderTests(ITestOutputHelper output)
             output.WriteLine($"stop {stop}: {s} rate {s.Rate:P1}; incl. merged pairs {all.Decoded}/{all.Visible} = {all.Rate:P1}; drift {obs.DriftPixels:F1}");
 
             Assert.Equal(0, s.Wrong);
+            Assert.True(s.MaxError < 1f, $"stop {stop}: max pixel error {s.MaxError}");
             Assert.True(s.Rate >= 0.95, $"stop {stop}: decoded {s.Decoded}/{s.Visible}");
         }
     }
@@ -120,7 +121,37 @@ public class StopDecoderTests(ITestOutputHelper output)
                 var or = Enumerable.Range(0, codes.Bits).Select(bit => codes.IsOn(a, bit) || codes.IsOn(b, bit)).ToArray();
                 if (codes.Decode(or) is { } third && third != a && third != b) orLooksLikeThird++;
             }
+        Assert.Equal(0, mergedReturned);
+        Assert.True(orLooksLikeThird > 0, "no pair whose OR code looks like a third LED: the test proves nothing");
         output.WriteLine($"{pairs} pairs; merged pair reported as one of its own ids {mergedReturned}x; OR code equals a third LED's code (within 1 bit) for {orLooksLikeThird} pairs");
+    }
+
+    [Fact]
+    public void Decode_SparseStopUnderShake_NoWrongIds()
+    {
+        // 3 to 12 LEDs in view, so pattern frames show 0 to about 6 blobs: too few for a safe alignment.
+        var cam = SimCamera.LookAt(new Vector3(0, 1, -2.5f), new Vector3(0, 1, 0), 1000, 640, 480);
+        int stops = 0, decoded = 0, empty = 0;
+        for (var n = 3; n <= 12; n++)
+        {
+            var codes = CodeBook.Create(n);
+            var normals = Enumerable.Repeat(-Vector3.UnitZ, n).ToArray();
+            for (var seed = 0; seed < 12; seed++)
+            {
+                var rng = new Random(1000 * n + seed);
+                var positions = Enumerable.Range(0, n).Select(_ => new Vector3(rng.NextSingle() - 0.5f, 0.6f + 0.8f * rng.NextSingle(), 0)).ToArray();
+                var capture = SyntheticFrames.Render(new SyntheticTree(positions, normals), cam, codes, 8, 1, seed, out var truth);
+
+                var obs = StopDecoder.Decode(capture, codes);
+
+                foreach (var (id, o) in obs.ById)
+                    Assert.True(Vector2.Distance(truth[id]!.Value, o.Pixel) <= WrongIdPx, $"{n} LEDs, seed {seed}: id {id} reported at {o.Pixel}, is at {truth[id]}");
+                stops++;
+                decoded += obs.ById.Count;
+                if (obs.ById.Count == 0) empty++;
+            }
+        }
+        output.WriteLine($"{stops} sparse stops: {decoded} LEDs decoded, {empty} stops empty");
     }
 
     [Fact]
@@ -163,6 +194,24 @@ public class StopDecoderTests(ITestOutputHelper output)
         foreach (var p in new[] { new Vector2(0, 0), new Vector2(1279, 0), new Vector2(0, 719), new Vector2(1279, 719) })
             Assert.True(Vector2.Distance(truth.Apply(p), found.Value.Apply(p)) < 0.05f);
         Assert.Null(FrameAligner.Align(reference, Enumerable.Range(0, 100).Select(_ => Random()).ToArray()));
+    }
+
+    [Fact]
+    public void Align_RegularGrid_ShiftNearOnePitch_FindsTrueShift()
+    {
+        // 40 px grid moved by 37 px: sliding the points 3 px the other way lands them on the neighbouring
+        // column, which fits everything but the first column and is the far smaller motion.
+        var rng = new Random(4);
+        var reference = (from y in Enumerable.Range(0, 8) from x in Enumerable.Range(0, 12) select new Vector2(100 + 40 * x, 100 + 40 * y)).ToArray();
+        var shift = new Vector2(37, 0);
+        var moving = reference.Where((_, i) => i % 2 == 0).Select(p => p - shift)
+            .Concat(Enumerable.Range(0, 10).Select(_ => new Vector2(rng.NextSingle() * 640, rng.NextSingle() * 480))).ToArray();
+
+        var found = FrameAligner.Align(reference, moving);
+
+        Assert.NotNull(found);
+        foreach (var p in new[] { new Vector2(100, 100), new Vector2(540, 380) })
+            Assert.True(Vector2.Distance(p + shift, found.Value.Apply(p)) < 0.1f, $"{p} -> {found.Value.Apply(p)}");
     }
 
     private static GrayImage Shift(GrayImage image, int dx, int dy)

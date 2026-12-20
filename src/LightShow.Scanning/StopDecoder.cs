@@ -6,7 +6,8 @@ namespace LightShow.Scanning;
 public static class StopDecoder
 {
     private const float MatchPx = 3;
-    private const int MinBlobsToAlign = 6;
+    private const int MinBlobsToAlign = 3;      // fewer lit blobs cannot be aligned
+    private const float StillDriftPx = 2;       // ... and are taken as unmoved only if the whole stop held this still
 
     // Safety guards; tune on real footage. All of them only ever drop LEDs.
     private const float SuspectPx = 6;     // an oddity in a pattern frame disqualifies every LED this close to it
@@ -19,13 +20,14 @@ public static class StopDecoder
     /// <see cref="Observation.Pixel"/> is in AllOnStart coordinates; <see cref="Observation.Quality"/> is 1
     /// for an exact code match and 0.5 if one bit had to be corrected.
     /// <see cref="StopObservations.DriftPixels"/> is how far the image center moved between AllOnStart and
-    /// AllOnEnd, or +∞ if that could not be measured.
+    /// AllOnEnd, or +∞ if that could not be measured (fewer than 3 blobs, or no alignment).
     /// <para>
     /// An LED is dropped when its blob is dim, near the image edge in any frame, changes brightness between
     /// frames (two LEDs merged into one blob blink with the OR of their codes), sits within 6 px of a
     /// pattern-frame blob that fits no reference blob, when the pixel under it disagrees with the blob
     /// matching about lit / unlit, when its bits are more than one bit from every code,
-    /// or when another blob decodes to the same id. If a pattern frame cannot be aligned, nothing is returned.
+    /// or when another blob decodes to the same id. If a pattern frame cannot be aligned, nothing is returned;
+    /// a frame with fewer than 3 blobs counts as aligned only if the drift is under 2 px.
     /// </para>
     /// </summary>
     public static StopObservations Decode(StopCapture c, CodeBook codes)
@@ -41,7 +43,8 @@ public static class StopDecoder
         var grid = new PointGrid(centers);
 
         var drift = float.PositiveInfinity;
-        if (Align(centers, BlobDetector.Detect(c.AllOnEnd, c.AllOff, options)) is { } toStart)
+        var end = BlobDetector.Detect(c.AllOnEnd, c.AllOff, options);
+        if (end.Count >= MinBlobsToAlign && FrameAligner.Align(centers, end.Select(b => b.Center).ToArray()) is { } toStart)
         {
             var center = new Vector2(w / 2f, h / 2f);
             drift = Vector2.Distance(toStart.Apply(center), center);
@@ -61,7 +64,10 @@ public static class StopDecoder
         {
             var blobs = BlobDetector.Detect(c.PatternFrames[bit], c.AllOff, options);
             // ponytail: one unalignable frame discards the stop; treat its bit as an erasure if that costs too many stops.
-            if (Align(centers, blobs) is not { } toReference) return none;
+            var aligned = blobs.Count >= MinBlobsToAlign ? FrameAligner.Align(centers, blobs.Select(b => b.Center).ToArray())
+                : drift < StillDriftPx ? Similarity2D.Identity
+                : null;
+            if (aligned is not { } toReference) return none;
 
             var toFrame = toReference.Inverse();
             var inFrame = Array.ConvertAll(centers, toFrame.Apply);
@@ -105,7 +111,4 @@ public static class StopDecoder
         foreach (var id in duplicates) byId.Remove(id);
         return new StopObservations(w, h, byId, drift);
     }
-
-    private static Similarity2D? Align(Vector2[] reference, IReadOnlyList<Blob> blobs) =>
-        blobs.Count < MinBlobsToAlign ? Similarity2D.Identity : FrameAligner.Align(reference, blobs.Select(b => b.Center).ToArray());
 }
