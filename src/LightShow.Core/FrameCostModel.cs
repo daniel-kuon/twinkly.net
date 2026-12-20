@@ -29,14 +29,14 @@ public sealed record FrameCostModel(double BaseMs, double PerChangedLedMs, doubl
     /// <exception cref="ArgumentOutOfRangeException">A frame rate is not a positive finite number.</exception>
     public static FrameCostModel Fit(IReadOnlyList<(int ChangedLeds, double MaxGoodFps)> frameSamples, double? solidMaxGoodFps, double modeSwitchMs = 0)
     {
-        static double Ms(double fps) => double.IsFinite(fps) && fps > 0
+        static double Ms(double fps, string paramName) => double.IsFinite(fps) && fps > 0
             ? 1000 / fps
-            : throw new ArgumentOutOfRangeException(nameof(frameSamples), fps, "Frame rates must be positive and finite.");
+            : throw new ArgumentOutOfRangeException(paramName, fps, "Frame rates must be positive and finite.");
 
         double n = frameSamples.Count, sx = 0, sy = 0, sxx = 0, sxy = 0;
         foreach (var (x, fps) in frameSamples)
         {
-            double y = Ms(fps);
+            double y = Ms(fps, nameof(frameSamples));
             sx += x; sy += y; sxx += (double)x * x; sxy += x * y;
         }
 
@@ -49,6 +49,6 @@ public sealed record FrameCostModel(double BaseMs, double PerChangedLedMs, doubl
             if (perLed < 0) (baseMs, perLed) = (sy / n, 0);        // best flat line
             else if (baseMs < 0) (baseMs, perLed) = (0, sxy / sxx); // best line through the origin
         }
-        return new FrameCostModel(baseMs, perLed, solidMaxGoodFps is { } s ? Ms(s) : 0, modeSwitchMs);
+        return new FrameCostModel(baseMs, perLed, solidMaxGoodFps is { } s ? Ms(s, nameof(solidMaxGoodFps)) : 0, modeSwitchMs);
     }
 }

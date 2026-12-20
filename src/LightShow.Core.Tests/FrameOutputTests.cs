@@ -58,7 +58,8 @@ public class FrameOutputTests
         Assert.Equal(FrameCostModel.Unlimited, FrameCostModel.Fit([], null));
         Assert.Throws<ArgumentOutOfRangeException>(() => FrameCostModel.Fit([(400, 0)], null));
         Assert.Throws<ArgumentOutOfRangeException>(() => FrameCostModel.Fit([(400, double.NaN)], null));
-        Assert.Throws<ArgumentOutOfRangeException>(() => FrameCostModel.Fit([], double.PositiveInfinity));
+        Assert.Equal("frameSamples", Assert.Throws<ArgumentOutOfRangeException>(() => FrameCostModel.Fit([(400, -1)], null)).ParamName);
+        Assert.Equal("solidMaxGoodFps", Assert.Throws<ArgumentOutOfRangeException>(() => FrameCostModel.Fit([], double.PositiveInfinity)).ParamName);
     }
 
     [Fact]
@@ -76,6 +77,19 @@ public class FrameOutputTests
 
     // ---- DeviceOutput ----
 
+    // Sends run on the thread pool: wait for them, so every assert sees a settled output.
+    private static Task Put(DeviceOutput output, Rgb[] frame)
+    {
+        output.Submit(frame);
+        return output.WhenIdleAsync();
+    }
+
+    private static Task Step(DeviceOutput output, FakeTimeProvider time, TimeSpan by)
+    {
+        time.Advance(by);
+        return output.WhenIdleAsync();
+    }
+
     [Fact]
     public async Task Limiter_FullChangeAt60Hz_SendsAbout20_DropsTheRest_EndsOnTheLastFrame()
     {
@@ -85,10 +99,10 @@ public class FrameOutputTests
 
         for (int i = 0; i < 60; i++)
         {
-            output.Submit(FullChange(i));
-            time.Advance(TimeSpan.FromSeconds(1) / 60);
+            await Put(output, FullChange(i));
+            await Step(output, time, TimeSpan.FromSeconds(1) / 60);
         }
-        time.Advance(Ms(60)); // lets the last pending frame out
+        await Step(output, time, Ms(60)); // lets the last pending frame out
 
         Assert.InRange(output.FramesSent, 19, 22);
         Assert.Equal(60, output.FramesSent + output.FramesDropped);
@@ -103,13 +117,13 @@ public class FrameOutputTests
         var time = new FakeTimeProvider();
         await using var device = new VirtualDevice("a", Pixels);
         await using var output = new DeviceOutput(device, Model, OutputMode.Auto, time);
-        output.Submit(FullChange(0));
-        time.Advance(Ms(50));
+        await Put(output, FullChange(0));
+        await Step(output, time, Ms(50));
 
         for (int i = 0; i < 60; i++) // 20 LEDs change: 10 + 0.1 * 20 = 12 ms per frame, under the 16.7 ms between submits
         {
-            output.Submit(SmallChange(i, 20));
-            time.Advance(TimeSpan.FromSeconds(1) / 60);
+            await Put(output, SmallChange(i, 20));
+            await Step(output, time, TimeSpan.FromSeconds(1) / 60);
         }
 
         Assert.Equal(61, output.FramesSent);
@@ -122,22 +136,22 @@ public class FrameOutputTests
         var time = new FakeTimeProvider();
         await using var device = new VirtualDevice("a", Pixels);
         await using var output = new DeviceOutput(device, Model, OutputMode.Auto, time);
-        output.Submit(FullChange(0));
-        time.Advance(Ms(50));
+        await Put(output, FullChange(0));
+        await Step(output, time, Ms(50));
 
         // Differs from the sent frame by less than one byte step: nothing to send.
         var same = FullChange(0);
         same[0] = same[0] with { R = same[0].R + 0.0001f };
-        output.Submit(same);
+        await Put(output, same);
         Assert.Equal(1, output.FramesSent);
 
         // 100 LEDs change -> the controller needs 20 ms for it, then takes the next frame.
-        output.Submit(SmallChange(1, 100));
+        await Put(output, SmallChange(1, 100));
         Assert.Equal(2, output.FramesSent);
-        output.Submit(FullChange(5));
-        time.Advance(Ms(19));
+        await Put(output, FullChange(5));
+        await Step(output, time, Ms(19));
         Assert.Equal(2, output.FramesSent);
-        time.Advance(Ms(1));
+        await Step(output, time, Ms(1));
         Assert.Equal(3, output.FramesSent);
     }
 
@@ -148,30 +162,30 @@ public class FrameOutputTests
         await using var device = new VirtualDevice("a", Pixels);
         await using var output = new DeviceOutput(device, Model, OutputMode.Auto, time);
 
-        output.Submit(FullChange(0));              // t = 0: real-time frame, 50 ms
-        time.Advance(Ms(50));
-        output.Submit(Uniform(Rgb.White));         // t = 50: switch to solid, 30 + 5 ms
-        output.Submit(Uniform(Rgb.Black));         // waits
+        await Put(output, FullChange(0));              // t = 0: real-time frame, 50 ms
+        await Step(output, time, Ms(50));
+        await Put(output, Uniform(Rgb.White));         // t = 50: switch to solid, 30 + 5 ms
+        await Put(output, Uniform(Rgb.Black));         // waits
         Assert.Equal([Rgb.White], device.SolidColors);
-        time.Advance(Ms(34));
+        await Step(output, time, Ms(34));
         Assert.Single(device.SolidColors);
-        time.Advance(Ms(1));                       // t = 85: stays solid, 5 ms
+        await Step(output, time, Ms(1));                       // t = 85: stays solid, 5 ms
         Assert.Equal([Rgb.White, Rgb.Black], device.SolidColors);
-        time.Advance(Ms(5));
-        output.Submit(Uniform(Rgb.White));         // t = 90: 5 ms
+        await Step(output, time, Ms(5));
+        await Put(output, Uniform(Rgb.White));         // t = 90: 5 ms
         Assert.Equal(3, output.SolidColorSends);
         Assert.Single(device.SentFrames);
 
-        output.Submit(Uniform(Rgb.White));         // same color again: not resent
-        time.Advance(Ms(5000));                    // and no keep-alive on the solid path
+        await Put(output, Uniform(Rgb.White));         // same color again: not resent
+        await Step(output, time, Ms(5000));                    // and no keep-alive on the solid path
         Assert.Equal(3, output.SolidColorSends);
 
-        output.Submit(FullChange(1));              // back to frames: 30 + 50 ms
+        await Put(output, FullChange(1));              // back to frames: 30 + 50 ms
         Assert.Equal(2, device.SentFrames.Count);
-        output.Submit(FullChange(2));
-        time.Advance(Ms(79));
+        await Put(output, FullChange(2));
+        await Step(output, time, Ms(79));
         Assert.Equal(2, device.SentFrames.Count);
-        time.Advance(Ms(1));
+        await Step(output, time, Ms(1));
         Assert.Equal(3, device.SentFrames.Count);
         Assert.Equal(3, output.FramesSent);        // counts real-time frames only
     }
@@ -183,9 +197,9 @@ public class FrameOutputTests
         await using var device = new VirtualDevice("a", Pixels);
         await using var output = new DeviceOutput(device, Model, OutputMode.FramesOnly, time);
 
-        output.Submit(Uniform(Rgb.White));
-        time.Advance(Ms(50));
-        output.Submit(Uniform(Rgb.Black));
+        await Put(output, Uniform(Rgb.White));
+        await Step(output, time, Ms(50));
+        await Put(output, Uniform(Rgb.Black));
 
         Assert.Empty(device.SolidColors);
         Assert.Equal(0, output.SolidColorSends);
@@ -201,25 +215,27 @@ public class FrameOutputTests
 
         for (int i = 0; i < 59; i++) // 0 .. 983 ms
         {
-            output.Submit(FullChange(0));
-            time.Advance(TimeSpan.FromSeconds(1) / 60);
+            await Put(output, FullChange(0));
+            await Step(output, time, TimeSpan.FromSeconds(1) / 60);
         }
         Assert.Equal(1, output.FramesSent);
         Assert.Equal(0, output.FramesDropped);
 
-        time.Advance(Ms(20)); // past 1 s, also without a new submit
+        await Step(output, time, Ms(20)); // past 1 s, also without a new submit
         Assert.Equal(2, output.FramesSent);
         Assert.Equal(FullChange(0), device.SentFrames[1]);
-        time.Advance(Ms(1000));
-        time.Advance(Ms(1000));
+        await Step(output, time, Ms(1000));
+        await Step(output, time, Ms(1000));
         Assert.Equal(4, output.FramesSent);
     }
 
     private sealed class SlowDevice : ILightDevice
     {
         public TaskCompletionSource Gate = new();
+        public SemaphoreSlim Started { get; } = new(0);
         public List<Rgb[]> Sent { get; } = [];
         public bool Fail;
+        public bool IsOff;
         public string Id => "slow";
         public string Name => "slow";
         public int PixelCount => 2;
@@ -229,23 +245,26 @@ public class FrameOutputTests
         public async Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
         {
             Sent.Add(frame.ToArray());
+            Started.Release();
             await Gate.Task.ConfigureAwait(false);
             if (Fail) throw new IOException("gone");
         }
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => Task.CompletedTask;
         public Task PlayMovieAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public Task SetOffAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task SetOffAsync(CancellationToken ct = default) { IsOff = true; return Task.CompletedTask; }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]
-    public async Task Sends_NeverOverlap_AndAFailedSendIsRetriedWithTheNextSubmit()
+    public async Task Sends_NeverOverlap_AndRunOffTheCallersThread()
     {
+        var ct = TestContext.Current.CancellationToken;
         var device = new SlowDevice();
         await using var output = new DeviceOutput(device, FrameCostModel.Unlimited, OutputMode.Auto, new FakeTimeProvider());
         Rgb[] a = [Rgb.White, Rgb.Black], b = [Rgb.Black, Rgb.White], c = [Rgb.White, new(0.5f, 0, 0)];
 
-        output.Submit(a);
+        output.Submit(a); // returns although the device does not
+        await device.Started.WaitAsync(ct);
         output.Submit(b); // the device is still busy with a
         output.Submit(c);
         Assert.Equal([a], device.Sent);
@@ -253,22 +272,76 @@ public class FrameOutputTests
         var gate = device.Gate;
         device.Gate = new();
         gate.SetResult(); // a is done -> c goes out (b was replaced)
+        await device.Started.WaitAsync(ct);
         Assert.Equal([a, c], device.Sent);
         Assert.Equal(1, output.FramesDropped);
-        device.Fail = true;
-        device.Gate.SetResult(); // c fails
-        Assert.IsType<IOException>(output.LastError);
-
-        device.Fail = false;
-        output.Submit(c); // same frame, but the device never got it
-        Assert.Equal([a, c, c], device.Sent);
-        Assert.Null(output.LastError);
+        device.Gate.SetResult();
+        await output.WhenIdleAsync();
         Assert.Equal(2, output.FramesSent);
 
         Assert.Throws<ArgumentException>(() => output.Submit(new Rgb[3]));
     }
 
+    [Fact]
+    public async Task FailedSend_RaisesErrorOnce_AndIsRetriedWithBackoff_WithoutANewSubmit()
+    {
+        var time = new FakeTimeProvider();
+        var device = new SlowDevice { Fail = true };
+        device.Gate.SetResult();
+        await using var output = new DeviceOutput(device, FrameCostModel.Unlimited, OutputMode.Auto, time);
+        var errors = new List<(string Id, Exception E)>();
+        output.Error += (id, e) => { lock (errors) errors.Add((id, e)); };
+        Rgb[] a = [Rgb.White, Rgb.Black];
+
+        await Put(output, a);                       // fails; retry in 100 ms
+        Assert.Single(device.Sent);
+        Assert.Equal("slow", Assert.Single(errors).Id);
+        Assert.IsType<IOException>(errors[0].E);
+        Assert.IsType<IOException>(output.LastError);
+
+        await Step(output, time, Ms(99));
+        Assert.Single(device.Sent);
+        await Step(output, time, Ms(1));            // fails again; retry in 200 ms
+        Assert.Equal(2, device.Sent.Count);
+        Assert.Equal(2, errors.Count);
+        await Step(output, time, Ms(199));
+        Assert.Equal(2, device.Sent.Count);
+
+        device.Fail = false;
+        await Step(output, time, Ms(1));            // the stranded frame arrives
+        Assert.Equal([a, a, a], device.Sent);
+        Assert.Equal(1, output.FramesSent);
+        Assert.Null(output.LastError);
+        Assert.Equal(2, output.ErrorCount);         // sticky
+        Assert.Equal(2, errors.Count);
+
+        await Step(output, time, Ms(1000));         // and the keep-alive runs again
+        Assert.Equal(2, output.FramesSent);
+
+        device.Fail = true;                         // backoff starts over, doubles up to 2 s
+        await Step(output, time, Ms(1000));
+        foreach (int ms in new[] { 100, 200, 400, 800, 1600, 2000, 2000 })
+            await Step(output, time, Ms(ms));
+        Assert.Equal(2 + 8, output.ErrorCount);
+    }
+
+    [Fact]
+    public async Task Submit_AfterDispose_IsIgnored()
+    {
+        await using var device = new VirtualDevice("a", 2);
+        var output = new DeviceOutput(device, FrameCostModel.Unlimited, OutputMode.Auto, new FakeTimeProvider());
+        await output.DisposeAsync();
+
+        output.Submit([Rgb.White, Rgb.Black]);
+        await output.WhenIdleAsync();
+        await output.DisposeAsync();
+
+        Assert.Empty(device.SentFrames);
+    }
+
     // ---- FrameRouter ----
+
+    private static Task Idle(FrameRouter router) => Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync()));
 
     [Fact]
     public async Task FrameRouter_LimitsEachDeviceByItsOwnModel()
@@ -286,7 +359,9 @@ public class FrameOutputTests
         {
             float v = (i + 1) / 10f;
             await router.SendAsync(new Rgb[] { new(v, 0, 0), new(v, 0, 0), new(v, 0, 0), new(v, 0, 0), new(0, v, 0) }, ct);
+            await Idle(router);
             if (i < 9) time.Advance(Ms(10));
+            await Idle(router);
         }
 
         Assert.Single(a.SentFrames);            // limited to one per 100 ms
@@ -296,7 +371,55 @@ public class FrameOutputTests
         Assert.Equal(10, router.Outputs["b"].FramesSent);
 
         time.Advance(Ms(10));
+        await Idle(router);
         Assert.Equal(new Rgb[] { new(1f, 0, 0), new(1f, 0, 0), new(1f, 0, 0) }, a.SentFrames[^1]);
+    }
+
+    [Fact]
+    public async Task FrameRouter_Stop_SendsNothingMore_AndTurnsDevicesOff()
+    {
+        var time = new FakeTimeProvider();
+        var ct = TestContext.Current.CancellationToken;
+        var inst = Installation.CreateUnscanned([new DeviceInfo("a", "virtual", "", "A", 2, ColorFormat.Rgb, Timing: new FrameCostModel(100, 0, 0, 0))]);
+        await using var a = new VirtualDevice("a", 2);
+        var router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["a"] = a }, time);
+
+        await router.SendAsync(new Rgb[] { Rgb.White, Rgb.Black }, ct);
+        await Idle(router);
+        await router.SendAsync(new Rgb[] { Rgb.Black, Rgb.White }, ct); // waits for its turn
+        Assert.False(a.IsOff);
+
+        await router.StopAsync();
+        Assert.True(a.IsOff);
+
+        time.Advance(Ms(5000));                                         // neither the waiting frame nor a keep-alive
+        await router.SendAsync(new Rgb[] { Rgb.White, Rgb.White }, ct); // ignored, does not throw
+        Assert.True(router.SendAsync(new Rgb[1], ct).IsFaulted);        // wrong length: a faulted task, not a throw
+        await Idle(router);
+        Assert.Single(a.SentFrames);
+        Assert.Empty(a.SolidColors);
+        Assert.True(a.IsOff);
+
+        await router.DisposeAsync(); // stopping twice is fine
+    }
+
+    [Fact]
+    public async Task FrameRouter_Stop_WithoutTurnOff_AndErrorEvent()
+    {
+        var device = new SlowDevice { Fail = true };
+        device.Gate.SetResult();
+        var inst = Installation.CreateUnscanned([new DeviceInfo("slow", "virtual", "", "S", 2, ColorFormat.Rgb)]);
+        var router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["slow"] = device }, new FakeTimeProvider());
+        var errors = new List<string>();
+        router.Error += (id, e) => { lock (errors) errors.Add($"{id}: {e.Message}"); };
+
+        await router.SendAsync(new Rgb[] { Rgb.White, Rgb.Black }, TestContext.Current.CancellationToken);
+        await Idle(router);
+        Assert.Equal(["slow: gone"], errors);
+        Assert.Equal(1, router.Outputs["slow"].ErrorCount);
+
+        await router.StopAsync(turnOff: false);
+        Assert.False(device.IsOff);
     }
 
     // ---- FrameRateProbe ----

@@ -5,6 +5,9 @@ namespace LightShow.Core;
 public sealed record DeviceCapabilities(bool Realtime, bool MovieUpload, int MovieCapacityFrames, double MaxFps);
 
 /// <summary>A brand-neutral light device. Frames are linear <see cref="Rgb"/>, one entry per pixel in local index order.</summary>
+/// <remarks>Calls must not overlap. While a <see cref="FrameRouter"/> (or <see cref="DeviceOutput"/>) sends to the device,
+/// stop it first (<see cref="FrameRouter.StopAsync"/>) before calling <see cref="UploadMovieAsync"/>,
+/// <see cref="PlayMovieAsync"/> or <see cref="SetOffAsync"/>: otherwise its next frame switches the device back.</remarks>
 public interface ILightDevice : IAsyncDisposable
 {
     string Id { get; }

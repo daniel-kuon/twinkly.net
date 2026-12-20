@@ -10,6 +10,8 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
     public DeviceCapabilities Capabilities { get; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: int.MaxValue, MaxFps: 60);
 
     public List<Rgb[]> SentFrames { get; } = [];
+    /// <summary>True after <see cref="SetOffAsync"/> until something is shown again.</summary>
+    public bool IsOff { get; private set; }
     public IReadOnlyList<Rgb[]>? UploadedMovie { get; private set; }
 
     public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -17,6 +19,7 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
     {
         SentFrames.Add(frame.ToArray());
+        IsOff = false;
         return Task.CompletedTask;
     }
 
@@ -26,6 +29,7 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
     public Task SetSolidColorAsync(Rgb color, CancellationToken ct = default)
     {
         SolidColors.Add(color);
+        IsOff = false;
         return Task.CompletedTask;
     }
 
@@ -69,7 +73,16 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
         return Task.FromResult<DownloadedMovie?>(new DownloadedMovie(InfoOf(movie), raw));
     }
 
-    public Task PlayMovieAsync(CancellationToken ct = default) => Task.CompletedTask;
-    public Task SetOffAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task PlayMovieAsync(CancellationToken ct = default)
+    {
+        IsOff = false;
+        return Task.CompletedTask;
+    }
+
+    public Task SetOffAsync(CancellationToken ct = default)
+    {
+        IsOff = true;
+        return Task.CompletedTask;
+    }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

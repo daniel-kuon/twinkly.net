@@ -7,7 +7,9 @@ namespace LightShow.Twinkly;
 
 /// <summary>
 /// Driver for one Twinkly controller. Property values are placeholders until <see cref="ConnectAsync"/> has run.
-/// Not thread-safe: do not overlap calls.
+/// Not thread-safe: do not overlap calls. While a <see cref="FrameRouter"/> sends frames to this device, stop it
+/// (<see cref="FrameRouter.StopAsync"/>) before <see cref="SetOffAsync"/>, <see cref="PlayMovieAsync"/> or
+/// <see cref="UploadMovieAsync"/>: its next frame or keep-alive would overlap the call and switch back to rt mode.
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>

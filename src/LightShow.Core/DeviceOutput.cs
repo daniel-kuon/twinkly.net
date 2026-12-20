@@ -11,13 +11,17 @@ namespace LightShow.Core;
 /// plus <see cref="FrameCostModel.ModeSwitchMs"/> if the send switched between frames and solid color. Frames submitted
 /// meanwhile replace each other. A frame equal to what the device shows is not sent again, except once a second while
 /// in real-time mode, because real-time devices fall back to their own program when frames stop.
+/// <para>A failed send raises <see cref="Error"/> and is tried again by itself, first after 100 ms, then after twice as
+/// long each time up to 2 s, with whatever frame is the newest by then.</para>
+/// <para>While an output is running, nobody else may call the device: dispose the output (or stop the
+/// <see cref="FrameRouter"/>) before SetOff, PlayMovie or UploadMovie.</para>
 /// </remarks>
 public sealed class DeviceOutput : IAsyncDisposable
 {
     private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(100), LastRetry = TimeSpan.FromSeconds(2);
 
     private readonly Lock _gate = new();
-    private readonly CancellationTokenSource _stop = new();
     private readonly ILightDevice _device;
     private readonly ISolidColorOutput? _solidOutput;
     private readonly FrameCostModel _model;
@@ -29,10 +33,11 @@ public sealed class DeviceOutput : IAsyncDisposable
     private readonly byte[] _latestBytes, _sentBytes;
     private bool _hasFrame, _unsent, _busy, _sentValid, _disposed;
     private bool? _solid;                // path of the last send; null before the first
-    private long _lastSendAt;
+    private long _lastSendAt, _failedAt;
+    private TimeSpan _retryIn;           // zero unless the last send failed
     private TimeSpan _cost;              // how long the controller is busy with the last send
     private Task _send = Task.CompletedTask;
-    private int _framesSent, _framesDropped, _solidColorSends;
+    private int _framesSent, _framesDropped, _solidColorSends, _errorCount;
     private volatile Exception? _lastError;
 
     /// <param name="device">Must be connected. Not disposed by this class.</param>
@@ -57,19 +62,22 @@ public sealed class DeviceOutput : IAsyncDisposable
     public int FramesDropped => Volatile.Read(ref _framesDropped);
     /// <summary>Uniform frames the device took over its solid-color path.</summary>
     public int SolidColorSends => Volatile.Read(ref _solidColorSends);
-    /// <summary>Why the last send failed; null once a send works again. A failed frame is not retried by itself:
-    /// the next <see cref="Submit"/> sends again.</summary>
+    /// <summary>Why the last send failed; null once a send works again.</summary>
     public Exception? LastError => _lastError;
+    /// <summary>Sends that failed since this output was created; never reset.</summary>
+    public int ErrorCount => Volatile.Read(ref _errorCount);
+    /// <summary>Raised once for every failed send, with the device id, on a thread-pool thread.</summary>
+    public event Action<string, Exception>? Error;
 
     /// <summary>Hands over the newest frame and returns at once; the frame is copied. It is sent as soon as the device
-    /// is free, unless a newer one arrives first.</summary>
+    /// is free, unless a newer one arrives first. Ignored after <see cref="DisposeAsync"/>.</summary>
     public void Submit(ReadOnlySpan<Rgb> frame)
     {
         if (frame.Length != _latest.Length)
             throw new ArgumentException($"Frame has {frame.Length} colors, device '{_device.Id}' has {_latest.Length} LEDs.", nameof(frame));
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_disposed) return;
             if (_unsent) _framesDropped++;
             frame.CopyTo(_latest);
             ColorEncoder.Encode(frame, _device.ColorFormat, _latestBytes);
@@ -83,7 +91,6 @@ public sealed class DeviceOutput : IAsyncDisposable
     // rate the delay stays under one render frame. Use a dedicated high-resolution wait if that ever shows.
     private void Pump()
     {
-        Task<Task> start;
         lock (_gate)
         {
             if (_busy || _disposed || !_hasFrame) return;
@@ -102,6 +109,7 @@ public sealed class DeviceOutput : IAsyncDisposable
                 if (solid) return; // color mode holds the color by itself
                 if (KeepAlive - since > wait) wait = KeepAlive - since;
             }
+            if (_retryIn - _time.GetElapsedTime(_failedAt, now) is var retry && retry > wait) wait = retry;
             if (wait > TimeSpan.Zero)
             {
                 _timer.Change(wait, Timeout.InfiniteTimeSpan);
@@ -116,10 +124,8 @@ public sealed class DeviceOutput : IAsyncDisposable
             _lastSendAt = now;
             _solid = solid;
             _busy = true;
-            start = new Task<Task>(() => SendAsync(solid));
-            _send = start.Unwrap();
+            _send = Task.Run(() => SendAsync(solid)); // never on the caller's thread, not even the device's synchronous part
         }
-        start.RunSynchronously(TaskScheduler.Default); // outside the lock: the device call may take its time
     }
 
     private async Task SendAsync(bool solid)
@@ -127,7 +133,7 @@ public sealed class DeviceOutput : IAsyncDisposable
         Exception? error = null;
         try
         {
-            await (solid ? _solidOutput!.SetSolidColorAsync(_sending[0], _stop.Token) : _device.SendFrameAsync(_sending, _stop.Token)).ConfigureAwait(false);
+            await (solid ? _solidOutput!.SetSolidColorAsync(_sending[0]) : _device.SendFrameAsync(_sending)).ConfigureAwait(false);
         }
         catch (Exception e)
         {
@@ -138,12 +144,37 @@ public sealed class DeviceOutput : IAsyncDisposable
         {
             _busy = false;
             _lastError = error;
-            if (error != null) _sentValid = false; // unknown what the device shows: the next frame counts as all-new
-            else if (solid) _solidColorSends++;
-            else _framesSent++;
+            if (error != null)
+            {
+                _sentValid = false; // unknown what the device shows: the next frame counts as all-new
+                _errorCount++;
+                _failedAt = _time.GetTimestamp();
+                _retryIn = _retryIn == TimeSpan.Zero ? FirstRetry : _retryIn * 2 < LastRetry ? _retryIn * 2 : LastRetry;
+            }
+            else
+            {
+                _retryIn = TimeSpan.Zero;
+                if (solid) _solidColorSends++;
+                else _framesSent++;
+            }
         }
-        if (error == null)
-            Pump(); // a frame that came in meanwhile, or the keep-alive timer
+        if (error != null)
+            try { Error?.Invoke(_device.Id, error); }
+            catch { /* a broken listener must not stop the output */ }
+        Pump(); // a frame that came in meanwhile, the keep-alive timer, or the retry timer
+    }
+
+    /// <summary>Completes when no send is running and none was started in its wake. For orderly shutdown and tests.</summary>
+    public async Task WhenIdleAsync()
+    {
+        while (true)
+        {
+            Task send;
+            lock (_gate) send = _send;
+            await send.ConfigureAwait(false); // never faults: SendAsync catches
+            lock (_gate)
+                if (ReferenceEquals(send, _send)) return;
+        }
     }
 
     private int ChangedLeds()
@@ -158,16 +189,8 @@ public sealed class DeviceOutput : IAsyncDisposable
     /// <summary>Stops sending (a frame still waiting is discarded) and waits for a running send to end.</summary>
     public async ValueTask DisposeAsync()
     {
-        Task send;
-        lock (_gate)
-        {
-            if (_disposed) return;
-            _disposed = true;
-            send = _send;
-        }
+        lock (_gate) _disposed = true; // no send starts after this
         _timer.Dispose();
-        _stop.Cancel();
-        await send.ConfigureAwait(false); // never faults: SendAsync catches
-        _stop.Dispose();
+        await WhenIdleAsync().ConfigureAwait(false);
     }
 }

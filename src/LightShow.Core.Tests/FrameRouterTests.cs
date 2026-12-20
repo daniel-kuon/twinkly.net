@@ -17,6 +17,7 @@ public class FrameRouterTests
         Rgb[] c = [new(0.1f, 0, 0), new(0.2f, 0, 0), new(0.3f, 0, 0), new(0.4f, 0, 0), new(0.5f, 0, 0)];
 
         await router.SendAsync(c, ct);
+        await Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync()));
         Assert.Equal([c[0], c[1], c[2]], Assert.Single(a.SentFrames));
         Assert.Equal([c[3], c[4]], Assert.Single(b.SentFrames));
 
@@ -27,6 +28,7 @@ public class FrameRouterTests
         router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["a"] = a, ["b"] = b });
 
         await router.SendAsync(c, ct);
+        await Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync()));
         Assert.Equal([c[2], c[4], c[0]], a.SentFrames[1]);
         Assert.Equal([c[3], c[1]], b.SentFrames[1]);
     }
