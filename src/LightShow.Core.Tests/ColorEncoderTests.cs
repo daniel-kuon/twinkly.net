@@ -72,4 +72,12 @@ public class ColorEncoderTests
     [Fact]
     public void Encode_ThrowsWhenDestinationTooSmall() =>
         Assert.Throws<ArgumentException>(() => ColorEncoder.Encode(new Rgb[2], ColorFormat.Rgb, new byte[5]));
+
+    [Fact]
+    public void Encode_TreatsNaNAsZero()
+    {
+        Assert.Equal(new byte[] { 0, 255, 0 }, Encode(ColorFormat.Rgb, new Rgb(float.NaN, 1f, float.NaN)));
+        // A NaN channel must not poison the others through the shared white component.
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, Encode(ColorFormat.Rgbw, new Rgb(float.NaN, 1f, 1f)));
+    }
 }

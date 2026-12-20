@@ -23,7 +23,7 @@ public static class ColorEncoder
 
         for (int i = 0; i < src.Length; i++)
         {
-            var c = src[i].Clamp01();
+            var c = new Rgb(NanToZero(src[i].R), NanToZero(src[i].G), NanToZero(src[i].B)).Clamp01();
             var o = dst.Slice(i * n, n);
             float white = MathF.Min(c.R, MathF.Min(c.G, c.B));
             switch (f)
@@ -50,6 +50,8 @@ public static class ColorEncoder
             }
         }
     }
+
+    private static float NanToZero(float v) => float.IsNaN(v) ? 0f : v;
 
     private static byte ToByte(float v) => (byte)MathF.Round(Math.Clamp(v, 0f, 1f) * 255f, MidpointRounding.AwayFromZero);
 }

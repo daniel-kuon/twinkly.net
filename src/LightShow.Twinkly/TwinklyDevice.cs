@@ -1,0 +1,163 @@
+using System.Diagnostics;
+using System.Net.Sockets;
+using LightShow.Core;
+using Microsoft.Extensions.Logging;
+
+namespace LightShow.Twinkly;
+
+/// <summary>
+/// Driver for one Twinkly controller. Property values are placeholders until <see cref="ConnectAsync"/> has run.
+/// Not thread-safe: do not overlap calls.
+/// </summary>
+/// <param name="address">IP address or host name.</param>
+/// <param name="http">Not disposed by this class.</param>
+public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice
+{
+    // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
+    // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
+    private static readonly TimeSpan RealtimeIdleLimit = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan TokenRenewMargin = TimeSpan.FromMinutes(1);
+
+    private readonly string _address = address;
+    private readonly TwinklyApi _api = new(address, http);
+    private readonly UdpClient _udp = new(AddressFamily.InterNetwork);
+    private ProtocolProfile _profile = TwinklyProtocol.ForFirmware("");
+    private byte[] _frameBytes = [];
+    private bool _realtime;
+    private long _lastFrameAt;
+
+    public string Id { get; private set; } = address;
+    public string Name { get; private set; } = address;
+    public int PixelCount { get; private set; }
+    public ColorFormat ColorFormat { get; private set; }
+    public DeviceCapabilities Capabilities { get; private set; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: 0, MaxFps: 0);
+
+    /// <summary>
+    /// Minimum time between two real-time frames; <see cref="SendFrameAsync"/> waits to keep it. Zero (default) = no pacing.
+    /// Raise it if the device flickers or drops frames.
+    /// </summary>
+    public TimeSpan MinFrameInterval { get; set; }
+
+    public async Task ConnectAsync(CancellationToken ct = default)
+    {
+        await _api.LoginAsync(ct);
+        var gestalt = await _api.GetGestaltAsync(ct);
+        var firmware = await _api.GetFirmwareVersionAsync(ct);
+
+        ColorFormat = gestalt.LedProfile.ToUpperInvariant() switch
+        {
+            "RGB" => ColorFormat.Rgb,
+            "RGBW" => ColorFormat.Rgbw,
+            "AWW" => ColorFormat.Aww,
+            var other => throw new NotSupportedException($"Unknown Twinkly led_profile '{other}'."),
+        };
+        Id = gestalt.Mac;
+        Name = gestalt.DeviceName;
+        PixelCount = gestalt.NumberOfLed;
+        Capabilities = new(Realtime: true, MovieUpload: true, gestalt.MovieCapacity, gestalt.FrameRate);
+        _profile = TwinklyProtocol.ForFirmware(firmware.Version);
+        _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
+        _udp.Connect(_address, TwinklyUdp.Port);
+
+        log?.LogInformation("Connected to Twinkly {Name} ({Id}) at {Address}: {PixelCount} LEDs, {ColorFormat}, firmware {Firmware}",
+            Name, Id, _address, PixelCount, ColorFormat, firmware.Version);
+    }
+
+    public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
+    {
+        if (frame.Length != PixelCount)
+            return Task.FromException(new ArgumentException($"Frame has {frame.Length} colors, device has {PixelCount} LEDs.", nameof(frame)));
+
+        // Encoded before the first await: the caller's memory is not touched after this line.
+        ColorEncoder.Encode(frame.Span, ColorFormat, _frameBytes);
+        return SendRawFrameAsync(_frameBytes, ct);
+    }
+
+    /// <summary>Sends one frame of already encoded wire bytes (PixelCount × bytes per LED).</summary>
+    internal async Task SendRawFrameAsync(ReadOnlyMemory<byte> frameBytes, CancellationToken ct = default)
+    {
+        if (frameBytes.Length != _frameBytes.Length)
+            throw new ArgumentException($"Frame has {frameBytes.Length} bytes, device needs {_frameBytes.Length}.", nameof(frameBytes));
+
+        var wait = MinFrameInterval - Stopwatch.GetElapsedTime(_lastFrameAt);
+        if (wait > TimeSpan.Zero)
+            await Task.Delay(wait, ct);
+
+        // ponytail: a login by another client (e.g. the Twinkly app) invalidates our token and UDP gives no error,
+        // so frames are then dropped silently until the token is renewed. Poll led/mode over HTTP if that bites.
+        bool renew = DateTime.UtcNow >= _api.TokenExpiresUtc - TokenRenewMargin;
+        if (renew)
+            await _api.LoginAsync(ct);
+        if (renew || !_realtime || Stopwatch.GetElapsedTime(_lastFrameAt) > RealtimeIdleLimit)
+        {
+            await _api.SetModeAsync("rt", ct);
+            _realtime = true;
+        }
+
+        foreach (var packet in TwinklyUdp.BuildPackets(_profile.RealtimeUdpVersion, _api.TokenBytes, frameBytes.Span, PixelCount))
+            await _udp.SendAsync(packet, ct);
+        _lastFrameAt = Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>Stores the movie on the device and selects it; <see cref="PlayMovieAsync"/> starts it.</summary>
+    public async Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
+    {
+        if (frames.Count > Capabilities.MovieCapacityFrames)
+            throw new InvalidOperationException($"Movie has {frames.Count} frames, device '{Name}' holds at most {Capabilities.MovieCapacityFrames}.");
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(fps);
+
+        int frameSize = _frameBytes.Length;
+        var movie = new byte[frames.Count * frameSize];
+        for (int i = 0; i < frames.Count; i++)
+        {
+            if (frames[i].Length != PixelCount)
+                throw new ArgumentException($"Frame {i} has {frames[i].Length} colors, device has {PixelCount} LEDs.", nameof(frames));
+            ColorEncoder.Encode(frames[i], ColorFormat, movie.AsSpan(i * frameSize, frameSize));
+        }
+
+        if (_profile.NewMovieApi)
+        {
+            // ponytail: every upload adds an entry and nothing is ever deleted, so the device's movie list fills up
+            // (then movies/new fails with a device error code). Deleting needs DELETE /movies, which also wipes the
+            // user's own movies; decide on that with the user before adding it.
+            var entry = await _api.PostAsync<MovieReply>("movies/new", new
+            {
+                Name = "LightShow",
+                UniqueId = Guid.NewGuid().ToString().ToUpperInvariant(),
+                // xled-docs lists rgb_raw for 3-byte (family F) and rgbw_raw for 4-byte devices; AWW is 3-byte.
+                DescriptorType = ColorFormat == ColorFormat.Rgbw ? "rgbw_raw" : "rgb_raw",
+                LedsPerFrame = PixelCount,
+                FramesNumber = frames.Count,
+                Fps = Math.Max(1, (int)Math.Round(fps)),
+            }, ct);
+            await _api.PostBytesAsync<Reply>("movies/full", movie, ct);
+            await _api.PostAsync<Reply>("movies/current", new { entry.Id }, ct);
+        }
+        else
+        {
+            await _api.PostBytesAsync<Reply>("led/movie/full", movie, ct);
+            await _api.PostAsync<Reply>("led/movie/config", new
+            {
+                FrameDelay = (int)Math.Round(1000 / fps),
+                LedsNumber = PixelCount,
+                FramesNumber = frames.Count,
+            }, ct);
+        }
+    }
+
+    public Task PlayMovieAsync(CancellationToken ct = default) => LeaveRealtimeAsync("movie", ct);
+
+    public Task SetOffAsync(CancellationToken ct = default) => LeaveRealtimeAsync("off", ct);
+
+    private Task LeaveRealtimeAsync(string mode, CancellationToken ct)
+    {
+        _realtime = false;
+        return _api.SetModeAsync(mode, ct);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _udp.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
