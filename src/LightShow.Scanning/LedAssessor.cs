@@ -26,12 +26,18 @@ public static class LedAssessor
     /// the device's Uncertain estimates when it has no Measured LED; the centroid of all Measured LEDs when
     /// the device has no estimate at all (the origin if nothing was measured anywhere).</item>
     /// </list>
-    /// <b>Confidence</b>: Measured 0.6 + 0.1 · min(observations, 4), i.e. 0.8 / 0.9 / 1.0 for 2 / 3 / ≥ 4
-    /// observations; Uncertain 0.4; Interpolated 0.3 between two Measured LEDs, 0.2 copied from one,
+    /// <b>Wall mode</b> (<see cref="ScanMode.Wall2D"/>, a <see cref="Reconstructor.Solve2D"/> result): there is
+    /// one view and no depth to constrain, so Measured = observations ≥ 1 and residual ≤ 2 px; the angle rule
+    /// is skipped. Everything else is the same.
+    /// <para>
+    /// <b>Confidence</b>: Measured min(1, 0.6 + 0.1 · min(observations, 4)), i.e. 0.7 / 0.8 / 0.9 / 1.0 for
+    /// 1 (wall mode only) / 2 / 3 / ≥ 4 observations; Uncertain 0.4; Interpolated 0.3 between two Measured LEDs, 0.2 copied from one,
     /// 0.1 at a centroid, 0 when nothing was measured.
+    /// </para>
     /// </summary>
-    public static List<Led> Assess(IReadOnlyList<LedRef> chainOrder, ReconstructionResult r)
+    public static List<Led> Assess(IReadOnlyList<LedRef> chainOrder, ReconstructionResult r, ScanMode mode = ScanMode.Tree3D)
     {
+        var wall = mode == ScanMode.Wall2D;
         ArgumentNullException.ThrowIfNull(chainOrder);
         ArgumentNullException.ThrowIfNull(r);
 
@@ -40,7 +46,8 @@ public static class LedAssessor
                 ? new Led
                 {
                     Ref = led, Position = p.Position, Observations = p.Observations,
-                    Status = p.Observations >= MinObservations && p.ResidualPx <= MaxResidualPx && p.MaxTriangulationAngleDeg >= MinTriangulationAngleDeg
+                    Status = p.Observations >= (wall ? 1 : MinObservations) && p.ResidualPx <= MaxResidualPx
+                             && (wall || p.MaxTriangulationAngleDeg >= MinTriangulationAngleDeg)
                         ? LedStatus.Measured : LedStatus.Uncertain,
                 }
                 : new Led { Ref = led, Status = LedStatus.Interpolated }).ToList();
@@ -86,7 +93,7 @@ public static class LedAssessor
         }
 
         foreach (var led in leds)
-            if (led.Status == LedStatus.Measured) led.Confidence = 0.6f + 0.1f * Math.Min(led.Observations, 4);
+            if (led.Status == LedStatus.Measured) led.Confidence = Math.Min(1f, 0.6f + 0.1f * Math.Min(led.Observations, 4));
             else if (led.Status == LedStatus.Uncertain) led.Confidence = 0.4f;
         return leds;
     }

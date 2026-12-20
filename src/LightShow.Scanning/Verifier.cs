@@ -20,7 +20,9 @@ public static class Verifier
     /// <paramref name="leds"/> must be in chain order (scan id = index, as from <see cref="LedAssessor.Assess"/>),
     /// positions in the installation frame. <paramref name="focalPixels"/> is the focal length of the scan
     /// (<see cref="ReconstructionResult.FocalPixels"/>), valid for a stop of the same resolution; the principal
-    /// point is the image center. Interpolated LEDs are checked but do not take part in the pose.
+    /// point is the image center. Interpolated LEDs are checked but do not take part in the pose. LEDs with
+    /// <see cref="Led.Confidence"/> 0 that are not <see cref="LedStatus.Manual"/> have no position at all
+    /// (origin placeholders) and are skipped entirely.
     /// </para>
     /// <para>
     /// Returns an empty list — it never throws for bad observations — when the stop cannot be posed: fewer
@@ -38,7 +40,8 @@ public static class Verifier
 
         double cx = stop.Width / 2.0, cy = stop.Height / 2.0;
         var obs = stop.ById
-            .Where(kv => kv.Key >= 0 && kv.Key < leds.Count && float.IsFinite(kv.Value.Pixel.X + kv.Value.Pixel.Y))
+            .Where(kv => kv.Key >= 0 && kv.Key < leds.Count && float.IsFinite(kv.Value.Pixel.X + kv.Value.Pixel.Y)
+                         && (leds[kv.Key].Confidence > 0 || leds[kv.Key].Status == LedStatus.Manual))
             .ToDictionary(kv => kv.Key, kv => (U: kv.Value.Pixel.X - cx, V: kv.Value.Pixel.Y - cy));
         static V3 World(Led l) => new(l.Position.X, l.Position.Y, l.Position.Z);
 

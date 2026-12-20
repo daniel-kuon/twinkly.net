@@ -99,6 +99,32 @@ public class AssessmentTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Assess_WallMode_SingleViewIsMeasured()
+    {
+        var stop = new StopObservations(1280, 720, Enumerable.Range(0, 9).Where(i => i != 4)
+            .ToDictionary(i => i, i => new Observation(new Vector2(100 + 100 * i, 300), 1)), 0);
+        var r = Reconstructor.Solve2D(stop, wallWidth: 1.6f);
+        Assert.True(r.Success, r.Error);
+        var chain = Chain(("wall", 9));
+
+        var leds = LedAssessor.Assess(chain, r, ScanMode.Wall2D);
+        Assert.All(leds.Where((_, i) => i != 4), l => Assert.Equal(LedStatus.Measured, l.Status));
+        Assert.All(leds.Where((_, i) => i != 4), l => Assert.Equal(0.7f, l.Confidence, 1e-6f));
+        Assert.Equal(LedStatus.Interpolated, leds[4].Status);
+        Assert.Equal((leds[3].Position + leds[5].Position) / 2, leds[4].Position);
+
+        // The same result judged by the 3D rules (the default) has nothing measured.
+        Assert.All(LedAssessor.Assess(chain, r), l => Assert.NotEqual(LedStatus.Measured, l.Status));
+    }
+
+    [Fact]
+    public void Assess_ConfidenceNeverAboveOne()
+    {
+        var leds = LedAssessor.Assess(Chain(("a", 2)), Result(new() { [0] = new(Vector3.Zero, 50, 0.1, 40), [1] = new(Vector3.UnitX, 4, 0.1, 40) }));
+        Assert.All(leds, l => Assert.Equal(1f, l.Confidence));
+    }
+
+    [Fact]
     public void Verify_FlagsMovedLeds()
     {
         var tree = SyntheticTree.Cone();
@@ -140,6 +166,26 @@ public class AssessmentTests(ITestOutputHelper output)
         var cleanMeasured = clean.Count(i => leds[i.Led.LocalIndex].Status != LedStatus.Interpolated);
         output.WriteLine($"unchanged tree: flagged {clean.Count}, of them not interpolated {cleanMeasured}");
         Assert.True(cleanMeasured <= 2);
+    }
+
+    [Fact]
+    public void Verify_SkipsLedsWithoutPosition()
+    {
+        var tree = SyntheticTree.Cone();
+        var cam = SimCamera.LookAt(new Vector3(1.6f, 1.7f, 1.6f), new Vector3(0, 1, 0), 1000, 1280, 720);
+        var stop = SyntheticObservations.Observe(tree, cam, 0, seed: 1);
+        var leds = tree.Positions.Select((p, i) => new Led { Ref = new LedRef("tree", i), Position = p, Confidence = 1 }).ToList();
+        Assert.Empty(Verifier.Verify(stop, leds, 1000));
+
+        // Placeholders at the origin with confidence 0: seen by the stop, but there is nothing to verify.
+        var placeholders = stop.ById.Keys.Order().Take(10).ToArray();
+        foreach (var id in placeholders)
+            leds[id] = new Led { Ref = leds[id].Ref, Status = LedStatus.Interpolated };
+        Assert.Empty(Verifier.Verify(stop, leds, 1000));
+
+        // With a confidence they are guesses again, and wrong ones.
+        foreach (var id in placeholders) leds[id].Confidence = 0.1f;
+        Assert.Equal(placeholders, Verifier.Verify(stop, leds, 1000).Select(i => i.Led.LocalIndex));
     }
 
     [Fact]
