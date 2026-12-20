@@ -1,4 +1,8 @@
 <Solution>
+  <Project Path="LightShow.App.Android/LightShow.App.Android.csproj" />
+  <Project Path="LightShow.App.Desktop/LightShow.App.Desktop.csproj" />
+  <Project Path="LightShow.App.Tests/LightShow.App.Tests.csproj" />
+  <Project Path="LightShow.App/LightShow.App.csproj" />
   <Project Path="LightShow.Core.Tests/LightShow.Core.Tests.csproj" />
   <Project Path="LightShow.Core/LightShow.Core.csproj" />
   <Project Path="LightShow.Effects.Tests/LightShow.Effects.Tests.csproj" />

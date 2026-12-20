@@ -1,0 +1,61 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             x:Class="LightShow.App.Views.MainView"
+             x:DataType="vm:ShellViewModel">
+  <UserControl.Styles>
+    <!-- Wide: navigation down the left side. -->
+    <Style Selector="ListBox#Nav">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Vertical" />
+        </ItemsPanelTemplate>
+      </Setter>
+    </Style>
+    <!-- Narrow (phone): tabs along the bottom, scrolling sideways if they do not fit. -->
+    <ContainerQuery Name="Shell" Query="max-width:700">
+      <Style Selector="ListBox#Nav">
+        <Setter Property="DockPanel.Dock" Value="Bottom" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+        <Setter Property="ItemsPanel">
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </Setter>
+      </Style>
+    </ContainerQuery>
+  </UserControl.Styles>
+
+  <DockPanel Container.Name="Shell" Container.Sizing="Width">
+    <ListBox Name="Nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage}" SelectionMode="AlwaysSelected">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:PageViewModel">
+          <TextBlock Text="{Binding Title}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               TextWrapping="Wrap" Margin="12,8" Foreground="OrangeRed" />
+
+    <ContentControl Content="{Binding CurrentPage}" Margin="16">
+      <ContentControl.DataTemplates>
+        <DataTemplate x:DataType="vm:SettingsViewModel">
+          <StackPanel Spacing="12">
+            <TextBlock Text="{Binding Title}" FontSize="24" />
+            <ToggleSwitch Content="Coordinates shown in" IsChecked="{Binding UsePercent}" OnContent="Percent" OffContent="Meters" />
+            <TextBlock Text="Workspace folder" />
+            <SelectableTextBlock Text="{Binding WorkspaceFolder}" />
+          </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:PageViewModel">
+          <StackPanel Spacing="12">
+            <TextBlock Text="{Binding Title}" FontSize="24" />
+            <TextBlock Text="This screen is not built yet." />
+          </StackPanel>
+        </DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
+  </DockPanel>
+</UserControl>
