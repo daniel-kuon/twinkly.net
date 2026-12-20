@@ -42,19 +42,21 @@ public class CatalogTests
     private static Effect Create(string typeName) => EffectRegistry.All.Single(i => i.TypeName == typeName).Create();
 
     public static TheoryData<string> AllTypes => [.. EffectRegistry.All.Select(i => i.TypeName)];
+    /// <summary>Effects that draw something by themselves; modifiers only change what is below them (see ModifierTests).</summary>
+    public static TheoryData<string> SourceTypes => [.. EffectRegistry.All.Where(i => i.Family != "Modifier").Select(i => i.TypeName)];
     public static TheoryData<string> RandomTypes => [.. EffectRegistry.All.Where(i => i.Family == "Random").Select(i => i.TypeName)];
 
     [Fact]
     public void Registry_ListsEveryEffectOnce()
     {
-        Assert.Equal(25, EffectRegistry.All.Count);
-        Assert.Equal(25, EffectRegistry.All.Select(i => i.TypeName).Distinct().Count());
-        Assert.Equal(25, EffectRegistry.All.Select(i => i.Create().GetType()).Distinct().Count());
-        Assert.Equal(["Classic", "Expression", "Math", "Music", "Random"], EffectRegistry.All.Select(i => i.Family).Distinct().Order());
+        Assert.Equal(29, EffectRegistry.All.Count);
+        Assert.Equal(29, EffectRegistry.All.Select(i => i.TypeName).Distinct().Count());
+        Assert.Equal(29, EffectRegistry.All.Select(i => i.Create().GetType()).Distinct().Count());
+        Assert.Equal(["Classic", "Expression", "Math", "Modifier", "Music", "Random"], EffectRegistry.All.Select(i => i.Family).Distinct().Order());
         Assert.Equal(5, RandomTypes.Count);
     }
 
-    [Theory, MemberData(nameof(AllTypes))]
+    [Theory, MemberData(nameof(SourceTypes))]
     public void Renders_FiniteInRangeAndVisible(string typeName)
     {
         var frames = Run(Create(typeName));

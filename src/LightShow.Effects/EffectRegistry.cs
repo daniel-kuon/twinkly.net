@@ -1,7 +1,7 @@
 namespace LightShow.Effects;
 
 /// <param name="TypeName">The "$type" value in saved shows; never change it.</param>
-/// <param name="Family">Picker group: Math, Random, Classic, Music or Expression.</param>
+/// <param name="Family">Picker group: Math, Random, Classic, Music, Expression or Modifier.</param>
 /// <param name="Create">A new instance with its default parameters (see <see cref="Effect.Params"/>).</param>
 public sealed record EffectInfo(string TypeName, string DisplayName, string Family, Func<Effect> Create);
 
@@ -42,6 +42,13 @@ public static class EffectRegistry
         Add<BeatBurst>("beatBurst", "Beat Burst", "Music");
 
         Add<ExpressionEffect>("expression", "Expression", "Expression");
+
+        Add<Trail>("trail", "Trail", "Modifier");
+        Add<Gravity>("gravity", "Gravity", "Modifier");
+        Add<Drift>("drift", "Drift", "Modifier");
+        Add<Spread>("spread", "Spread", "Modifier");
+
+        EffectJson.Register<GroupInstanceEffect>("group"); // placed by grouping clips, not picked from the list
     }
 
     public static IReadOnlyList<EffectInfo> All => Infos;

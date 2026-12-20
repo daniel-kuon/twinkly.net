@@ -14,4 +14,7 @@ public sealed class EffectContext
     public Func<double, MusicFrame>? MusicAt { get; init; }
     /// <summary>Base seed for effect randomness, so a show renders identically every time.</summary>
     public int Seed { get; set; }
+    /// <summary>The renderer drawing this frame, through which <see cref="GroupInstanceEffect"/> finds its group in the show.
+    /// Null when effects are rendered without a <see cref="ShowRenderer"/>.</summary>
+    public ShowRenderer? Renderer { get; init; }
 }
