@@ -6,8 +6,8 @@ namespace LightShow.Effects;
 /// <summary>Analyses a whole song once: band levels, onsets, tempo and beats.</summary>
 public static class MusicAnalyzer
 {
-    const int Window = 2048;
-    const int FrameRate = 100;
+    /// <summary>Analysis frames per second aimed for; the real rate is sampleRate / hop, as the hop is a whole number of samples.</summary>
+    const int NominalFrameRate = 100;
     const int PeaksPerSecond = 200;
 
     /// <summary>A band quieter than this fraction of the loudest band is not stretched to full scale (it is leakage or hiss, not music).</summary>
@@ -25,12 +25,23 @@ public static class MusicAnalyzer
     /// <param name="mono">Mono samples in [-1, 1].</param>
     public static MusicAnalysis Analyze(ReadOnlySpan<float> mono, int sampleRate)
     {
-        int hop = sampleRate / FrameRate;
+        int hop = sampleRate / NominalFrameRate;
         ArgumentOutOfRangeException.ThrowIfLessThan(hop, 1, nameof(sampleRate));
 
-        int n = mono.Length / hop + 1;
+        double frameRate = (double)sampleRate / hop;
+
+        // 2048 samples at 44.1/48 kHz. Other rates get the power of two nearest the same 46 ms: a window that is longer
+        // in time smears every onset further ahead of the sound (the same 2048 at 22.05 kHz put beats over 30 ms early).
+        int window = 1 << Math.Clamp((int)Math.Round(Math.Log2(sampleRate * 2048.0 / 44100)), 6, 16);
+
+        // Own copy: the frames are analysed in parallel (a span cannot go there), and NaN/infinity become silence.
+        float[] samples = mono.ToArray();
+        for (int i = 0; i < samples.Length; i++)
+            if (!float.IsFinite(samples[i])) samples[i] = 0f;
+
+        int n = samples.Length / hop + 1;
         float[] bass = new float[n], mid = new float[n], treble = new float[n], level = new float[n], flux = new float[n];
-        Spectra(mono, sampleRate, hop, bass, mid, treble, level, flux);
+        Spectra(samples, sampleRate, hop, window, bass, mid, treble, level, flux);
 
         float loudest = Math.Max(Percentile98(bass), Math.Max(Percentile98(mid), Percentile98(treble)));
         Normalize(bass, loudest * BandFloor);
@@ -40,47 +51,46 @@ public static class MusicAnalyzer
 
         var analysis = new MusicAnalysis
         {
-            FrameRate = FrameRate,
-            Duration = (double)mono.Length / sampleRate,
+            FrameRate = frameRate,
+            Duration = (double)samples.Length / sampleRate,
             Bass = bass, Mid = mid, Treble = treble, Level = level,
-            WaveformPeaks = Peaks(mono, sampleRate),
+            WaveformPeaks = Peaks(samples, sampleRate),
         };
 
         if (flux.Max() <= 1e-6f) return analysis; // silence
-        analysis.Onsets = [.. Onsets(flux).Select(i => (double)i / FrameRate)];
+        analysis.Onsets = [.. Onsets(flux, frameRate).Select(i => i / frameRate)];
 
-        double period = BeatPeriod(flux);
+        double period = BeatPeriod(flux, frameRate);
         if (period > 0)
         {
-            analysis.Tempo = 60.0 * FrameRate / period;
-            analysis.Beats = [.. Beats(flux, period).Select(i => (double)i / FrameRate)];
+            analysis.Tempo = 60.0 * frameRate / period;
+            analysis.Beats = [.. Beats(flux, period).Select(i => i / frameRate)];
         }
         return analysis;
     }
 
     /// <summary>STFT: frame <c>i</c> is centred on sample <c>i * hop</c>. Fills raw band amplitudes and the spectral flux.</summary>
-    static void Spectra(ReadOnlySpan<float> mono, int sampleRate, int hop, float[] bass, float[] mid, float[] treble, float[] level, float[] flux)
+    static void Spectra(float[] samples, int sampleRate, int hop, int window, float[] bass, float[] mid, float[] treble, float[] level, float[] flux)
     {
-        double[] hann = MathNet.Numerics.Window.HannPeriodic(Window);
-        double hzPerBin = (double)sampleRate / Window;
+        double[] hann = Window.HannPeriodic(window);
+        double hzPerBin = (double)sampleRate / window;
         int bin20 = Math.Max(1, (int)Math.Ceiling(20 / hzPerBin));
-        int bin150 = Math.Min(Window / 2, (int)Math.Ceiling(150 / hzPerBin));
-        int bin2000 = Math.Min(Window / 2, (int)Math.Ceiling(2000 / hzPerBin));
+        int bin150 = Math.Min(window / 2, (int)Math.Ceiling(150 / hzPerBin));
+        int bin2000 = Math.Min(window / 2, (int)Math.Ceiling(2000 / hzPerBin));
 
         // The FFTs are nearly all of the work, so chunks of frames run in parallel. Each chunk starts one frame early
         // to have a previous spectrum for the flux, which keeps the result independent of how the chunks are scheduled.
         const int Chunk = 256;
-        float[] samples = mono.ToArray(); // a span cannot be captured by the lambda
         Parallel.For(0, (bass.Length + Chunk - 1) / Chunk, chunk =>
         {
-            var buffer = new Complex32[Window];
-            float[] mag = new float[Window / 2], prev = new float[Window / 2];
+            var buffer = new Complex32[window];
+            float[] mag = new float[window / 2], prev = new float[window / 2];
             int first = chunk * Chunk, end = Math.Min(bass.Length, first + Chunk);
 
             for (int i = Math.Max(0, first - 1); i < end; i++)
             {
-                int start = i * hop - Window / 2;
-                for (int k = 0; k < Window; k++)
+                int start = i * hop - window / 2;
+                for (int k = 0; k < window; k++)
                 {
                     int s = start + k;
                     buffer[k] = s >= 0 && s < samples.Length ? new Complex32(samples[s] * (float)hann[k], 0) : Complex32.Zero;
@@ -89,7 +99,7 @@ public static class MusicAnalyzer
 
                 double b = 0, m = 0, t = 0;
                 float rise = 0;
-                for (int k = bin20; k < Window / 2; k++)
+                for (int k = bin20; k < window / 2; k++)
                 {
                     float power = buffer[k].MagnitudeSquared;
                     if (k < bin150) b += power;
@@ -107,7 +117,7 @@ public static class MusicAnalyzer
                 mid[i] = (float)Math.Sqrt(m);
                 treble[i] = (float)Math.Sqrt(t);
                 level[i] = (float)Math.Sqrt(b + m + t);
-                flux[i] = i == 0 ? 0 : rise;
+                flux[i] = i == 0 ? 0 : rise; // nothing before frame 0 to rise from, so an onset at t = 0 goes undetected
             }
         });
     }
@@ -127,22 +137,22 @@ public static class MusicAnalyzer
             v[i] = scale > 1e-6f ? Math.Min(1f, v[i] / scale) : 0f;
     }
 
-    static float[] Peaks(ReadOnlySpan<float> mono, int sampleRate)
+    static float[] Peaks(float[] mono, int sampleRate)
     {
         var peaks = new float[((long)mono.Length * PeaksPerSecond + sampleRate - 1) / sampleRate];
         for (int i = 0; i < mono.Length; i++)
         {
             long p = (long)i * PeaksPerSecond / sampleRate;
             float a = Math.Min(1f, Math.Abs(mono[i]));
-            if (a > peaks[p]) peaks[p] = a; // NaN samples never win
+            if (a > peaks[p]) peaks[p] = a;
         }
         return peaks;
     }
 
     /// <summary>Frames where the flux peaks (within ±30 ms) above its surroundings (±0.5 s): median + k·MAD.</summary>
-    static List<int> Onsets(float[] flux)
+    static List<int> Onsets(float[] flux, double frameRate)
     {
-        const int Reach = 3, Surround = 50;
+        int Reach = (int)Math.Round(0.03 * frameRate), Surround = (int)Math.Round(0.5 * frameRate);
         float floor = 0.05f * flux.Max();
         var onsets = new List<int>();
         var local = new float[2 * Surround + 1];
@@ -168,10 +178,10 @@ public static class MusicAnalyzer
     }
 
     /// <summary>Beat period in frames from the autocorrelation of the onset envelope (60–200 BPM), or 0 if no lag stands out.</summary>
-    static double BeatPeriod(float[] flux)
+    static double BeatPeriod(float[] flux, double frameRate)
     {
         int n = flux.Length;
-        int minLag = 60 * FrameRate / 200, maxLag = Math.Min(60 * FrameRate / 60, n / 2);
+        int minLag = (int)Math.Ceiling(60 * frameRate / 200), maxLag = Math.Min((int)(60 * frameRate / 60), n / 2);
         if (maxLag < minLag) return 0;
 
         float mean = flux.Average();
@@ -193,7 +203,7 @@ public static class MusicAnalyzer
         {
             r[lag] = Correlation(lag);
             if (lag < minLag || lag > maxLag) continue;
-            double octaves = Math.Log2(60.0 * FrameRate / lag / 120);
+            double octaves = Math.Log2(60 * frameRate / lag / 120);
             double score = r[lag] * Math.Exp(-0.5 * octaves * octaves);
             if (score > bestScore) (best, bestScore) = (lag, score);
         }

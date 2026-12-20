@@ -14,15 +14,15 @@ public class MusicTests
     }
 
     /// <summary>Silence with a 5 ms decaying 1 kHz burst every <paramref name="interval"/> seconds, starting at t = 0.</summary>
-    static float[] Clicks(double seconds, double interval, float[]? onto = null)
+    static float[] Clicks(double seconds, double interval, float[]? onto = null, int rate = Rate)
     {
-        var s = onto ?? new float[(int)(seconds * Rate)];
+        var s = onto ?? new float[(int)(seconds * rate)];
         for (int k = 0; ; k++)
         {
-            int start = (int)Math.Round(k * interval * Rate);
+            int start = (int)Math.Round(k * interval * rate);
             if (start >= s.Length) break;
             for (int i = 0; i < 220 && start + i < s.Length; i++)
-                s[start + i] += 0.9f * MathF.Exp(-i / 60f) * MathF.Sin((float)(2 * Math.PI * 1000 * i / Rate));
+                s[start + i] += 0.9f * MathF.Exp(-i / 60f) * MathF.Sin((float)(2 * Math.PI * 1000 * i / rate));
         }
         return s;
     }
@@ -168,5 +168,73 @@ public class MusicTests
         Assert.True(sw.Elapsed.TotalSeconds < 2, $"took {sw.Elapsed.TotalSeconds:F2} s");
         Assert.InRange(a.Tempo, 126, 130);
         TestContext.Current.TestOutputHelper?.WriteLine($"60 s analysed in {sw.Elapsed.TotalMilliseconds:F0} ms, tempo {a.Tempo:F2}");
+    }
+
+    /// <summary>22050 / 100 is not a whole number of samples: the frame rate must be the real one or times drift.</summary>
+    [Fact]
+    public void ClickTrack_22050Hz_NoDriftOver60s()
+    {
+        var a = MusicAnalyzer.Analyze(Clicks(60, 0.5, rate: 22050), 22050);
+
+        Assert.Equal(22050.0 / 220, a.FrameRate);
+        Assert.InRange(a.Tempo, 118, 122);
+        Assert.InRange(a.Beats.Length, 117, 121);
+        Assert.InRange(a.Beats[^1], 59.4, 59.6);
+        double worst = a.Beats.Max(b => Math.Abs(b - Math.Round(b / 0.5) * 0.5));
+        Assert.True(worst <= 0.030, $"worst beat is {worst * 1000:F0} ms off; first {string.Join(" ", a.Beats.Take(6).Select(b => $"{b:F3}"))} last {string.Join(" ", a.Beats.TakeLast(6).Select(b => $"{b:F3}"))}");
+        double worstOnset = a.Onsets.Max(o => Math.Abs(o - Math.Round(o / 0.5) * 0.5));
+        Assert.True(worstOnset <= 0.030, $"worst onset is {worstOnset * 1000:F0} ms off");
+        Assert.Equal(12000, a.WaveformPeaks.Length);
+        Assert.InRange(a.Bass.Length, (int)(60 * a.FrameRate), (int)(60 * a.FrameRate) + 1);
+        Assert.True(a.At(a.Beats[^1]).Beat);
+        TestContext.Current.TestOutputHelper?.WriteLine($"22050 Hz: tempo {a.Tempo:F2}, {a.Beats.Length} beats, worst {worst * 1000:F1} ms, last {a.Beats[^1]:F3}");
+    }
+
+    [Fact]
+    public void NonFiniteSamples_AreSilence()
+    {
+        var s = Clicks(3, 0.5, Sine(60, 3, 0.2f));
+        s[40000] = float.NaN;
+        s[50000] = float.PositiveInfinity;
+        var a = MusicAnalyzer.Analyze(s, Rate);
+
+        AssertFinite(a);
+        Assert.All(a.Beats.Concat(a.Onsets), t => Assert.True(double.IsFinite(t)));
+        string path = Path.Combine(Path.GetTempPath(), $"music-{Guid.NewGuid():N}.json");
+        try { MusicAnalysisStore.Save(a, path); Assert.Equal(a.Level, MusicAnalysisStore.Load(path).Level); }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("{\"Version\":2,\"Bass\":[],\"Mid\":[],\"Treble\":[],\"Level\":[],\"Beats\":[],\"Onsets\":[],\"WaveformPeaks\":[]}")]
+    [InlineData("{\"Version\":1,\"Bass\":null}")]
+    [InlineData("{\"Version\":1,\"Beats\":null}")]
+    [InlineData("{\"Version\":1,\"FrameRate\":0}")]
+    [InlineData("null")]
+    public void Load_RejectsBadFiles(string json)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"music-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, json);
+            Assert.Throws<InvalidDataException>(() => MusicAnalysisStore.Load(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Analyze_Twice_SameResult()
+    {
+        var mix = Clicks(20, 60.0 / 128, Sine(80, 20, 0.3f));
+        MusicAnalysis a = MusicAnalyzer.Analyze(mix, Rate), b = MusicAnalyzer.Analyze(mix, Rate);
+
+        Assert.Equal(a.Bass, b.Bass);
+        Assert.Equal(a.Mid, b.Mid);
+        Assert.Equal(a.Treble, b.Treble);
+        Assert.Equal(a.Level, b.Level);
+        Assert.Equal(a.WaveformPeaks, b.WaveformPeaks);
+        Assert.Equal(a.Beats, b.Beats);
+        Assert.Equal(a.Onsets, b.Onsets);
+        Assert.Equal(a.Tempo, b.Tempo);
     }
 }

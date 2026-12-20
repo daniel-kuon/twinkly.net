@@ -78,7 +78,19 @@ public static class MusicAnalysisStore
         File.Move(path + ".tmp", path, overwrite: true);
     }
 
-    public static MusicAnalysis Load(string path) =>
-        JsonSerializer.Deserialize<MusicAnalysis>(File.ReadAllText(path))
-        ?? throw new InvalidDataException($"'{path}' does not contain a music analysis.");
+    /// <exception cref="InvalidDataException">The file is not a music analysis this version can read.</exception>
+    public static MusicAnalysis Load(string path)
+    {
+        MusicAnalysis? a;
+        try { a = JsonSerializer.Deserialize<MusicAnalysis>(File.ReadAllText(path)); }
+        catch (JsonException e) { throw new InvalidDataException($"'{path}' is not a music analysis: {e.Message}", e); }
+
+        if (a == null) throw new InvalidDataException($"'{path}' does not contain a music analysis.");
+        if (a.Version != 1)
+            throw new InvalidDataException($"'{path}' is music analysis version {a.Version}; this program reads version 1. Analyse the song again.");
+        if (a.Bass == null || a.Mid == null || a.Treble == null || a.Level == null || a.Beats == null || a.Onsets == null || a.WaveformPeaks == null
+            || !(a.FrameRate > 0) || !double.IsFinite(a.FrameRate))
+            throw new InvalidDataException($"'{path}' is a damaged music analysis. Analyse the song again.");
+        return a;
+    }
 }
