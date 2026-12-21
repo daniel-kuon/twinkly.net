@@ -31,6 +31,10 @@ public sealed class FlashCapCameraSource : ICameraSource
     /// is only fixed by <see cref="SetExposure"/>; an automatic one cannot be frozen here, and then this is false.</summary>
     public bool LockExposureAndWhiteBalance() =>
         OperatingSystem.IsWindows() && _exposure is { } control && control.HoldFocus(true) && _fixed;
+    public void UnlockExposureAndWhiteBalance()
+    {
+        if (OperatingSystem.IsWindows()) _exposure?.HoldFocus(false);
+    }
     public int Orientation => 0;
 
     public event Action<GrayImage>? FrameArrived;

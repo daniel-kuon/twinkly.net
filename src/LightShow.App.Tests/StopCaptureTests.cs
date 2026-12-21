@@ -106,14 +106,15 @@ public sealed class StopCaptureTests
 
     /// <summary>Delivers the frames of the inner camera; once the two reference pictures are taken, with a bright spot that
     /// jumps around beside the lights (someone walks into the picture).</summary>
-    private sealed class Disturbed(FakeCameraSource inner, bool lightsChange) : ICameraSource
+    private sealed class Disturbed(FakeCameraSource inner, bool lightsChange, Func<bool>? stuck = null) : ICameraSource
     {
         private int _n;
         public int Frames => _n;
+        public int Locks, Unlocks;
         public async Task<GrayImage> NextFrameAsync(CancellationToken ct = default)
         {
             var frame = await inner.NextFrameAsync(ct);
-            if (!lightsChange && _n >= 4) return _still!; // after the two reference pictures the lights seem stuck
+            if ((!lightsChange && _n >= 4) || stuck?.Invoke() == true) return _still!; // after the two reference pictures the lights seem stuck
             var pixels = (byte[])frame.Pixels.Clone();
             for (int y = 0; y < 30 && _n >= 4; y++) Array.Fill(pixels, (byte)200, y * 640 + (_n * 37 % 5) * 40, 30); // top rows; the grid starts lower
             _n++;
@@ -126,7 +127,8 @@ public sealed class StopCaptureTests
         public bool IsRunning => inner.IsRunning;
         public (int Min, int Max)? ExposureRange => null;
         public bool SetExposure(int? value) => false;
-        public bool LockExposureAndWhiteBalance() => false;
+        public bool LockExposureAndWhiteBalance() => ++Locks > 0;
+        public void UnlockExposureAndWhiteBalance() => Unlocks++;
         public int Orientation => 0;
         public event Action<GrayImage>? FrameArrived { add { } remove { } }
     }
@@ -143,7 +145,7 @@ public sealed class StopCaptureTests
     }
 
     [Fact]
-    public async Task A_camera_that_never_shows_the_change_is_read_after_the_longest_hold()
+    public async Task A_camera_that_never_shows_the_change_gets_each_pattern_twice_and_the_stop_is_to_be_retaken()
     {
         var camera = new Disturbed(new FakeCameraSource(_device, FakeCameraSource.WallFrames(Leds, Codes), Codes), lightsChange: false);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -151,8 +153,41 @@ public sealed class StopCaptureTests
         var stop = await Capture(camera, new StopCaptureService { Hold = TimeSpan.Zero, Warmup = TimeSpan.Zero, PassGains = [1], MaxHold = TimeSpan.FromMilliseconds(20) }, ct: TestContext.Current.CancellationToken);
 
         Assert.Empty(stop.Observations.ById);
-        Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(20 * (Codes.Bits + 1)));
+        Assert.Equal(Codes.Bits + 1, stop.UnseenChanges); // every pattern and the last all-on
+        Assert.True(stop.Retake);
+        Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(2 * 20 * (Codes.Bits + 1)));
         Assert.True(_device.IsOff);
+    }
+
+    [Fact]
+    public async Task A_pattern_the_camera_did_not_show_is_sent_once_more_and_then_counts()
+    {
+        // The camera shows nothing new while the device is on its 5th frame (the third pattern), as if that frame was lost.
+        var camera = new Disturbed(new FakeCameraSource(_device, FakeCameraSource.WallFrames(Leds, Codes), Codes), lightsChange: true,
+            stuck: () => _device.SentFrames.Count == 5);
+
+        var stop = await Capture(camera, new StopCaptureService { Hold = TimeSpan.Zero, Warmup = TimeSpan.Zero, PassGains = [1], MaxHold = TimeSpan.FromMilliseconds(20) }, ct: TestContext.Current.CancellationToken);
+
+        Assert.Equal(Codes.Bits + 3 + 2, _device.SentFrames.Count); // dark and the pattern again
+        Assert.Equal(_device.SentFrames[4], _device.SentFrames[6]);
+        Assert.Equal(0, stop.UnseenChanges);
+        Assert.False(stop.Retake);
+        Assert.Equal(Leds, stop.Observations.ById.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_camera_is_unlocked_when_the_stop_ends_also_when_it_is_cancelled(bool cancelled)
+    {
+        using var cancel = new CancellationTokenSource();
+        var camera = new Disturbed(new FakeCameraSource(_device, FakeCameraSource.WallFrames(Leds, Codes), Codes), lightsChange: true);
+
+        var run = Capture(camera, progress: s => { if (cancelled && s.StartsWith("Capturing 5/")) cancel.Cancel(); }, ct: cancel.Token);
+        if (cancelled) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        else await run;
+
+        Assert.Equal((1, 1), (camera.Locks, camera.Unlocks));
     }
 
     [Fact]
@@ -172,23 +207,75 @@ public sealed class StopCaptureTests
         Assert.True(_device.IsOff);
     }
 
-    private static StopObservations Seen(params (int Id, float X, float Y)[] leds) =>
-        new(640, 480, leds.ToDictionary(l => l.Id, l => new Observation(new Vector2(l.X, l.Y), 1)), 0);
+    /// <summary>LEDs on a line, 20 px apart; b's camera is shifted and turned a little against a's.</summary>
+    private static Vector2 OnLine(int id) => new(40 + 20 * id, 200 + 3 * (id % 4));
+    private static readonly Similarity2D Moved = new(1.02f, 0.03f, new Vector2(10, -5));
+    private static StopObservations Line(IEnumerable<int> ids, bool moved = false) => new(640, 480,
+        ids.ToDictionary(id => id, id => new Observation(moved ? Moved.Inverse().Apply(OnLine(id)) : OnLine(id), 1)), 0);
+    private static StopObservations With(StopObservations s, int id, Observation? o)
+    {
+        var byId = s.ById.ToDictionary();
+        if (o == null) byId.Remove(id);
+        else byId[id] = o;
+        return s with { ById = byId };
+    }
 
     [Fact]
-    public void Passes_are_merged_in_the_first_ones_picture_and_leds_they_disagree_on_are_left_out()
+    public void A_second_pass_adds_leds_that_fit_between_their_string_neighbours_in_the_first_ones_picture()
     {
-        // The second pass: camera moved by (10, -5); LED 4 somewhere else, LED 5 new, LED 0 missing.
-        var first = Seen((0, 100, 100), (1, 200, 100), (2, 300, 180), (3, 150, 300), (4, 400, 400));
-        var second = Seen((1, 210, 95), (2, 310, 175), (3, 160, 295), (4, 440, 395), (5, 510, 195)) with { DriftPixels = 2 };
+        var first = Line(Enumerable.Range(0, 30).Except([10, 20, 21, 29]));
+        var second = Line(Enumerable.Range(1, 29), moved: true) with { DriftPixels = 2 };
 
         var merged = StopCaptureService.Merge(first, second, 4);
 
-        Assert.Equal([0, 1, 2, 3, 5], merged.ById.Keys.Order());
-        Assert.True(Vector2.Distance(new Vector2(500, 200), merged.ById[5].Pixel) < 0.5f);
+        Assert.Equal(Enumerable.Range(0, 29), merged.ById.Keys.Order()); // 29, the last seen, has no neighbour on its far side known
+        Assert.All([10, 20, 21], id => Assert.True(Vector2.Distance(OnLine(id), merged.ById[id].Pixel) < 0.5f));
         Assert.Equal(first.ById[1], merged.ById[1]);
         Assert.Equal(2, merged.DriftPixels);
-        Assert.Same(first.ById, StopCaptureService.Merge(first, Seen((7, 1, 1)), 4).ById); // nothing in common: the first alone
+    }
+
+    [Fact]
+    public void A_second_pass_does_not_add_what_it_corrected_what_is_off_the_string_or_what_has_a_neighbour_missing()
+    {
+        var first = Line(Enumerable.Range(0, 30).Except([10, 15, 20, 21]));
+        var second = Line(Enumerable.Range(0, 30).Except([21]), moved: true);
+        second = With(second, 10, second.ById[10] with { Quality = 0.5f });                           // one bit corrected
+        second = With(second, 15, second.ById[15] with { Pixel = second.ById[15].Pixel + new Vector2(0, 60) }); // a reflection below the string
+        // 20: its neighbour 21 was seen by neither
+
+        var merged = StopCaptureService.Merge(first, second, 4);
+
+        Assert.Equal(first.ById.Keys.Order(), merged.ById.Keys.Order());
+    }
+
+    [Fact]
+    public void Leds_the_passes_see_in_different_places_are_left_out_and_so_are_two_leds_the_passes_put_in_one_place()
+    {
+        // A string that doubles back: 12 lies 6 px beside 8. The first pass missed 12; the second read 12 where 8 is.
+        Vector2 At(int id) => id == 12 ? OnLine(8) + new Vector2(0, 6) : OnLine(id);
+        var first = Line(Enumerable.Range(0, 30).Except([12]));
+        first = With(With(first, 11, new Observation(At(12) + new Vector2(-14, 0), 1)), 13, new Observation(At(12) + new Vector2(14, 0), 1));
+        var second = Line(Enumerable.Range(0, 30), moved: true);
+        second = With(second, 11, new Observation(Moved.Inverse().Apply(first.ById[11].Pixel), 1));
+        second = With(second, 13, new Observation(Moved.Inverse().Apply(first.ById[13].Pixel), 1));
+        second = With(second, 12, new Observation(Moved.Inverse().Apply(OnLine(8) + new Vector2(1, 1)), 1));
+        second = With(second, 5, second.ById[5] with { Pixel = second.ById[5].Pixel + new Vector2(0, 40) });
+
+        var merged = StopCaptureService.Merge(first, second, 4);
+
+        Assert.Equal(Enumerable.Range(0, 30).Except([5, 8, 12]), merged.ById.Keys.Order());
+    }
+
+    [Fact]
+    public void A_second_pass_that_does_not_lie_over_the_first_is_not_used()
+    {
+        var first = Line(Enumerable.Range(0, 20));
+        var second = Line(Enumerable.Range(0, 30), moved: true);
+        foreach (int id in Enumerable.Range(0, 20).Where(i => i % 4 == 0)) // a quarter of the common LEDs elsewhere: under 80 % agree
+            second = With(second, id, second.ById[id] with { Pixel = second.ById[id].Pixel + new Vector2(0, 30 + id) });
+
+        Assert.Same(first.ById, StopCaptureService.Merge(first, second, 4).ById);
+        Assert.Same(first.ById, StopCaptureService.Merge(first, Line([40, 41]), 4).ById); // nothing in common
     }
 
     [Fact]

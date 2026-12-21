@@ -151,6 +151,76 @@ public class StopDecoderTests(ITestOutputHelper output)
         Assert.All(obs.ById, o => Assert.True(Vector2.Distance(o.Value.Pixel, truth[o.Key]!.Value) < 1));
     }
 
+    private static readonly SimCamera GridCam = SimCamera.LookAt(new Vector3(0, 1, 2), new Vector3(0, 1, 0), 600, 640, 480);
+    private static readonly SyntheticTree Grid = new(
+        [.. Enumerable.Range(0, 40).Select(i => new Vector3(i % 8 * 0.1f - 0.35f, i / 8 * 0.1f + 0.8f, 0))],
+        [.. Enumerable.Repeat(Vector3.UnitZ, 40)]);
+
+    /// <summary>The frame with a square of this gray level painted in.</summary>
+    private static GrayImage Paint(GrayImage frame, int x0, int y0, int size, int level)
+    {
+        var pixels = (byte[])frame.Pixels.Clone();
+        for (int y = y0; y < y0 + size; y++)
+            for (int x = x0; x < x0 + size; x++) pixels[y * frame.Width + x] = (byte)level;
+        return new GrayImage(frame.Width, frame.Height, pixels);
+    }
+
+    [Theory]
+    [InlineData(false, true)]  // one misread bit alone is corrected
+    [InlineData(true, false)]  // not for an LED with something faint and odd beside it
+    public void Decode_LedWithAFaintOddBlobBesideIt_GetsNoBitCorrection(bool glint, bool kept)
+    {
+        var codes = CodeBook.Create(40);
+        var capture = SyntheticFrames.Render(Grid, GridCam, codes, 0, 0, 1, out var truth);
+        int x = (int)truth[3]!.Value.X, y = (int)truth[3]!.Value.Y;
+        var patterns = capture.PatternFrames.ToArray();
+        int lit = Enumerable.Range(0, codes.Bits).First(bit => codes.IsOn(3, bit));
+        int other = Enumerable.Range(0, codes.Bits).First(bit => bit != lit);
+        patterns[lit] = Paint(patterns[lit], x - 6, y - 6, 13, 10); // LED 3 missing in a frame where it is lit: one wrong bit
+        if (glint) patterns[other] = Paint(patterns[other], x + 4, y, 2, 60);
+
+        var obs = StopDecoder.Decode(capture with { PatternFrames = patterns }, codes);
+
+        Assert.Equal(kept, obs.ById.ContainsKey(3));
+        if (kept) Assert.Equal(0.5f, obs.ById[3].Quality);
+        Assert.Equal(kept ? 40 : 39, obs.ById.Count);
+    }
+
+    [Theory]
+    [InlineData(4, 60)]   // too dim to count as an LED, under 0.3 of its neighbour's brightness
+    [InlineData(5, 60)]
+    [InlineData(6, 60)]
+    [InlineData(4, 100)]  // an LED in its own right
+    [InlineData(5, 100)]
+    [InlineData(6, 100)]
+    public void Decode_DimLedCloseToABrightOne_NoIdAwayFromItsLed(int distance, int peak)
+    {
+        // 41 codes: LED 40 is drawn by hand, dim, beside LED 3, in every frame its code lights it.
+        var codes = CodeBook.Create(41);
+        var capture = SyntheticFrames.Render(Grid, GridCam, codes, 0, 0, 1, out var truth);
+        var at = truth[3]!.Value + new Vector2(distance, 0);
+        GrayImage Dim(GrayImage frame)
+        {
+            var pixels = (byte[])frame.Pixels.Clone();
+            for (int y = (int)at.Y - 5; y <= (int)at.Y + 5; y++)
+                for (int x = (int)at.X - 5; x <= (int)at.X + 5; x++)
+                {
+                    double d2 = (x - at.X) * (x - at.X) + (y - at.Y) * (y - at.Y);
+                    pixels[y * frame.Width + x] = (byte)Math.Min(255, pixels[y * frame.Width + x] + peak * Math.Exp(-d2 / (2 * 1.2 * 1.2)));
+                }
+            return new GrayImage(frame.Width, frame.Height, pixels);
+        }
+        var with = new StopCapture(Dim(capture.AllOnStart), capture.AllOff,
+            [.. capture.PatternFrames.Select((f, bit) => codes.IsOn(40, bit) ? Dim(f) : f)], Dim(capture.AllOnEnd));
+
+        var obs = StopDecoder.Decode(with, codes);
+
+        output.WriteLine($"{distance} px, peak {peak}: {obs.ById.Count} decoded, LED 3 {obs.ById.ContainsKey(3)}, LED 40 {obs.ById.ContainsKey(40)}");
+        Assert.True(obs.ById.Count >= 39); // the other 39 are not touched
+        Assert.All(obs.ById, o => Assert.True(Vector2.Distance(o.Value.Pixel, o.Key == 40 ? at : truth[o.Key]!.Value) < 2,
+            $"LED {o.Key} at {o.Value.Pixel}"));
+    }
+
     [Fact]
     public void Decode_SparseStopUnderShake_NoWrongIds()
     {

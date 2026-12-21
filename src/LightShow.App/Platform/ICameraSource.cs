@@ -18,9 +18,13 @@ public interface ICameraSource
     /// <returns>False if the camera did not take it.</returns>
     bool SetExposure(int? value);
     /// <summary>Freezes exposure, white balance and focus of the running camera at what they are now, so the picture does
-    /// not change while the lights blink. Called while the lights are on. Stays until <see cref="SetExposure"/>(null) or the next start.</summary>
+    /// not change while the lights blink. Called while the lights are on. Stays until <see cref="UnlockExposureAndWhiteBalance"/>, <see cref="SetExposure"/>(null)
+    /// or the next start.</summary>
     /// <returns>False if the camera cannot do it (the scan goes on anyway).</returns>
     bool LockExposureAndWhiteBalance();
+    /// <summary>Hands back to the camera's automatic what <see cref="LockExposureAndWhiteBalance"/> froze. An exposure fixed
+    /// with <see cref="SetExposure"/> stays. Does nothing on a camera that locks nothing or is not running.</summary>
+    void UnlockExposureAndWhiteBalance() { }
     /// <summary>Clockwise degrees (0, 90, 180, 270) by which the latest frame was turned from the sensor's picture to stand
     /// upright. Frames are delivered already turned; a phone held differently delivers a different size.</summary>
     int Orientation { get; }

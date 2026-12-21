@@ -135,13 +135,7 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
     {
         if (_request is not { } request || ExposureRange is not var (min, max)) return false;
         request.Set(CaptureRequest.ControlAeExposureCompensation!, Java.Lang.Integer.ValueOf(Math.Clamp(value ?? 0, min, max)));
-        if (value == null)
-        {
-            // Back to fully automatic.
-            request.Set(CaptureRequest.ControlAeLock!, Java.Lang.Boolean.False);
-            request.Set(CaptureRequest.ControlAwbLock!, Java.Lang.Boolean.False);
-            request.Set(CaptureRequest.ControlAfMode!, Java.Lang.Integer.ValueOf((int)ControlAFMode.ContinuousPicture));
-        }
+        if (value == null) Automatic(request);
         return Apply();
     }
 
@@ -153,6 +147,20 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
         // Auto without a trigger: the lens stays where the continuous focus left it.
         request.Set(CaptureRequest.ControlAfMode!, Java.Lang.Integer.ValueOf((int)ControlAFMode.Auto));
         return Apply();
+    }
+
+    public void UnlockExposureAndWhiteBalance()
+    {
+        if (_request is not { } request) return;
+        Automatic(request);
+        Apply();
+    }
+
+    private static void Automatic(CaptureRequest.Builder request)
+    {
+        request.Set(CaptureRequest.ControlAeLock!, Java.Lang.Boolean.False);
+        request.Set(CaptureRequest.ControlAwbLock!, Java.Lang.Boolean.False);
+        request.Set(CaptureRequest.ControlAfMode!, Java.Lang.Integer.ValueOf((int)ControlAFMode.ContinuousPicture));
     }
 
     public Task<GrayImage> NextFrameAsync(CancellationToken ct = default)
