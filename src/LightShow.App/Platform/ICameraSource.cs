@@ -7,6 +7,10 @@ public interface ICameraSource
 {
     /// <summary>Names of the cameras found now; the index is what <see cref="StartAsync"/> takes.</summary>
     IReadOnlyList<string> ListCameras();
+    /// <summary>Asks the user for the right to use the camera, where the platform wants that (Android), and waits for
+    /// the answer. Called before <see cref="StartAsync"/>, outside its time limit.</summary>
+    /// <exception cref="InvalidOperationException">The user said no.</exception>
+    Task EnsurePermissionAsync(CancellationToken ct = default) => Task.CompletedTask;
     /// <summary>Starts (or restarts) capturing from the camera with this index.</summary>
     Task StartAsync(int cameraIndex, CancellationToken ct = default);
     Task StopAsync();

@@ -6,6 +6,14 @@ public interface ISolidColorOutput
     Task SetSolidColorAsync(Rgb color, CancellationToken ct = default);
 }
 
+/// <summary>A device whose login another client can take away (Twinkly: the phone app) and that logs in again by
+/// itself when it notices.</summary>
+public interface ILoginRecovery
+{
+    /// <summary>Raised (on any thread) after the device had lost its login and got a new one.</summary>
+    event Action? LoginRenewed;
+}
+
 /// <summary>How <see cref="DeviceOutput"/> sends uniform frames: <see cref="Auto"/> uses the device's solid-color path
 /// when it has one, <see cref="FramesOnly"/> always sends real-time frames.</summary>
 public enum OutputMode { Auto, FramesOnly }

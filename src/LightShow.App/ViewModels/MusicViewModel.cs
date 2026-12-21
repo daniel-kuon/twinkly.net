@@ -308,11 +308,11 @@ public sealed partial class MusicViewModel : PageViewModel
         WithLights = _connecting = true;
         try
         {
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
             var (show, timeline) = ShowToPlay(analysis);
             Status = "Connecting…";
-            await _output.StartAsync(inst, show);
+            await _output.StartAsync(inst, show, owner: Title);
             if (!WithLights) // stopped or left while connecting
             {
                 await _output.StopAsync();
@@ -360,7 +360,7 @@ public sealed partial class MusicViewModel : PageViewModel
         }
         try
         {
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
             if (IsPlaying) PlayPause();
             WithLights = false; // the calibration takes the engine over; starting it stops what played

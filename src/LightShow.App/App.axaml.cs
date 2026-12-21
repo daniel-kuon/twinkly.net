@@ -38,11 +38,12 @@ public partial class App : Application
         RegisterPlatformServices?.Invoke(services);
         Services = services.BuildServiceProvider();
 
-        // Best effort for the ways out that skip the window's close hook: lights off before the process ends.
-        var output = Services.GetRequiredService<OutputEngine>();
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => output.StopAsync().Wait(TimeSpan.FromSeconds(3));
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => output.StopAsync().Wait(TimeSpan.FromSeconds(3));
-        return Services.GetRequiredService<ShellViewModel>();
+        // Best effort for the ways out that skip the window's close hook: output stopped and every connected device
+        // off before the process ends.
+        var shell = Services.GetRequiredService<ShellViewModel>();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => shell.LightsOffNow(TimeSpan.FromSeconds(2));
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => shell.LightsOffNow(TimeSpan.FromSeconds(2));
+        return shell;
     }
 
     /// <summary>A shell over this workspace with these settings, without platform services (tests).</summary>
@@ -66,7 +67,12 @@ public partial class App : Application
             .AddSingleton<DeviceFactory>(_ => (driver, address) => driver == TwinklyDiscovery.Driver
                 ? new TwinklyDevice(address, DeviceHttp)
                 : throw new NotSupportedException($"No driver for '{driver}' devices."))
-            .AddSingleton<DeviceSession>()
+            // A device is reached where the device list has it now, also by installations saved before it moved.
+            .AddSingleton(s => new DeviceSession(s.GetRequiredService<DeviceFactory>(), s.GetRequiredService<TimeProvider>(), id =>
+            {
+                try { return workspace.LoadRegistry().Find(id)?.Address; }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+            }))
             .AddSingleton<OutputEngine>()
             .AddSingleton<ShowDocument>()
             .AddSingleton<PageViewModel, DevicesViewModel>()

@@ -376,6 +376,7 @@ public sealed partial class ScanViewModel : PageViewModel
         }
         if (!restart && _camera.IsRunning) return;
         int index = Math.Clamp(CameraIndex, 0, Cameras.Count - 1);
+        await _camera.EnsurePermissionAsync(ct); // the user may take longer over that than a camera gets to open
         try
         {
             // On its own thread and with a time limit: a webcam that hangs while opening must not hang the scan.
@@ -499,7 +500,11 @@ public sealed partial class ScanViewModel : PageViewModel
         {
             await EnsureCameraAsync(restart: false, ct);
             Progress("Connecting…");
-            stop = await capture.CaptureAsync(inst, await ConnectAsync(inst, ct), _camera!, Progress, ct);
+            if (_output != null) await _output.StopAsync(); // the capture sends its own frames
+            // ponytail: the patterns go out through StopCaptureService's own FrameRouter (it must know when a pattern
+            // has been sent), not through OutputEngine.PlayFrames, which renders on its own clock.
+            using var lease = await _session.AcquireAsync(Title, ct);
+            stop = await capture.CaptureAsync(inst, await _session.ConnectAsync(inst, ct), _camera!, Progress, ct);
         }
         if (SaveDebugFrames)
             await Task.Run(() => QuickScan.DumpStop(stop, Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))), ct);
@@ -523,25 +528,6 @@ public sealed partial class ScanViewModel : PageViewModel
         StopsChanged(choice.Id, inst, mode, size, demo);
         if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
     });
-
-    /// <summary>The installation's devices, connected through the shared session. All or nothing.</summary>
-    // ponytail: the patterns go out through StopCaptureService's own FrameRouter (it must know when a pattern has been
-    // sent), not through OutputEngine.PlayFrames, which renders on its own clock.
-    private async Task<IReadOnlyDictionary<string, ILightDevice>> ConnectAsync(Installation inst, CancellationToken ct)
-    {
-        if (_output != null) await _output.StopAsync();
-        var devices = new Dictionary<string, ILightDevice>();
-        foreach (var info in inst.Devices)
-        {
-            bool stale = _session.Find(info.Id) != null;
-            var device = await _session.ConnectAsync(info.Driver, info.Address, info.Id, ct: ct);
-            if (stale) await _session.ReconnectAsync(info.Id, 1, ct); // its login may have run out or been taken
-            if (device.PixelCount != info.PixelCount)
-                throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
-            devices[info.Id] = device;
-        }
-        return devices;
-    }
 
     /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved. If it fails,
     /// the stops keep where the last solve placed them.</summary>

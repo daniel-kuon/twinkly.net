@@ -150,7 +150,7 @@ public sealed partial class BakeViewModel : PageViewModel
 
     private Installation Installation() => Selected is { } choice
         ? _workspace.LoadInstallation(choice.Id)
-        : throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+        : throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
 
     private async Task<IReadOnlyList<DeviceRoom>> Rooms(CancellationToken ct)
     {
@@ -168,7 +168,13 @@ public sealed partial class BakeViewModel : PageViewModel
         IsBusy = true;
         Progress = 0;
         Status = "Connecting…";
-        try { Status = await job(cts.Token); }
+        try
+        {
+            // Held to the end of the job, also if the screen is left meanwhile: another screen that wants the lights
+            // is told that Bake has them.
+            using var lease = await _service.AcquireAsync(cts.Token);
+            Status = await job(cts.Token);
+        }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { Status = "Cancelled. A device that already got its movie keeps it."; }
         catch (Exception e) { Status = e.Message; }
         finally

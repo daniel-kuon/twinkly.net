@@ -7,13 +7,85 @@ namespace LightShow.App;
 public delegate ILightDevice DeviceFactory(string driver, string address);
 
 /// <summary>The devices the app is connected to, by id. Every screen takes its devices from here, so one controller is
-/// only ever driven through one object.</summary>
-public sealed class DeviceSession(DeviceFactory create, TimeProvider? time = null) : IAsyncDisposable
+/// only ever driven through one object, and whatever sends to them holds the one hardware lease
+/// (<see cref="AcquireAsync"/>) while it does, so device calls of two screens never overlap.</summary>
+/// <param name="addressOf">The address the device list has for a device id now, or null if it is not in it. A device
+/// may have moved since an installation was saved; without this the installation's address is used.</param>
+public sealed class DeviceSession(DeviceFactory create, TimeProvider? time = null, Func<string, string?>? addressOf = null) : IAsyncDisposable
 {
     private static readonly TimeSpan FirstRetry = TimeSpan.FromMilliseconds(500), LastRetry = TimeSpan.FromSeconds(8);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1); // one connect at a time
+    private readonly SemaphoreSlim _hardware = new(1, 1);
+    private volatile string? _owner;
+
+    /// <summary>What holds the hardware lease now ("Effects", "Bake", …), or null.</summary>
+    public string? HardwareOwner => _owner;
+
+    /// <summary>How long <see cref="AcquireAsync"/> waits for the owner before it to finish (it may still be switching
+    /// its lights off).</summary>
+    public TimeSpan HandOverWait { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>Makes <paramref name="owner"/> the one thing that talks to the devices, until the returned lease is
+    /// disposed. Taken by everything that lights or reads devices: a run of the output engine, a camera stop, a bake
+    /// job, Identify, the frame-rate test.</summary>
+    /// <param name="owner">For the message another caller gets, e.g. the screen's title.</param>
+    /// <exception cref="InvalidOperationException">Something else still holds the lease after
+    /// <see cref="HandOverWait"/>; the message says what.</exception>
+    public async Task<IDisposable> AcquireAsync(string owner, CancellationToken ct = default)
+    {
+        if (!await _hardware.WaitAsync(HandOverWait, ct))
+            throw new InvalidOperationException($"The lights are in use by {_owner ?? "something else"}. Stop that first, or wait until it is done.");
+        _owner = owner;
+        return new Lease(this);
+    }
+
+    private sealed class Lease(DeviceSession session) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            session._owner = null;
+            session._hardware.Release();
+        }
+    }
+
+    /// <summary>Switches every connected device off, whatever is driving it: for the app's ways out (a crash, the
+    /// process ending). Never throws; each device gets <paramref name="limit"/> to answer.</summary>
+    public Task AllOffAsync(TimeSpan limit) => Task.WhenAll(_devices.Values.Select(async d =>
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(limit);
+            await d.Device.SetOffAsync(timeout.Token).WaitAsync(limit); // also for a device that ignores the token
+        }
+        catch (Exception) { /* it does not answer: nothing more to do for it */ }
+    }));
+
+    /// <summary>Connects every device of the installation, each at the address the device list has for it now (else
+    /// the installation's). A device that was connected before is logged in again: its login may have run out or been
+    /// taken by the Twinkly phone app. All or nothing.</summary>
+    /// <returns>The devices by id.</returns>
+    /// <exception cref="InvalidOperationException">A device is not the expected one or has another LED count than
+    /// the installation says.</exception>
+    /// <remarks>Also throws what connecting a device throws.</remarks>
+    public async Task<IReadOnlyDictionary<string, ILightDevice>> ConnectAsync(Installation inst, CancellationToken ct = default)
+    {
+        var devices = new Dictionary<string, ILightDevice>();
+        foreach (var info in inst.Devices)
+        {
+            var before = Find(info.Id);
+            var device = await ConnectAsync(info.Driver, addressOf?.Invoke(info.Id) ?? info.Address, info.Id, ct: ct);
+            if (device == before) await ReconnectAsync(info.Id, 1, ct);
+            if (device.PixelCount != info.PixelCount)
+                throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
+            devices[info.Id] = device;
+        }
+        return devices;
+    }
     private readonly ConcurrentDictionary<string, (ILightDevice Device, string Address)> _devices = new();
 
     /// <summary>The connected device with this id, or null.</summary>

@@ -116,7 +116,7 @@ public sealed partial class CalibrationViewModel : ObservableObject
         {
             RefreshDevice();
             Status = "Connecting…";
-            await _output.StartAsync(inst, new Show());
+            await _output.StartAsync(inst, new Show(), owner: "the latency calibration");
             if (!IsRunning) // stopped while connecting
             {
                 await _output.StopAsync();

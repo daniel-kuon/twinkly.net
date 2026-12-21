@@ -74,6 +74,15 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
         return null;
     }
 
+    /// <summary>Stops the live output and takes the session's hardware lease for a job on the devices (check, bake,
+    /// clear, backup): hold it until the job is done, also when the Bake screen is left meanwhile.</summary>
+    /// <exception cref="InvalidOperationException">Something else is using the lights.</exception>
+    public async Task<IDisposable> AcquireAsync(CancellationToken ct = default)
+    {
+        await output.StopAsync();
+        return await session.AcquireAsync("Bake", ct);
+    }
+
     /// <summary>Stops the live output (lights off), connects the installation's devices and asks each for its room.</summary>
     /// <exception cref="InvalidOperationException">The installation has no LEDs or a device does not match it.</exception>
     /// <remarks>Also throws what connecting a device throws; all devices must answer.</remarks>
@@ -81,14 +90,11 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
     {
         await output.StopAsync(); // device calls must not overlap, and its next frame would end the movie
         if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs.");
+        var devices = await session.ConnectAsync(inst, ct);
         var rooms = new List<DeviceRoom>();
         foreach (var info in inst.Devices)
         {
-            bool stale = session.Find(info.Id) != null;
-            var device = await session.ConnectAsync(info.Driver, info.Address, info.Id, ct: ct);
-            if (stale) await session.ReconnectAsync(info.Id, 1, ct); // its login may have run out or been taken
-            if (device.PixelCount != info.PixelCount)
-                throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
+            var device = devices[info.Id];
             var space = device is IMovieLibrary library
                 ? await library.GetMovieSpaceAsync(ct)
                 : new MovieSpace(device.Capabilities.MovieCapacityFrames, 0, int.MaxValue);

@@ -90,12 +90,14 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     /// first. Nothing is sent until a Play or Preview method is called.</summary>
     /// <param name="show">Where the groups of what will be played are looked up.</param>
     /// <param name="fps">Frames rendered per second; null = the slowest device's own frame rate.</param>
-    /// <exception cref="InvalidOperationException">The installation has no LEDs or a device does not match it.</exception>
+    /// <param name="owner">Who plays (the screen's title): the run holds the session's hardware lease under this name.</param>
+    /// <exception cref="InvalidOperationException">The installation has no LEDs, a device does not match it, or
+    /// something else is using the lights (<see cref="DeviceSession.AcquireAsync"/>).</exception>
     /// <exception cref="OperationCanceledException"><see cref="StopAsync"/> was called while the devices were being
     /// connected (e.g. the app is closing): nothing was started.</exception>
     /// <remarks>Also throws what connecting a device throws; all devices must answer.</remarks>
     // ponytail: all or nothing at the start; begin with the devices that answer and reconnect the rest if that is wanted.
-    public async Task StartAsync(Installation inst, Show show, double? fps = null, CancellationToken ct = default)
+    public async Task StartAsync(Installation inst, Show show, double? fps = null, CancellationToken ct = default, string owner = "the live output")
     {
         await _starting.WaitAsync(ct);
         try
@@ -104,23 +106,36 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             int stops;
             lock (Sync) stops = _stops;
             if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs.");
-            double slowest = double.MaxValue;
-            foreach (var info in inst.Devices)
+            var lease = await session.AcquireAsync(owner, ct);
+            Run run;
+            try
             {
-                bool stale = session.Find(info.Id) != null;
-                var device = await session.ConnectAsync(info.Driver, info.Address, info.Id, ct: ct);
-                if (stale) await session.ReconnectAsync(info.Id, 1, ct); // its login may have run out or been taken
-                if (device.PixelCount != info.PixelCount)
-                    throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
-                if (device.Capabilities.MaxFps > 0) slowest = Math.Min(slowest, device.Capabilities.MaxFps);
+                var devices = await session.ConnectAsync(inst, ct);
+                double slowest = devices.Values.Select(d => d.Capabilities.MaxFps).Where(f => f > 0).DefaultIfEmpty(30).Min();
+                run = new Run(inst, show, LedGeometry.From(inst), Math.Clamp(fps ?? slowest, 1, 60), lease);
+                run.Router = NewRouter(run);
+                // A device that logged in again by itself (the Twinkly app had taken its login) says so.
+                foreach (var (id, device) in devices)
+                    if (device is ILoginRecovery recovering)
+                    {
+                        string name = inst.Devices.Find(d => d.Id == id)?.Name ?? id;
+                        void Renewed()
+                        {
+                            if (Status == OutputStatus.Connected) SetStatus(OutputStatus.Connected, $"'{name}' was logged out by another app and reconnected. {run.Playing}");
+                        }
+                        recovering.LoginRenewed += Renewed;
+                        run.Unwatch.Add(() => recovering.LoginRenewed -= Renewed);
+                    }
+                lock (Sync)
+                {
+                    if (stops != _stops) throw new OperationCanceledException("Stopped while connecting.");
+                    _run = run;
+                }
             }
-
-            var run = new Run(inst, show, LedGeometry.From(inst), Math.Clamp(fps ?? (slowest < double.MaxValue ? slowest : 30), 1, 60));
-            run.Router = NewRouter(run);
-            lock (Sync)
+            catch
             {
-                if (stops != _stops) throw new OperationCanceledException("Stopped while connecting.");
-                _run = run;
+                lease.Dispose();
+                throw;
             }
             SetStatus(OutputStatus.Connected, run.Playing);
             var period = TimeSpan.FromSeconds(1 / run.Fps);
@@ -251,6 +266,39 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     // does) if frames need to be evenly spaced.
     private void Loop(Run run, ITimer timer)
     {
+        string end = "Stopped. The lights are off.";
+        try
+        {
+            end = Play(run, timer);
+        }
+        catch (Exception e)
+        {
+            end = $"Stopped: {e.Message}";
+        }
+        finally
+        {
+            // Whatever happened on this thread: the engine is free again, and whoever waits in StopAsync goes on.
+            try
+            {
+                foreach (var unwatch in run.Unwatch) unwatch();
+                lock (Sync)
+                {
+                    if (_run == run) (_run, _base, _preview) = (null, null, null);
+                }
+                run.Lease.Dispose();
+                SetStatus(OutputStatus.Stopped, end);
+            }
+            finally
+            {
+                run.Done.TrySetResult();
+            }
+        }
+    }
+
+    /// <summary>Renders and sends until the run is stopped or has nothing left to play, then switches the lights off.</summary>
+    /// <returns>How it ended, for the status.</returns>
+    private string Play(Run run, ITimer timer)
+    {
         var frame = new Rgb[run.Inst.Leds.Count];
         string end = "Stopped. The lights are off.";
         using (timer)
@@ -304,13 +352,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             Task.WaitAll([.. failed.Select(id => TurnOffAsync(id))]);
         }
         catch (Exception) { /* TurnOffAsync does not throw; a device that throws synchronously might */ }
-        lock (Sync)
-        {
-            _run = null;
-            _base = _preview = null;
-        }
-        SetStatus(OutputStatus.Stopped, end);
-        run.Done.SetResult();
+        return end;
     }
 
     private async Task TurnOffAsync(string id)
@@ -426,9 +468,12 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         public long Start = -1;
     }
 
-    private sealed class Run(Installation inst, Show show, LedGeometry geometry, double fps)
+    private sealed class Run(Installation inst, Show show, LedGeometry geometry, double fps, IDisposable lease)
     {
         public Installation Inst => inst;
+        /// <summary>The session's hardware lease, held from the start to lights off.</summary>
+        public IDisposable Lease => lease;
+        public readonly List<Action> Unwatch = []; // takes this run's handlers off the devices
         public double Fps => fps;
         public string Playing => $"Playing on {inst.Leds.Count} LEDs.";
         public readonly CancellationTokenSource Stop = new(); // never disposed: reconnects hold its token

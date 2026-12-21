@@ -200,16 +200,8 @@ public sealed partial class VerificationViewModel : ObservableObject
             if (_camera == null) throw new InvalidOperationException("This build has no camera support.");
             Status = "Connecting…";
             await _output.StopAsync(); // the capture sends its own frames
-            var devices = new Dictionary<string, ILightDevice>();
-            foreach (var info in inst.Devices)
-            {
-                bool stale = _session.Find(info.Id) != null;
-                var device = await _session.ConnectAsync(info.Driver, info.Address, info.Id, ct: ct);
-                if (stale) await _session.ReconnectAsync(info.Id, 1, ct); // its login may have run out or been taken
-                if (device.PixelCount != info.PixelCount)
-                    throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
-                devices[info.Id] = device;
-            }
+            using var lease = await _session.AcquireAsync("the verification", ct);
+            var devices = await _session.ConnectAsync(inst, ct);
 
             bool started = !_camera.IsRunning;
             if (started)
@@ -219,6 +211,7 @@ public sealed partial class VerificationViewModel : ObservableObject
                     foreach (string name in _camera.ListCameras()) Cameras.Add(name);
                 if (Cameras.Count == 0) throw new InvalidOperationException("No camera found.");
                 int index = Math.Clamp(CameraIndex, 0, Cameras.Count - 1);
+                await _camera.EnsurePermissionAsync(ct); // the user may take longer over that than a camera gets to open
                 try
                 {
                     // On its own thread and with a time limit: a webcam that hangs while opening must not hang the screen.
@@ -606,7 +599,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
                         // Full frames only: a blink's dark half is a uniform frame, and switching the controller to its
                         // solid-color path and back twice a second is slower than the blink.
                         var inst = new Installation { Devices = [.. _inst!.Devices.Select(d => d with { Output = OutputMode.FramesOnly })], Leds = _inst.Leds };
-                        await _output.StartAsync(inst, NoShow, OutputFps);
+                        await _output.StartAsync(inst, NoShow, OutputFps, owner: Title);
                         var buffer = new Rgb[inst.Leds.Count];
                         _output.PlayFrames(t =>
                         {
