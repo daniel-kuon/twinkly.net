@@ -310,6 +310,50 @@ public sealed class ScanWizardTests : IDisposable
     }
 
     [Fact]
+    public async Task Stops_captured_before_the_devices_changed_are_dropped_and_never_saved()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("tree", TwoStrings());
+        var vm = Wizard(ws);
+        vm.Demo = true;
+        await vm.AddStopCommand.ExecuteAsync(null);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.HasResult, vm.Status);
+
+        // On the Installations screen the lower string is swapped for a shorter one; then back to the scan.
+        var changed = Installation.CreateUnscanned(
+            [new DeviceInfo("c", "virtual", "z", "New", 50, ColorFormat.Rgb), new DeviceInfo("b", "virtual", "y", "Upper", 70, ColorFormat.Rgb)]);
+        ws.SaveInstallation("tree", changed);
+        vm.Entered();
+        Assert.Empty(vm.Stops);
+        Assert.False(vm.HasResult);
+        Assert.False(vm.Unsaved);
+        Assert.Contains("devices changed", vm.Status);
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Stops.Count);
+        await vm.SaveCommand.ExecuteAsync(null);
+        var stops = ws.LoadStops("tree")!;
+        Assert.Equal(ScanSolver.Chain(changed), stops.Chain);
+        Assert.Equal(2, stops.Stops.Count);
+        Assert.All(stops.Stops, s => Assert.All(s.ById.Keys, id => Assert.InRange(id, 0, 119)));
+
+        // Also without coming in through Entered: each command checks before it uses the stops.
+        ws.SaveInstallation("tree", TwoStrings());
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Empty(vm.Stops);
+        Assert.Equal(ScanSolver.Chain(changed), ws.LoadStops("tree")!.Chain); // nothing was written
+        ws.SaveInstallation("tree", changed);
+        await vm.AddStopCommand.ExecuteAsync(null); // nothing in memory to drop: the capture goes on
+        Assert.Single(vm.Stops);
+        ws.SaveInstallation("tree", TwoStrings());
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.Empty(vm.Stops);
+        Assert.Contains("devices changed", vm.Status);
+    }
+
+    [Fact]
     public void Saved_stops_of_a_newer_version_or_other_devices_are_dropped_with_a_notice()
     {
         var ws = Workspace.Open(_root);

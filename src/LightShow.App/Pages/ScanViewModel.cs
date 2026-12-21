@@ -35,6 +35,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private readonly Action<Action> _post;
     private readonly List<StopObservations> _stops = [];
     private List<double?> _angles = []; // one per stop
+    private string[] _chain = [];       // the devices (ScanSolver.Chain) the stops in memory count their LEDs through
     private ScanSolution? _solution;
     private int _previewPending;
     private bool _loading;
@@ -210,6 +211,23 @@ public sealed partial class ScanViewModel : PageViewModel
         Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
         _loading = false;
         if (Selected?.Id != before?.Id) Load();
+        else if (!IsBusy && Selected is { } same)
+            try { StopsFit(_workspace.LoadInstallation(same.Id)); } // its devices may have been changed on the Installations screen
+            catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>Whether the stops in memory were captured for the devices the installation has now. If not, the
+    /// installation is read again, which drops them (their LED ids would land on the wrong LEDs), and
+    /// <see cref="Status"/> says so.</summary>
+    /// <returns>False if stops were dropped: whatever was about to use them must not go on.</returns>
+    private bool StopsFit(Installation inst)
+    {
+        if (_chain.SequenceEqual(ScanSolver.Chain(inst))) return true;
+        bool dropped = _stops.Count > 0;
+        Load();
+        if (dropped && Status.Length == 0)
+            Status = "The installation's devices changed since its stops were captured: the stops were dropped, the scan starts from the beginning.";
+        return !dropped;
     }
 
     /// <summary>The user changed installation, mode or demo, which changes what the stops in memory are worth. While a
@@ -248,6 +266,7 @@ public sealed partial class ScanViewModel : PageViewModel
     {
         _stops.Clear();
         _angles = [];
+        _chain = [];
         SetSolution(null);
         Dismiss();
         (Positions, Colors, RescanWarning, Unsaved) = (null, null, null, false);
@@ -262,7 +281,7 @@ public sealed partial class ScanViewModel : PageViewModel
                 RescanWarning = manual == 0 ? null
                     : $"This installation has {manual} LEDs placed by hand. Saving a scan (also one with just a stop added) computes all positions again: those corrections are lost.";
                 bool scanned = inst.Leds.Any(l => l.Confidence > 0);
-                string[] chain = ScanSolver.Chain(inst);
+                string[] chain = _chain = ScanSolver.Chain(inst);
                 bool Fits(SavedStops s) => s.Version <= SavedStops.CurrentVersion && s.Stops.Count > 0 && s.Stops.Count == s.Angles.Count && s.Chain.SequenceEqual(chain);
                 _loading = true;
                 if (scanned) Mode = inst.Mode;
@@ -416,7 +435,9 @@ public sealed partial class ScanViewModel : PageViewModel
     private Task Solve() => Busy(async () =>
     {
         if (Selected is not { } choice) return;
-        await SolveAsync(_workspace.LoadInstallation(choice.Id), Mode, (float)(IsTree ? TreeHeight : WallWidth), CancellationToken.None);
+        var inst = _workspace.LoadInstallation(choice.Id);
+        if (!StopsFit(inst)) return;
+        await SolveAsync(inst, Mode, (float)(IsTree ? TreeHeight : WallWidth), CancellationToken.None);
     });
 
     /// <summary>Takes the newest stop out again (e.g. one that could not be placed) and solves the rest. Asks first if it is unsaved.</summary>
@@ -432,8 +453,9 @@ public sealed partial class ScanViewModel : PageViewModel
     private Task RemoveLast() => Busy(async () =>
     {
         if (Selected is not { } choice || _stops.Count == 0) return;
-        var (mode, size, demo) = (Mode, (float)(IsTree ? TreeHeight : WallWidth), Demo);
         var inst = _workspace.LoadInstallation(choice.Id);
+        if (!StopsFit(inst)) return;
+        var (mode, size, demo) = (Mode, (float)(IsTree ? TreeHeight : WallWidth), Demo);
         _stops.RemoveAt(_stops.Count - 1);
         _angles.RemoveAt(_angles.Count - 1);
         StopsChanged(choice.Id, inst, mode, size, demo);
@@ -448,8 +470,9 @@ public sealed partial class ScanViewModel : PageViewModel
     private Task AddStop(CancellationToken ct) => IsBusy ? Task.CompletedTask : Busy(async () =>
     {
         if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (make one on the Installations screen).");
-        var (mode, tree, demo, size) = (Mode, IsTree, Demo, (float)(IsTree ? TreeHeight : WallWidth));
         var inst = _workspace.LoadInstallation(choice.Id);
+        if (!StopsFit(inst)) return; // said in Status; the next press captures the first stop of the new scan
+        var (mode, tree, demo, size) = (Mode, IsTree, Demo, (float)(IsTree ? TreeHeight : WallWidth));
         if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs. Add a device to it first.");
         if (!(size > 0)) throw new InvalidOperationException(tree ? "The tree height must be above zero." : "The wall width must be above zero.");
 
@@ -609,6 +632,7 @@ public sealed partial class ScanViewModel : PageViewModel
     {
         if (Selected is not { } choice || _solution is not { } solution) return Task.CompletedTask;
         var inst = _workspace.LoadInstallation(choice.Id);
+        if (!StopsFit(inst)) return Task.CompletedTask;
         if (!inst.Leds.Select(l => l.Ref).SequenceEqual(solution.Leds.Select(l => l.Ref)))
             throw new InvalidOperationException("The installation's devices changed since these stops were captured. Start over.");
         bool demo = Demo;
