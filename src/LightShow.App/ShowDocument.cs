@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightShow.Effects;
@@ -7,19 +8,44 @@ namespace LightShow.App;
 /// <summary>The show that is open: the one object the Effects and the Timeline screen both edit, so what is made on
 /// one is there on the other without saving. Opening or starting another show replaces it and raises
 /// <see cref="Changed"/>; edits inside the show raise nothing (a screen reads the show again when it is entered), but
-/// the screen that made one calls <see cref="Touch"/>: the show is then <see cref="IsDirty"/> and written to the
-/// workspace's autosave file, from which <see cref="OfferRestore"/> brings it back after a crash.
+/// the screen that made one calls <see cref="Touch"/>: the show is then <see cref="IsDirty"/> and, within
+/// <see cref="AutosaveDelay"/>, written to the workspace's autosave file, from which <see cref="OfferRestore"/>
+/// brings it back after a crash. Used on the UI thread only.
 /// <para>Also holds the one question the shell shows above every screen (<see cref="ConfirmText"/>): discard unsaved
 /// changes, overwrite another show, restore the autosave.</para></summary>
-public sealed partial class ShowDocument(Workspace workspace) : ObservableObject
+/// <param name="post">Runs an action on the UI thread (the autosave timer's tick); tests pass a direct call.</param>
+public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time = null, Action<Action>? post = null) : ObservableObject
 {
+    /// <summary>How long after a change the autosave is written at the latest; changes in between go into the same write.</summary>
+    public static readonly TimeSpan AutosaveDelay = TimeSpan.FromSeconds(1);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Action<Action> _post = post ?? (a => Dispatcher.UIThread.Post(a));
+    private readonly Lock _io = new(); // one autosave file operation at a time
+    private long _snapshots;           // counts copies taken
+    private long _written;             // (under _io) the newest copy written, or the count when the autosave was last deleted: older copies are stale
+    private ITimer? _timer;
+    private bool _pending;             // changed since the last copy was taken
+    private string _name = "Show 1";
     private string? _savedAs; // the file the show was opened from or last saved to
     private Func<Task>? _yes;
     private Action? _no;
 
     public Show Show { get; private set; } = new();
     /// <summary>The name the show is saved under.</summary>
-    public string Name { get; set; } = "Show 1";
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            if (_name == value) return;
+            _name = value;
+            if (IsDirty) Schedule(); // the autosave carries the name
+        }
+    }
+
+    /// <summary>The autosave file was written (after a change, on a pool thread) or could not be: for tests.</summary>
+    public event Action? Autosaved;
     /// <summary>Another show became the open one.</summary>
     public event Action? Changed;
 
@@ -32,13 +58,72 @@ public sealed partial class ShowDocument(Workspace workspace) : ObservableObject
     /// <summary>Names of the saved shows, sorted.</summary>
     public IReadOnlyList<string> SavedNames() => workspace.ShowNames();
 
-    /// <summary>The show was edited: it is dirty, and saved to the autosave file. Never throws.</summary>
-    // ponytail: the whole show is written on every change (a few ms); write it on a timer if shows get big.
+    /// <summary>The show was edited: it is dirty, and its autosave is due. Costs nothing per call: a drag that
+    /// changes the show sixty times a second gives one write a second. Never throws.</summary>
     public void Touch()
     {
         IsDirty = true;
-        try { workspace.SaveAutosave(Name, Show); }
-        catch (Exception) { /* best effort: an edit must not fail because its safety copy could not be written */ }
+        Schedule();
+    }
+
+    private void Schedule()
+    {
+        _pending = true;
+        _timer ??= _time.CreateTimer(_ =>
+        {
+            try
+            {
+                // The copy is taken on the UI thread, where nothing changes the show meanwhile; the file is
+                // written off it.
+                _post(() =>
+                {
+                    if (Snapshot() is { } copy) Task.Run(() => Write(copy));
+                });
+            }
+            catch (Exception) { /* no UI thread to post to (the app is going down): Flush on the close path has it */ }
+        }, null, AutosaveDelay, Timeout.InfiniteTimeSpan);
+    }
+
+    /// <summary>Writes an autosave that is still due, now and on this thread: before the app closes, and before a
+    /// question that may end in throwing the show away.</summary>
+    public void Flush()
+    {
+        if (Snapshot() is { } copy) Write(copy);
+    }
+
+    private (long Number, string Name, string Json)? Snapshot()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        if (!_pending) return null;
+        _pending = false;
+        try { return (++_snapshots, Name, ShowStore.ToJson(Show)); }
+        catch (Exception) { return null; } // best effort: an edit must not fail because its safety copy could not be made
+    }
+
+    private void Write((long Number, string Name, string Json) copy)
+    {
+        lock (_io)
+        {
+            if (copy.Number <= _written) return; // a newer one is there, or the show was saved or replaced meanwhile
+            _written = copy.Number;
+            try { workspace.SaveAutosave(copy.Name, copy.Json); }
+            catch (Exception) { /* best effort */ }
+        }
+        Autosaved?.Invoke();
+    }
+
+    /// <summary>The show is saved or gone: no autosave is due, none that is on its way is written, the file is deleted.</summary>
+    private void DropAutosave()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        _pending = false;
+        lock (_io)
+        {
+            _written = _snapshots;
+            workspace.DeleteAutosave();
+        }
     }
 
     /// <summary>Starts an empty show. What was not saved of the one before is gone.</summary>
@@ -52,22 +137,26 @@ public sealed partial class ShowDocument(Workspace workspace) : ObservableObject
         workspace.SaveShow(Name.Trim(), Show);
         _savedAs = Name.Trim();
         IsDirty = false;
-        workspace.DeleteAutosave();
+        DropAutosave();
     }
 
     private void Set(Show show, string name, string? savedAs)
     {
-        (Show, Name, _savedAs) = (show, name, savedAs);
+        (Show, _name, _savedAs) = (show, name, savedAs);
         IsDirty = false;
-        workspace.DeleteAutosave();
+        DropAutosave();
         Changed?.Invoke();
     }
 
     /// <summary>Runs <paramref name="go"/> (which replaces the show) at once, or only after a yes if the show has
     /// unsaved changes.</summary>
     /// <param name="what">The end of the question, e.g. "Start a new show anyway?".</param>
-    public Task Discarding(string what, Func<Task> go) =>
-        IsDirty ? Ask($"'{Name}' has changes that are not saved. {what}", go) : go();
+    public Task Discarding(string what, Func<Task> go)
+    {
+        if (!IsDirty) return go();
+        Flush(); // while the question is open (and if the app dies over it) the autosave is complete
+        return Ask($"'{Name}' has changes that are not saved. {what}", go);
+    }
 
     /// <summary>Runs <paramref name="save"/> at once, or only after a yes if it would replace a saved show that is
     /// not the one this show was opened from or last saved to.</summary>
@@ -112,12 +201,12 @@ public sealed partial class ShowDocument(Workspace workspace) : ObservableObject
             try
             {
                 var show = workspace.LoadAutosave();
-                (Show, Name, _savedAs) = (show, name, null); // saving over a show of that name asks first
+                (Show, _name, _savedAs) = (show, name, null); // saving over a show of that name asks first
                 IsDirty = true;
                 Changed?.Invoke();
             }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { workspace.DeleteAutosave(); }
             return Task.CompletedTask;
-        }, workspace.DeleteAutosave);
+        }, DropAutosave);
     }
 }

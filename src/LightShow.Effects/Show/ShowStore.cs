@@ -17,8 +17,10 @@ public static class ShowStore
     }
 
     /// <summary>Saved through <see cref="AtomicFile"/>, so a crash mid-save cannot leave a half-written show.</summary>
-    public static void Save(Show s, string path) =>
-        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(s, new JsonSerializerOptions(Options) { WriteIndented = true }));
+    public static void Save(Show s, string path) => AtomicFile.WriteAllText(path, ToJson(s));
+
+    /// <summary>The show as the text <see cref="Save"/> writes, e.g. to take a copy now and write it later.</summary>
+    public static string ToJson(Show s) => JsonSerializer.Serialize(s, new JsonSerializerOptions(Options) { WriteIndented = true });
 
     /// <exception cref="InvalidDataException">The file is not a show this version can read: damaged, something else, using
     /// an effect this release does not have, or saved by a newer release. (A missing or locked file still throws the usual

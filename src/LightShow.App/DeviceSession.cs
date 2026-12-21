@@ -19,6 +19,7 @@ public sealed class DeviceSession(DeviceFactory create, TimeProvider? time = nul
     private readonly SemaphoreSlim _gate = new(1, 1); // one connect at a time
     private readonly SemaphoreSlim _hardware = new(1, 1);
     private volatile string? _owner;
+    private volatile string? _release; // how the owner is made to let go, for the message
 
     /// <summary>What holds the hardware lease now ("Effects", "Bake", …), or null.</summary>
     public string? HardwareOwner => _owner;
@@ -31,13 +32,14 @@ public sealed class DeviceSession(DeviceFactory create, TimeProvider? time = nul
     /// disposed. Taken by everything that lights or reads devices: a run of the output engine, a camera stop, a bake
     /// job, Identify, the frame-rate test.</summary>
     /// <param name="owner">For the message another caller gets, e.g. the screen's title.</param>
+    /// <param name="release">How the user ends it, for that message; null = "stop that first, or wait until it is done".</param>
     /// <exception cref="InvalidOperationException">Something else still holds the lease after
     /// <see cref="HandOverWait"/>; the message says what.</exception>
-    public async Task<IDisposable> AcquireAsync(string owner, CancellationToken ct = default)
+    public async Task<IDisposable> AcquireAsync(string owner, CancellationToken ct = default, string? release = null)
     {
         if (!await _hardware.WaitAsync(HandOverWait, ct))
-            throw new InvalidOperationException($"The lights are in use by {_owner ?? "something else"}. Stop that first, or wait until it is done.");
-        _owner = owner;
+            throw new InvalidOperationException($"The lights are in use by {_owner ?? "something else"} — {_release ?? "stop that first, or wait until it is done"}.");
+        (_owner, _release) = (owner, release);
         return new Lease(this);
     }
 
@@ -48,7 +50,7 @@ public sealed class DeviceSession(DeviceFactory create, TimeProvider? time = nul
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _released, 1) != 0) return;
-            session._owner = null;
+            (session._owner, session._release) = (null, null);
             session._hardware.Release();
         }
     }

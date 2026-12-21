@@ -80,7 +80,7 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
     public async Task<IDisposable> AcquireAsync(CancellationToken ct = default)
     {
         await output.StopAsync();
-        return await session.AcquireAsync("Bake", ct);
+        return await session.AcquireAsync("Bake", ct, "cancel it on the Bake screen, or wait until it is done");
     }
 
     /// <summary>Stops the live output (lights off), connects the installation's devices and asks each for its room.</summary>

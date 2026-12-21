@@ -24,6 +24,9 @@ public sealed class HardwareLeaseTests
         Assert.Equal("Bake", _session.HardwareOwner);
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _session.AcquireAsync("Scan", ct));
         Assert.Contains("in use by Bake", refused.Message);
+        bake.Dispose();
+        bake = await _session.AcquireAsync("Bake", ct, "cancel it on the Bake screen");
+        Assert.Contains("in use by Bake — cancel it on the Bake screen", (await Assert.ThrowsAsync<InvalidOperationException>(() => _session.AcquireAsync("Scan", ct))).Message);
 
         // One that comes while the owner is finishing gets it as soon as that is done.
         _session.HandOverWait = TimeSpan.FromSeconds(10);
@@ -104,6 +107,33 @@ public sealed class HardwareLeaseTests
         Assert.Equal(["leaving B", "leaving C", "left C", "left B", "enter A"], log);
         Assert.False(shell.IsLeaving);
         await shell.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task A_screen_that_hangs_while_leaving_does_not_lock_the_app()
+    {
+        var log = new List<string>();
+        SlowPage a = new("A", log), b = new("B", log), c = new("C", log);
+        var startup = new StartupInfo();
+        var shell = new ShellViewModel([a, b, c], startup) { LeaveWait = TimeSpan.FromMilliseconds(50) };
+
+        shell.NavigateCommand.Execute("B"); // A never finishes leaving
+        Assert.True(shell.IsLeaving);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (shell.IsLeaving)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "The shell stayed locked.");
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(["enter A", "leaving A", "enter B"], log);
+        Assert.True(shell.CanInteract);
+        Assert.Contains("'A' is taking long to stop", startup.Notice);
+
+        // The hung leave is not waited for a second time.
+        b.Left.SetResult();
+        shell.NavigateCommand.Execute("C");
+        Assert.False(shell.IsLeaving);
+        Assert.Equal("enter C", log[^1]);
     }
 
     private sealed class HangingDevice : ILightDevice

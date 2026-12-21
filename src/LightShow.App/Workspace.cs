@@ -90,9 +90,10 @@ public sealed class Workspace
     private string AutosavePath => Path.Combine(ShowsFolder, ".autosave" + ShowSuffix);
     private string AutosaveNamePath => Path.Combine(ShowsFolder, ".autosave.name");
 
-    public void SaveAutosave(string name, Show show)
+    /// <param name="showJson">The show as <see cref="ShowStore.ToJson"/> gives it.</param>
+    public void SaveAutosave(string name, string showJson)
     {
-        ShowStore.Save(show, AutosavePath);
+        AtomicFile.WriteAllText(AutosavePath, showJson);
         AtomicFile.WriteAllText(AutosaveNamePath, name);
     }
 

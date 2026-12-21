@@ -9,14 +9,17 @@ public sealed class ShowDocumentTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-doc-" + Guid.NewGuid().ToString("N"));
     private readonly Workspace _ws;
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new();
     private readonly ShowDocument _doc;
+    private int _autosaves;
     private readonly EffectTestViewModel _effects;
     private readonly TimelineViewModel _timeline;
 
     public ShowDocumentTests()
     {
         _ws = Workspace.Open(_root);
-        _doc = new ShowDocument(_ws);
+        _doc = new ShowDocument(_ws, _time, a => a());
+        _doc.Autosaved += () => Interlocked.Increment(ref _autosaves);
         var engine = new OutputEngine(new DeviceSession((_, _) => new VirtualDevice("dev", 8)), post: a => a());
         _effects = new EffectTestViewModel(_ws, new AppSettings(), engine, post: a => a(), document: _doc);
         _timeline = new TimelineViewModel(_ws, new AppSettings(), engine, post: a => a(), document: _doc);
@@ -89,13 +92,68 @@ public sealed class ShowDocumentTests : IDisposable
         Assert.Contains("Saved", _effects.Status);
     }
 
+    /// <summary>Lets the autosave delay pass and waits for the write it starts.</summary>
+    private async Task Autosaved()
+    {
+        int before = Volatile.Read(ref _autosaves);
+        _time.Advance(ShowDocument.AutosaveDelay);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref _autosaves) == before)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "No autosave was written.");
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+    }
+
     [Fact]
-    public void Every_change_is_autosaved_and_offered_again_at_the_next_start()
+    public async Task A_burst_of_changes_is_one_autosave_a_second_later_and_closing_or_a_question_writes_at_once()
+    {
+        _effects.ShowName = "Party";
+        for (int i = 0; i < 100; i++) _doc.Touch(); // a drag
+        Assert.Null(_ws.AutosaveName()); // nothing is written while the changes come
+        await Autosaved();
+        Assert.Equal(1, _autosaves);
+        Assert.Equal("Party", _ws.AutosaveName());
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(1, _autosaves); // and nothing more without a change
+
+        // A rename alone reaches the autosave too.
+        _effects.ShowName = "Party 2";
+        await Autosaved();
+        Assert.Equal("Party 2", _ws.AutosaveName());
+
+        // Closing does not wait for the timer.
+        _effects.AddLayerCommand.Execute(null);
+        int layers = _doc.Show.Scenes[0].Layers.Count;
+        var shell = new ShellViewModel([_effects, _timeline], new StartupInfo(), document: _doc);
+        Assert.False(shell.CanClose(() => { }));
+        Assert.Equal(layers, _ws.LoadAutosave().Scenes[0].Layers.Count);
+        _doc.DismissCommand.Execute(null);
+
+        // Nor does the question before New, and a save ends it: the timer that was running writes nothing.
+        _effects.AddLayerCommand.Execute(null);
+        await _effects.NewShowCommand.ExecuteAsync(null);
+        Assert.Equal(layers + 1, _ws.LoadAutosave().Scenes[0].Layers.Count);
+        _doc.DismissCommand.Execute(null);
+        _effects.AddLayerCommand.Execute(null);
+        _effects.SaveShowCommand.Execute(null);
+        Assert.Null(_ws.AutosaveName());
+        int written = _autosaves;
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(written, _autosaves);
+        Assert.Null(_ws.AutosaveName());
+    }
+
+    [Fact]
+    public async Task Every_change_is_autosaved_and_offered_again_at_the_next_start()
     {
         _effects.ShowName = "Party";
         _effects.AddLayerCommand.Execute(null);
         _effects.AddLayerCommand.Execute(null);
         int layers = _doc.Show.Scenes[0].Layers.Count;
+        await Autosaved();
         Assert.Equal("Party", _ws.AutosaveName());
         Assert.Empty(_ws.ShowNames()); // the autosave is not a show
 

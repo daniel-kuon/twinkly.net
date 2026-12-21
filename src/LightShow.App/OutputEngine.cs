@@ -107,7 +107,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             lock (Sync) stops = _stops;
             if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs.");
             var lease = await session.AcquireAsync(owner, ct);
-            Run run;
+            Run? run = null;
             try
             {
                 var devices = await session.ConnectAsync(inst, ct);
@@ -121,7 +121,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
                         string name = inst.Devices.Find(d => d.Id == id)?.Name ?? id;
                         void Renewed()
                         {
-                            if (Status == OutputStatus.Connected) SetStatus(OutputStatus.Connected, $"'{name}' was logged out by another app and reconnected. {run.Playing}");
+                            if (Status == OutputStatus.Connected) SetStatus(OutputStatus.Connected, $"'{name}' was logged out by another app and reconnected. {run!.Playing}");
                         }
                         recovering.LoginRenewed += Renewed;
                         run.Unwatch.Add(() => recovering.LoginRenewed -= Renewed);
@@ -134,6 +134,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             }
             catch
             {
+                foreach (var unwatch in run?.Unwatch ?? []) unwatch(); // the devices outlive a start that did not happen
                 lease.Dispose();
                 throw;
             }
