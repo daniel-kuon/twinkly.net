@@ -23,15 +23,19 @@ public sealed partial class MusicViewModel : PageViewModel
     private readonly OutputEngine _output;
     private readonly IFilePicker? _picker;
     private readonly Action<Action> _post;
+    private readonly IAudioDecoder? _decoder;
+    private string? _playPath; // what the player reads for FilePath: the file itself, or the WAV copy made of it
     private CancellationTokenSource? _loading;
     private DispatcherTimer? _timer;
     private double _lastPosition;
     private bool _connecting;
 
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
+    /// <param name="decoder">Reads what the player cannot (m4a, aac, mp4); without it such files are refused.</param>
     public MusicViewModel(Workspace workspace, AppSettings settings, IAudioPlayer player, OutputEngine output,
-        CalibrationViewModel calibration, IFilePicker? picker = null, Action<Action>? post = null) : base("Music")
+        CalibrationViewModel calibration, IFilePicker? picker = null, Action<Action>? post = null, IAudioDecoder? decoder = null) : base("Music")
     {
+        _decoder = decoder;
         _workspace = workspace;
         _settings = settings;
         _player = player;
@@ -39,6 +43,7 @@ public sealed partial class MusicViewModel : PageViewModel
         _picker = picker;
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
         Calibration = calibration;
+        player.Volume = Volume / 100;
         calibration.PropertyChanged += (_, e) =>
         {
             // The beeps took the player: give it the song back.
@@ -54,6 +59,23 @@ public sealed partial class MusicViewModel : PageViewModel
     }
 
     public CalibrationViewModel Calibration { get; }
+
+    /// <summary>How loud the player plays, in percent (0 to 100); kept in the settings. Shared by every screen that
+    /// plays music. Playback only: the analysis reads the file, not what comes out of the speakers.</summary>
+    // ponytail: the settings file is written on every step of a drag, like every other setting. Debounce in
+    // SettingsService if that shows.
+    public double Volume
+    {
+        get => double.IsNaN(_settings.MusicVolume) ? 100 : Math.Clamp(_settings.MusicVolume, 0, 100);
+        set
+        {
+            value = double.IsNaN(value) ? 100 : Math.Clamp(value, 0, 100);
+            if (value == _settings.MusicVolume) return;
+            _settings.MusicVolume = value;
+            _player.Volume = value / 100;
+            OnPropertyChanged();
+        }
+    }
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
@@ -186,15 +208,25 @@ public sealed partial class MusicViewModel : PageViewModel
             // The path may come from a show made elsewhere: a share is not opened (Windows would log in there).
             if (ProjectPackage.IsNetworkPath(path))
                 throw new InvalidOperationException("music on a network share is not opened. Copy the file to this device and pick it again.");
-            var analysis = await Task.Run(() =>
+            var (analysis, play) = await Task.Run(() =>
             {
-                string cache = Path.Combine(_workspace.MusicFolder, Hash(path) + ".analysis.json");
+                string hash = Hash(path), play = path; // the analysis goes by the picked file's content, also for a WAV copy
+                ct.ThrowIfCancellationRequested();
+                if (DecodedAudio.NeedsDecoding(path))
+                {
+                    if (_decoder == null)
+                        throw new InvalidOperationException($"{Path.GetExtension(path)} files cannot be read on this device. Use an mp3, wav or flac file.");
+                    Report("Converting…");
+                    Directory.CreateDirectory(_workspace.MusicFolder);
+                    play = DecodedAudio.EnsureWav(_decoder, path, Path.Combine(_workspace.MusicFolder, hash + ".wav"), p => Report("Converting…", p), ct);
+                }
+                string cache = Path.Combine(_workspace.MusicFolder, hash + ".analysis.json");
                 ct.ThrowIfCancellationRequested();
                 if (File.Exists(cache))
-                    try { return MusicAnalysisStore.Load(cache); }
+                    try { return (MusicAnalysisStore.Load(cache), play); }
                     catch (InvalidDataException) { /* damaged or from another release: analyse again */ }
                 ct.ThrowIfCancellationRequested();
-                using var file = File.OpenRead(path);
+                using var file = File.OpenRead(play);
                 var (mono, rate) = _player.DecodeMono(file, p => Report("Decoding…", p), ct);
                 Report("Analysing…");
                 var a = MusicAnalyzer.Analyze(mono, rate);
@@ -203,13 +235,14 @@ public sealed partial class MusicViewModel : PageViewModel
                 // the same content right now, or the folder may be read-only: the analysis is good either way.
                 try { MusicAnalysisStore.Save(a, cache); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                return a;
+                return (a, play);
             }, ct);
             if (_loading != cts) return;
 
             if (IsPlaying) PlayPause();
             await Calibration.StopAsync();
             FilePath = path;
+            _playPath = play;
             Analysis = analysis;
             BeatCount = 0;
             OnPropertyChanged(nameof(TimeText));
@@ -246,7 +279,7 @@ public sealed partial class MusicViewModel : PageViewModel
         try
         {
             IsPlaying = false;
-            _player.Load(File.OpenRead(FilePath!));
+            _player.Load(File.OpenRead(_playPath!));
             _lastPosition = Position = 0;
             return true;
         }

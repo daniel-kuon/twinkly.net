@@ -24,6 +24,7 @@ public sealed class TimelineTests : IDisposable
     {
         public double PositionSeconds { get; set; }
         public double DurationSeconds => 10;
+        public double Volume { get; set; } = 1;
         public bool IsPlaying { get; set; }
         public string? OutputDeviceName => "Speakers";
         public event Action? DeviceChanged { add { } remove { } }

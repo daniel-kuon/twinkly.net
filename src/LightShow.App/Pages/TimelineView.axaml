@@ -121,6 +121,7 @@
           <Button Content="{Binding PlayText}" Command="{Binding PlayPauseCommand}" Classes="accent" MinWidth="70" Margin="0,0,6,6" />
           <Button Content="Stop (lights off)" Command="{Binding StopCommand}" Margin="0,0,12,6" />
           <TextBlock Text="{Binding TimeText}" VerticalAlignment="Center" Margin="0,0,12,6" />
+          <c:MusicVolumeView DataContext="{Binding MusicPlayer}" Margin="0,0,12,6" />
           <CheckBox Content="Snap to beats" IsChecked="{Binding SnapToBeats}" Margin="0,0,12,6" />
           <ComboBox ItemsSource="{Binding Effects}" SelectedItem="{Binding SelectedEffect}" Width="190" Margin="0,0,6,6">
             <ComboBox.ItemTemplate>

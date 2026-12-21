@@ -10,6 +10,9 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
 {
     private static readonly FilePickerFileType Package = new("LightShow package") { Patterns = ["*.lightshow"], MimeTypes = ["application/zip", "application/octet-stream"] };
 
+    /// <summary>What "Open music" offers: the same file types a package may carry.</summary>
+    public static IReadOnlyList<string> MusicPatterns { get; } = [.. Pages.ProjectPackage.MusicExtensions.Select(e => "*" + e)];
+
     private static TopLevel? Top => Application.Current?.ApplicationLifetime switch
     {
         IClassicDesktopStyleApplicationLifetime desktop => desktop.MainWindow,
@@ -40,7 +43,7 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open music",
-            FileTypeFilter = [new FilePickerFileType("Music") { Patterns = ["*.mp3", "*.wav", "*.flac", "*.ogg"], MimeTypes = ["audio/*"] }],
+            FileTypeFilter = [new FilePickerFileType("Music") { Patterns = MusicPatterns, MimeTypes = ["audio/*", "video/mp4"] }],
         });
         if (files is not [var file]) return null;
         if (file.TryGetLocalPath() is { } path) return path;

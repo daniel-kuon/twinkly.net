@@ -31,6 +31,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
     private long _stamp;   // when _base was the position; 0 = not playing
     private double _base;
     private double _last = double.NegativeInfinity; // the position returned last; -inf after a load or seek
+    private double _volume = 1;
 
     public event Action? DeviceChanged;
 
@@ -50,6 +51,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
                     // No device named: the system's default one, which miniaudio follows when the default changes.
                     try { _device = engine.InitializePlaybackDevice(null, Format); }
                     catch (Exception e) { throw new InvalidOperationException($"No audio output could be opened. Is a speaker or headphone connected? ({e.Message})", e); }
+                    _device.MasterMixer.Volume = (float)_volume;
                     _device.Start();
                 }
                 _provider = new StreamDataProvider(engine, Format, audio);
@@ -85,6 +87,20 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
             _player?.Seek((float)Math.Clamp(seconds, 0, DurationSeconds));
             _stamp = 0;
             _last = double.NegativeInfinity;
+        }
+    }
+
+    /// <remarks>On the device's mixer, so it holds for the song and for the calibration's beeps alike.</remarks>
+    public double Volume
+    {
+        get { lock (_sync) return _volume; }
+        set
+        {
+            lock (_sync)
+            {
+                _volume = double.IsNaN(value) ? 1 : Math.Clamp(value, 0, 1);
+                if (_device != null) _device.MasterMixer.Volume = (float)_volume;
+            }
         }
     }
 

@@ -74,7 +74,7 @@ shows the path.
 | `installations/<id>.stops.json` | The camera stops of its saved scan (so a stop can be added later). |
 | `installations/<id>.stops.draft.json` | Stops captured but not saved yet. |
 | `shows/<name>.show.json` | A show: scenes, timelines, groups, palettes. |
-| `music/` | Music analysis (by content hash); on Android also copies of the picked music files. |
+| `music/` | Music analysis (by content hash); `<hash>.wav` copies of m4a/aac/mp4 songs; on Android also copies of the picked music files. |
 | `backup/` | Backup of every movie baked to a device. |
 | `settings.json` | Display unit, audio latency per output, last installation. |
 | `scan-debug/<time>/` | Pictures and `stats.json` of a stop, when **Save debug frames** is ticked. |
@@ -313,8 +313,9 @@ Arranges clips over time, against a song if the timeline has one. Layout: left =
 output; middle = lanes and 3D view; right = the selected track and clip.
 
 - **Timeline**: **Add** makes another one; **Length** in seconds (grows when a clip is put past the end).
-- **Music…** picks the timeline's song (mp3, wav, flac, ogg): waveform and beats appear behind the lanes and the
+- **Music…** picks the timeline's song (mp3, wav, flac, ogg, m4a, aac, mp4 – see Music): waveform and beats appear behind the lanes and the
   timeline grows to the song's length. **No music** removes it.
+- **Volume** beside the time: how loud the song plays while you work. The same setting as on the Music screen.
 - Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
   Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms.
 - **Add clip** places the chosen effect at the playhead on the selected track, 2 s long. **Remove clips**,
@@ -350,6 +351,14 @@ A group cannot contain itself, and clips inside a group are kept within its leng
 
 - **Open music…** loads and analyses a file (beats, tempo, bass/mid/treble). The analysis is kept in the workspace,
   so the same file loads at once next time. Click the waveform to seek; the meters show what effects get as music input.
+- **File types**: mp3, wav, flac, ogg, and AAC as **m4a, aac, mp4** (of an mp4 video, the sound). AAC files are
+  converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's music folder, about
+  10 MB per minute; delete those files to free space, they are made again when needed. The show keeps pointing to
+  your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
+  Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the
+  app says it was not found. Copy-protected files (old iTunes purchases, .m4p) cannot be read.
+- **Volume** (0–100 %): how loud the music plays, here, on the Timeline screen and for the calibration beeps. It
+  is remembered and changes only what you hear: analysis, beats and what the lights do stay the same.
 - **Lights**: pick an installation and a show (and, if the show has several, which timeline; the first one unless
   you choose), **Play with lights**. "Built-in: beat and spectrum" needs no show.
   A saved show plays its **first** timeline; use the Timeline screen to play another one. **Lights off** stops the
@@ -435,6 +444,8 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | Every tree stop ends as "camera moved" | Use a tripod or lean the camera on something. With a shaky hand-held phone, untick "as soon as the lights change". |
 | Strobe or flashes out of step with the rest | Devices → **Always sent as frames**. |
 | Stutter, broken colors at high frame rates | Run the frame-rate test; lower **Frames per second**. |
+| "m4a, aac and mp4 files need the program 'ffmpeg'" (Linux) | Install ffmpeg, or use an mp3, wav or flac file. |
+| "Windows could not decode the file" | The file is copy-protected or not AAC; on Windows N install the Media Feature Pack. |
 | Lights and music out of step | Music → Latency calibration, for the audio output in use. |
 | "The music … is not there any more" / "is on another computer and is not opened" | Pick the file again with **Music…** on the Timeline screen. |
 | Bake: "has room for only N" | Shorter stretch, fewer frames per second, or Clear all movies (read the warning). |

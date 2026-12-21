@@ -41,7 +41,8 @@ internal static class Program
         if (args is ["--decode", var folder, var count])
             return Decode(folder, int.Parse(count));
 
-        App.RegisterPlatformServices = services => services.AddSingleton<ICameraSource, FlashCapCameraSource>();
+        App.RegisterPlatformServices = services => services.AddSingleton<ICameraSource, FlashCapCameraSource>()
+            .AddSingleton<IAudioDecoder>(OperatingSystem.IsWindows() ? new MediaFoundationAudioDecoder() : new FfmpegAudioDecoder()); // m4a, aac, mp4
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

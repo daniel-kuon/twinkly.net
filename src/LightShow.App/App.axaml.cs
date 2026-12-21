@@ -92,7 +92,8 @@ public partial class App : Application
             .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton<MusicViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
-                s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>()))
+                s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>(),
+                decoder: s.GetService<IAudioDecoder>())) // registered by the platform head
             .AddSingleton<PageViewModel>(s => s.GetRequiredService<MusicViewModel>())
             .AddSingleton<BakeService>()
             .AddSingleton<PageViewModel>(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetService<IFilePicker>(),

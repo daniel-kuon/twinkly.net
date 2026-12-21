@@ -15,7 +15,8 @@ public class AndroidApp(IntPtr handle, JniHandleOwnership transfer) : AvaloniaAn
 {
     // Before the app builds its services, whenever that is.
     static AndroidApp() =>
-        App.RegisterPlatformServices = services => services.AddSingleton<ICameraSource>(new Camera2CameraSource(() => MainActivity.Current));
+        App.RegisterPlatformServices = services => services.AddSingleton<ICameraSource>(new Camera2CameraSource(() => MainActivity.Current))
+            .AddSingleton<IAudioDecoder, MediaCodecAudioDecoder>(); // m4a, aac, mp4
 }
 
 [Activity(

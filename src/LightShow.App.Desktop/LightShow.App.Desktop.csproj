@@ -9,5 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="FlashCap" Version="1.11.0" />
+    <!-- Media Foundation (m4a/aac decoding on Windows). Managed only, so it is referenced on Linux too and never loaded there. -->
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
   </ItemGroup>
 </Project>

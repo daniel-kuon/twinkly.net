@@ -22,6 +22,9 @@ public sealed partial class AppSettings : ObservableObject
     /// <summary>The output device calibrated last; its delay stands in for a device that was never calibrated.</summary>
     public string? LastCalibratedAudioDevice { get; set; }
 
+    /// <summary>How loud music plays, in percent (0 to 100). Playback only: the analysis never depends on it.</summary>
+    [ObservableProperty] public partial double MusicVolume { get; set; } = 100;
+
     /// <summary>The installation that was open last, to reopen it on start.</summary>
     [ObservableProperty] public partial string? LastInstallationId { get; set; }
 }

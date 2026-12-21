@@ -15,6 +15,10 @@ public interface IAudioPlayer : IPlaybackClock, IDisposable
     bool IsPlaying { get; }
     double DurationSeconds { get; }
 
+    /// <summary>How loud everything this player plays comes out, 0 (silent) to 1 (as recorded, the default). Kept
+    /// over loads. Never changes what <see cref="DecodeMono"/> returns.</summary>
+    double Volume { get; set; }
+
     /// <summary>The device the sound comes out of; null if that is not known.</summary>
     string? OutputDeviceName { get; }
     /// <summary>The sound now comes out of another device (e.g. Bluetooth connected). May be raised on any thread.</summary>

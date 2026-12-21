@@ -321,6 +321,8 @@ public sealed partial class TimelineViewModel : PageViewModel
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Music))] public partial MusicAnalysis? Analysis { get; private set; }
     /// <summary>The music whose waveform and beats belong to what the lanes show; a group has none.</summary>
     public MusicAnalysis? Music => EditingGroup == null ? Analysis : null;
+    /// <summary>The music screen's model, for what both screens share (the volume); null where no music plays.</summary>
+    public MusicViewModel? MusicPlayer => _music;
     public string MusicName => SelectedTimeline?.MusicPath is { } path ? Path.GetFileName(path) : "No music";
 
     /// <summary>The playhead, in seconds.</summary>

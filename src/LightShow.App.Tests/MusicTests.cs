@@ -24,11 +24,15 @@ public sealed class MusicTests : IDisposable
         public bool IsPlaying { get; private set; }
         public string? OutputDeviceName { get; set; } = "Speakers";
         public event Action? DeviceChanged;
+        public double Volume { get; set; } = 1;
         public int Loads, Decodes;
         public bool Loop;
+        /// <summary>The file loaded last, and the one decoded for analysis last.</summary>
+        public string? LoadedFile, DecodedFile;
 
         public void Load(Stream audio, bool loop = false)
         {
+            LoadedFile = (audio as FileStream)?.Name;
             audio.Dispose();
             Loads++;
             Loop = loop;
@@ -45,6 +49,7 @@ public sealed class MusicTests : IDisposable
         public (float[] Mono, int SampleRate) DecodeMono(Stream audio, Action<double>? progress = null, CancellationToken ct = default)
         {
             Decodes++;
+            DecodedFile = (audio as FileStream)?.Name;
             const int rate = 22050;
             var mono = new float[rate * 10];
             for (int click = rate / 4; click < mono.Length; click += rate / 2)
@@ -91,8 +96,283 @@ public sealed class MusicTests : IDisposable
     }
 
     private CalibrationViewModel Calibration() => new(_workspace, _settings, _player, _engine, a => a());
-    private MusicViewModel Music(CalibrationViewModel? calibration = null) =>
-        new(_workspace, _settings, _player, _engine, calibration ?? Calibration(), null, a => a());
+    private MusicViewModel Music(CalibrationViewModel? calibration = null, IAudioDecoder? decoder = null) =>
+        new(_workspace, _settings, _player, _engine, calibration ?? Calibration(), null, a => a(), decoder);
+
+    /// <summary>Writes a second of silence as WAV, whatever the source holds.</summary>
+    private sealed class FakeDecoder : IAudioDecoder
+    {
+        public int Calls;
+        public Action? Before;
+
+        public void Decode(string source, string wavPath, Action<double>? progress = null, CancellationToken ct = default)
+        {
+            Calls++;
+            using var wav = File.Create(wavPath);
+            WavFile.WriteHeader(wav, 8000, 1, 16000);
+            wav.Write(new byte[8000]); // half of it written …
+            Before?.Invoke();          // … when the test cancels or fails it
+            ct.ThrowIfCancellationRequested();
+            wav.Write(new byte[8000]);
+            progress?.Invoke(1);
+        }
+    }
+
+    private string Song(string name)
+    {
+        string path = Path.Combine(_root, name);
+        File.WriteAllBytes(path, [4, 5, 6, 7]);
+        return path;
+    }
+
+    private static string HashOf(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+
+    [Fact]
+    public async Task The_volume_goes_to_the_player_and_the_settings_and_never_into_the_analysis()
+    {
+        var music = Music();
+        Assert.Equal(100, music.Volume);
+        Assert.Equal(1, _player.Volume);
+        await music.LoadAsync(_song);
+        var analysis = music.Analysis;
+
+        var changed = new List<string?>();
+        music.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        music.Volume = 35;
+        Assert.Equal(0.35, _player.Volume, 6);
+        Assert.Equal(35, _settings.MusicVolume);
+        Assert.Contains(nameof(MusicViewModel.Volume), changed);
+        Assert.Same(analysis, music.Analysis);
+        Assert.Equal(1, _player.Decodes);
+
+        music.Volume = 250; // out of range: held at the ends
+        Assert.Equal(100, music.Volume);
+        music.Volume = -3;
+        Assert.Equal(0, music.Volume);
+        Assert.Equal(0, _player.Volume);
+
+        // Kept: saved with the settings, and the next start plays as loud as the last one.
+        music.Volume = 60;
+        _workspace.SaveSettings(_settings);
+        var later = new MusicViewModel(_workspace, _workspace.LoadSettings(), _player, _engine, Calibration(), null, a => a());
+        Assert.Equal(60, later.Volume);
+        Assert.Equal(0.6, _player.Volume, 6);
+    }
+
+    [AvaloniaFact]
+    public void The_volume_slider_shows_on_the_music_screen_and_moves_the_volume()
+    {
+        var music = Music();
+        var window = new Window { Width = 800, Height = 700, Content = new MusicView { DataContext = music } };
+        window.Show();
+
+        var slider = window.GetVisualDescendants().OfType<MusicVolumeView>().Single().GetVisualDescendants().OfType<Slider>().Single();
+        Assert.Equal(100, slider.Value);
+        slider.Value = 20;
+        Assert.Equal(0.2, _player.Volume, 6);
+        window.Close();
+    }
+
+    [Theory]
+    [InlineData("song.m4a")]
+    [InlineData("song.AAC")]
+    [InlineData("clip.mp4")]
+    public async Task An_aac_file_is_decoded_to_a_wav_once_and_played_and_analysed_from_it(string name)
+    {
+        string song = Song(name), hash = HashOf(song);
+        string wav = Path.Combine(_workspace.MusicFolder, hash + ".wav");
+        var decoder = new FakeDecoder();
+        var music = Music(decoder: decoder);
+
+        await music.LoadAsync(song);
+
+        Assert.Equal(song, music.FilePath); // the show keeps the file the user picked
+        Assert.NotNull(music.Analysis);
+        Assert.Equal(1, decoder.Calls);
+        Assert.Equal(WavFile.HeaderSize + 16000, new FileInfo(wav).Length);
+        Assert.Equal(wav, _player.DecodedFile);
+        Assert.Equal(wav, _player.LoadedFile);
+        Assert.True(File.Exists(Path.Combine(_workspace.MusicFolder, hash + ".analysis.json"))); // by the picked file's content
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder, "*.part"));
+
+        // Again, and as after a restart: the WAV and the analysis are there.
+        await music.LoadAsync(song);
+        await Music(decoder: decoder).LoadAsync(song);
+        Assert.Equal(1, decoder.Calls);
+        Assert.Equal(1, _player.Decodes);
+        Assert.Equal(wav, _player.LoadedFile);
+
+        // The WAV went missing (cleaned up), the analysis is kept: decoded again for playing, not analysed again.
+        File.Delete(wav);
+        await music.LoadAsync(song);
+        Assert.Equal(2, decoder.Calls);
+        Assert.Equal(1, _player.Decodes);
+        Assert.True(File.Exists(wav));
+    }
+
+    [Fact]
+    public async Task A_cancelled_or_failed_decode_leaves_no_wav_behind()
+    {
+        string song = Song("song.m4a");
+        var decoder = new FakeDecoder();
+        var music = Music(decoder: decoder);
+
+        decoder.Before = () => music.CancelCommand.Execute(null);
+        await music.LoadAsync(song);
+        Assert.Equal("Cancelled.", music.Status);
+
+        decoder.Before = () => throw new InvalidDataException("not really AAC.");
+        await music.LoadAsync(song);
+        Assert.Equal("'song.m4a' could not be read: not really AAC.", music.Status);
+
+        Assert.Null(music.FilePath);
+        Assert.False(music.IsBusy);
+        Assert.Equal(0, _player.Loads);
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder));
+    }
+
+    [Fact]
+    public async Task Without_a_decoder_an_aac_file_is_refused_with_a_reason_and_other_files_never_ask_for_one()
+    {
+        var music = Music();
+        await music.LoadAsync(Song("song.m4a"));
+        Assert.Equal("'song.m4a' could not be read: .m4a files cannot be read on this device. Use an mp3, wav or flac file.", music.Status);
+        Assert.Null(music.FilePath);
+
+        var decoder = new FakeDecoder();
+        music = Music(decoder: decoder);
+        await music.LoadAsync(_song); // wav: straight into the player
+        Assert.Equal(0, decoder.Calls);
+        Assert.Equal(_song, _player.LoadedFile);
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder, "*.wav"));
+    }
+
+    [Theory]
+    [InlineData(@"\\192.0.2.1\share\song.m4a")]
+    [InlineData("//192.0.2.1/share/song.m4a")]
+    public async Task An_aac_file_on_a_network_share_is_not_touched(string path)
+    {
+        var decoder = new FakeDecoder();
+        var music = Music(decoder: decoder);
+        await music.LoadAsync(path);
+        Assert.Contains("network share is not opened", music.Status);
+        Assert.Equal(0, decoder.Calls);
+    }
+
+    [Fact]
+    public void The_picker_and_the_packages_take_the_same_music_files_aac_among_them()
+    {
+        Assert.Equal([".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".mp4"], LightShow.App.Pages.ProjectPackage.MusicExtensions);
+        Assert.Equal(["*.mp3", "*.wav", "*.ogg", "*.flac", "*.m4a", "*.aac", "*.mp4"], StorageFilePicker.MusicPatterns);
+        Assert.True(DecodedAudio.NeedsDecoding("a.M4A") && DecodedAudio.NeedsDecoding("a.aac") && DecodedAudio.NeedsDecoding("a.mp4"));
+        Assert.False(DecodedAudio.NeedsDecoding("a.mp3") || DecodedAudio.NeedsDecoding("a.wav") || DecodedAudio.NeedsDecoding("m4a"));
+    }
+
+    [Fact]
+    public void A_package_carries_the_m4a_but_not_the_wav_made_of_it()
+    {
+        string m4a = Path.Combine(_workspace.MusicFolder, "song.m4a"), own = Path.Combine(_workspace.MusicFolder, "own.wav");
+        string copy = Path.Combine(_workspace.MusicFolder, new string('A', 64) + ".wav");
+        foreach (string f in (string[])[m4a, own, copy]) File.WriteAllText(f, "la la");
+        using var package = new MemoryStream();
+
+        LightShow.App.Pages.ProjectPackage.Export(_workspace, [], [], includeMusic: true, package);
+        using (var zip = new System.IO.Compression.ZipArchive(package, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true))
+            Assert.Equal(["music/own.wav", "music/song.m4a"], zip.Entries.Select(e => e.FullName).Order());
+
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        package.Position = 0;
+        var report = LightShow.App.Pages.ProjectPackage.Import(other, package);
+        Assert.Contains("Music 'song.m4a'.", report);
+        Assert.True(File.Exists(Path.Combine(other.MusicFolder, "song.m4a")));
+    }
+
+    [Fact]
+    public void Without_ffmpeg_the_message_says_what_to_install()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() =>
+            new FfmpegAudioDecoder("no-such-ffmpeg-" + Guid.NewGuid().ToString("N")).Decode(Song("song.m4a"), Path.Combine(_root, "out.wav"), null, TestContext.Current.CancellationToken));
+        Assert.Contains("was not found", e.Message);
+        Assert.Contains("sudo apt install ffmpeg", e.Message);
+    }
+
+    /// <summary>The real thing on Windows: an AAC .m4a made by Media Foundation, decoded back to a WAV that holds the
+    /// tone that went in. Skipped where Media Foundation or its AAC encoder is missing.</summary>
+    [Fact]
+    public void Media_Foundation_decodes_a_real_m4a()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Media Foundation is Windows only.");
+            return;
+        }
+        string m4a = Path.Combine(_root, "tone.m4a"), wav = Path.Combine(_root, "tone.wav");
+        const int rate = 44100, seconds = 2;
+        try
+        {
+            // A 440 Hz tone, 16-bit stereo.
+            var pcm = new byte[rate * seconds * 4];
+            for (int i = 0; i < rate * seconds; i++)
+            {
+                short s = (short)(Math.Sin(2 * Math.PI * 440 * i / rate) * 12000);
+                BitConverter.TryWriteBytes(pcm.AsSpan(i * 4), s);
+                BitConverter.TryWriteBytes(pcm.AsSpan(i * 4 + 2), s);
+            }
+            NAudio.MediaFoundation.MediaFoundationApi.Startup();
+            using var source = new NAudio.Wave.RawSourceWaveStream(new MemoryStream(pcm), new NAudio.Wave.WaveFormat(rate, 16, 2));
+            NAudio.Wave.MediaFoundationEncoder.EncodeToAac(source, m4a, 128000);
+        }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or DllNotFoundException or ArgumentException)
+        {
+            Assert.Skip("No AAC encoder here to make the test file: " + e.Message);
+        }
+        Assert.True(new FileInfo(m4a).Length > 1000);
+
+        var progress = new List<double>();
+        new LightShow.App.Desktop.Platform.MediaFoundationAudioDecoder().Decode(m4a, wav, progress.Add, TestContext.Current.CancellationToken);
+
+        byte[] bytes = File.ReadAllBytes(wav);
+        Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+        Assert.Equal(rate, BitConverter.ToInt32(bytes, 24));
+        Assert.Equal(2, BitConverter.ToInt16(bytes, 22));
+        Assert.Equal(16, BitConverter.ToInt16(bytes, 34));
+        int data = bytes.AsSpan().IndexOf("data"u8) + 8;
+        double length = (bytes.Length - data) / 4.0 / rate;
+        Assert.InRange(length, seconds - 0.1, seconds + 0.2); // AAC pads a few frames
+        // The tone is in it: loud in the middle, and about 440 zero crossings upward per second.
+        int from = data + rate * 4 / 2, ups = 0;
+        short peak = 0, before = 0;
+        for (int i = 0; i < rate; i++)
+        {
+            short s = BitConverter.ToInt16(bytes, from + i * 4);
+            peak = Math.Max(peak, Math.Abs(s));
+            if (before < 0 && s >= 0) ups++;
+            before = s;
+        }
+        Assert.InRange(peak, 9000, 15000);
+        Assert.InRange(ups, 435, 445);
+        Assert.NotEmpty(progress);
+        Assert.All(progress, p => Assert.InRange(p, 0, 1));
+
+        // The player reads that WAV: what the Music screen analyses and plays.
+        try
+        {
+            using var player = new SoundFlowAudioPlayer();
+            using var file = File.OpenRead(wav);
+            var (mono, monoRate) = player.DecodeMono(file, null, TestContext.Current.CancellationToken);
+            Assert.InRange(mono.Length / (double)monoRate, seconds - 0.1, seconds + 0.2); // in the player's own rate
+            Assert.InRange(mono.Skip(monoRate / 2).Take(monoRate).Max(), 0.25f, 0.5f); // 12000 of 32768
+        }
+        catch (Exception e) when (e is DllNotFoundException or TypeInitializationException) { /* no miniaudio for this machine */ }
+
+        // And cancelling stops it.
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        bool stopped = false;
+        try { new LightShow.App.Desktop.Platform.MediaFoundationAudioDecoder().Decode(m4a, wav + "2", null, cts.Token); }
+        catch (OperationCanceledException) { stopped = true; }
+        Assert.True(stopped);
+    }
 
     private int Rendered { get { lock (_frames) return _frames.Count; } }
 

@@ -21,6 +21,7 @@
       <WrapPanel>
         <Button Content="{Binding PlayText}" Command="{Binding PlayPauseCommand}" MinWidth="80" Margin="0,0,12,8" />
         <TextBlock Text="{Binding TimeText}" VerticalAlignment="Center" Margin="0,0,12,8" />
+        <controls:MusicVolumeView Margin="0,0,12,8" />
       </WrapPanel>
 
       <!-- Live meters at the playhead -->

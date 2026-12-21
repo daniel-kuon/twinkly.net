@@ -14,7 +14,8 @@ public static class ProjectPackage
     private const string Installations = "installations", Shows = "shows", Music = "music";
     private const string Json = ".json", ShowSuffix = ".show.json", AnalysisSuffix = ".analysis.json", StopsSuffix = ".stops", DraftSuffix = ".stops.draft";
     private const int MaxEntries = 2000;
-    private static readonly string[] MusicExtensions = [".mp3", ".wav", ".ogg", ".flac"];
+    /// <summary>The music file types the app opens and a package may carry.</summary>
+    public static IReadOnlyList<string> MusicExtensions { get; } = [".mp3", ".wav", ".ogg", ".flac", .. Platform.DecodedAudio.Extensions];
 
     /// <summary>Writes the package to <paramref name="to"/> (left open).</summary>
     /// <param name="includeMusic">Also the music files in the workspace's music folder. A path written in a show is never
@@ -32,7 +33,7 @@ public static class ProjectPackage
         foreach (string name in showNames)
             zip.CreateEntryFromFile(Path.Combine(ws.ShowsFolder, name + ShowSuffix), $"{Shows}/{name}{ShowSuffix}");
         foreach (string file in Directory.EnumerateFiles(ws.MusicFolder))
-            if (file.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file))
+            if (file.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file) && !Platform.DecodedAudio.IsCache(file)) // a WAV copy is made again where it is needed
                 zip.CreateEntryFromFile(file, $"{Music}/{Path.GetFileName(file)}");
     }
 
