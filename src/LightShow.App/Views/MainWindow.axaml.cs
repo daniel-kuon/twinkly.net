@@ -15,6 +15,11 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (_left || e.Cancel || DataContext is not ShellViewModel shell) return;
+        if (!shell.CanClose(Close)) // unsaved changes: the shell asks, and closes on a yes
+        {
+            e.Cancel = true;
+            return;
+        }
         var leave = shell.ShutdownAsync();
         if (leave.IsCompleted) return;
 

@@ -12,6 +12,6 @@ public class PageViewModel(string title) : ObservableObject
     public virtual void Entered() { }
 
     /// <summary>The user moved to another screen: stop what must not go on unseen (output to the lights).
-    /// The shell does not wait for the task, so it must never fault.</summary>
+    /// The shell enters the next screen when the task is done; it should not fault.</summary>
     public virtual Task LeaveAsync() => Task.CompletedTask;
 }

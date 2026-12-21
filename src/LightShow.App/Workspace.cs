@@ -79,10 +79,41 @@ public sealed class Workspace
     public void DeleteStopsDraft(string id) => File.Delete(StopsPath(id, draft: true));
 
     /// <summary>Names of the saved shows, sorted.</summary>
-    public IReadOnlyList<string> ShowNames() => Names(ShowsFolder, ShowSuffix);
+    public IReadOnlyList<string> ShowNames() => [.. Names(ShowsFolder, ShowSuffix).Where(n => !n.StartsWith('.'))]; // not the autosave
     public Show LoadShow(string name) => ShowStore.Load(ShowPath(name));
     public void SaveShow(string name, Show show) => ShowStore.Save(show, ShowPath(name));
     public void DeleteShow(string name) => File.Delete(ShowPath(name));
+
+    // The open show as of its last change (shows/.autosave.show.json) and, beside it, the name it had.
+    private string AutosavePath => Path.Combine(ShowsFolder, ".autosave" + ShowSuffix);
+    private string AutosaveNamePath => Path.Combine(ShowsFolder, ".autosave.name");
+
+    public void SaveAutosave(string name, Show show)
+    {
+        ShowStore.Save(show, AutosavePath);
+        AtomicFile.WriteAllText(AutosaveNamePath, name);
+    }
+
+    /// <summary>The name of the show an autosave is there for, or null.</summary>
+    public string? AutosaveName()
+    {
+        try { return File.Exists(AutosavePath) ? File.Exists(AutosaveNamePath) ? File.ReadAllText(AutosaveNamePath) : "Show 1" : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <exception cref="InvalidDataException">The file is not a show this release can read.</exception>
+    public Show LoadAutosave() => ShowStore.Load(AutosavePath);
+
+    /// <summary>Never throws: a leftover autosave is only offered again.</summary>
+    public void DeleteAutosave()
+    {
+        try
+        {
+            File.Delete(AutosavePath);
+            File.Delete(AutosaveNamePath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
 
     /// <summary>The saved settings, or defaults if none were saved yet.</summary>
     /// <exception cref="InvalidDataException">The file is damaged or was saved by a newer release.</exception>
@@ -113,10 +144,18 @@ public sealed class Workspace
     private static IReadOnlyList<string> Names(string folder, string suffix) =>
         [.. Directory.EnumerateFiles(folder, "*" + suffix).Select(f => Path.GetFileName(f)[..^suffix.Length]).Order(StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>Ids and names become file names, so one that is not a plain file name (empty, "..", with a path
-    /// separator or another character files cannot have) is refused instead of writing outside its folder.</summary>
+    private static readonly HashSet<string> Reserved = new(
+        ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether a name can be a file name here and on every other platform a workspace may be carried to:
+    /// not empty or "..", no path separator or other character files cannot have, no leading dot (the app's own
+    /// files), and none of the device names Windows reserves (CON, NUL, COM1, …, also with an extension).</summary>
+    public static bool IsFileName(string name) =>
+        name.Trim('.', ' ').Length > 0 && !name.StartsWith('.') && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && name.IndexOfAny(['/', '\\', ':']) < 0
+        && !Reserved.Contains(name.Split('.')[0].Trim());
+
+    /// <summary>Ids and names become file names, so one that is not a plain file name (<see cref="IsFileName"/>) is
+    /// refused instead of writing outside its folder.</summary>
     private static string FileName(string name) =>
-        name.Length == 0 || name.Trim('.', ' ').Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.IndexOfAny(['/', '\\']) >= 0
-            ? throw new ArgumentException($"'{name}' cannot be used as a file name.", nameof(name))
-            : name;
+        IsFileName(name) ? name : throw new ArgumentException($"'{name}' cannot be used as a file name.", nameof(name));
 }

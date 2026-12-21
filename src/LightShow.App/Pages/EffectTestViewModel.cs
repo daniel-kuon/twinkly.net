@@ -8,11 +8,16 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-public sealed partial class SceneViewModel(Scene scene) : ObservableObject
+/// <param name="changed">Called after the scene was renamed.</param>
+public sealed partial class SceneViewModel(Scene scene, Action? changed = null) : ObservableObject
 {
     public Scene Scene => scene;
     [ObservableProperty] public partial string Name { get; set; } = scene.Name;
-    partial void OnNameChanged(string value) => scene.Name = value ?? "";
+    partial void OnNameChanged(string value)
+    {
+        scene.Name = value ?? "";
+        changed?.Invoke();
+    }
 }
 
 /// <summary>The effect editor: a show's scenes, each a stack of layers (effect, parameters, masks, blending), played or
@@ -47,7 +52,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
         _output = _active = output;
         _time = time;
         _post = post;
-        _ctx = new EditorContext(settings, Edit) { MasksChanged = Validate };
+        _ctx = new EditorContext(settings, change =>
+        {
+            Edit(change);
+            _document.Touch();
+        }) { MasksChanged = Validate };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -209,13 +218,14 @@ public sealed partial class EffectTestViewModel : PageViewModel
 
     // ----- show and scenes -----
 
+    /// <summary>Asks first if the open show has unsaved changes (<see cref="ShowDocument.ConfirmText"/>).</summary>
     [RelayCommand]
-    private async Task NewShow()
+    private Task NewShow() => _document.Discarding("Start a new show anyway?", async () =>
     {
         await Stop();
         _document.New(); // comes back through SetShow
         Seed();
-    }
+    });
 
     /// <summary>Gives a show that is still empty one layer to start with.</summary>
     private void Seed()
@@ -225,10 +235,10 @@ public sealed partial class EffectTestViewModel : PageViewModel
         RebuildLayers();
     }
 
+    /// <summary>Asks first if the open show has unsaved changes.</summary>
     [RelayCommand]
-    private async Task LoadShow()
+    private Task LoadShow() => SelectedShowName is not { } name ? Task.CompletedTask : _document.Discarding($"Open '{name}' anyway?", async () =>
     {
-        if (SelectedShowName is not { } name) return;
         await Stop();
         try
         {
@@ -236,10 +246,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
             Status = $"Opened '{name}'.";
         }
         catch (Exception e) { Status = e.Message; }
-    }
+    });
 
+    /// <summary>Asks first if that would replace another saved show.</summary>
     [RelayCommand]
-    private void SaveShow()
+    private Task SaveShow() => _document.Overwriting(() =>
     {
         try
         {
@@ -248,7 +259,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
             Status = $"Saved '{ShowName.Trim()}'.";
         }
         catch (Exception e) { Status = e.Message; }
-    }
+        return Task.CompletedTask;
+    });
 
     partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
 
@@ -262,7 +274,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         ShowName = _document.Name;
         if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
         Scenes.Clear();
-        foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene));
+        foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene, _document.Touch));
         Groups.Clear();
         foreach (var group in show.Groups) Groups.Add(group);
         SelectedGroup = Groups.FirstOrDefault(g => g == selectedGroup) ?? Groups.FirstOrDefault();
@@ -276,8 +288,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         var scene = new Scene { Name = $"Scene {Scenes.Count + 1}" };
         _show.Scenes.Add(scene);
-        Scenes.Add(new SceneViewModel(scene));
+        Scenes.Add(new SceneViewModel(scene, _document.Touch));
         SelectedScene = Scenes[^1];
+        _document.Touch();
     }
 
     [RelayCommand]
@@ -288,6 +301,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         SelectedScene = Scenes[at == 0 ? 1 : at - 1]; // first, so a scene that plays is replaced before it goes
         _show.Scenes.Remove(scene.Scene);
         Scenes.Remove(scene);
+        _document.Touch();
         Validate();
     }
 
@@ -355,6 +369,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (SelectedScene is not { } scene || SelectedEffect is not { } info) return;
         var layer = new Layer { Content = info.Create() };
         Edit(() => scene.Scene.Layers.Add(layer));
+        _document.Touch();
         Layers.Add(new LayerViewModel(layer, _ctx));
         SelectedLayer = Layers[^1];
         Validate();
@@ -366,6 +381,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
         int at = Layers.IndexOf(layer);
         Edit(() => scene.Scene.Layers.Remove(layer.Layer));
+        _document.Touch();
         Layers.RemoveAt(at);
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Min(at, Layers.Count - 1)];
         Validate();
@@ -384,6 +400,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         (layer.Priority, other.Priority) = (other.Priority, layer.Priority);
         Layers.Move(at, to);
         SelectedLayer = layer;
+        _document.Touch();
     }
 
     // ----- output -----
@@ -397,7 +414,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         try
         {
             if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             if (_loadedId != choice.Id) // picked while the last run played; otherwise it was read when it was picked
             {
                 SetInstallation(_workspace.LoadInstallation(choice.Id));
@@ -419,7 +436,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
                 _unwatchView = Watch(view);
                 Edit(() => _view = view);
             }
-            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: Title);
             if (!IsPlaying) // stopped or left while connecting
             {
                 await _active.StopAsync();

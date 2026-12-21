@@ -41,7 +41,17 @@
     <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
                TextWrapping="Wrap" Margin="12,8" Foreground="OrangeRed" />
 
-    <ContentControl Content="{Binding CurrentPage}" Margin="16">
+    <Border DockPanel.Dock="Top" Background="#40FFA000" Padding="8" Margin="12,8"
+            IsVisible="{Binding Document.ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="{Binding Document.ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" />
+        <Button Content="Yes" Command="{Binding Document.ConfirmCommand}" />
+        <Button Content="No" Command="{Binding Document.DismissCommand}" />
+      </StackPanel>
+    </Border>
+
+    <!-- Not usable while the screen before is still switching its lights off, or while a question is open. -->
+    <ContentControl Content="{Binding CurrentPage}" Margin="16" IsEnabled="{Binding CanInteract}">
       <ContentControl.DataTemplates>
         <!-- Order matters: the first template whose type fits is used, so the PageViewModel placeholder (which fits
              every screen) must stay last. -->

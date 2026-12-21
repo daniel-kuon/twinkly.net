@@ -474,17 +474,18 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     // ----- show, timelines -----
 
+    /// <summary>Asks first if the open show has unsaved changes (<see cref="ShowDocument.ConfirmText"/>).</summary>
     [RelayCommand]
-    private async Task NewShow()
+    private Task NewShow() => _document.Discarding("Start a new show anyway?", async () =>
     {
         await Stop();
         _document.New(); // comes back through SetShow
-    }
+    });
 
+    /// <summary>Asks first if the open show has unsaved changes.</summary>
     [RelayCommand]
-    private async Task LoadShow()
+    private Task LoadShow() => SelectedShowName is not { } name ? Task.CompletedTask : _document.Discarding($"Open '{name}' anyway?", async () =>
     {
-        if (SelectedShowName is not { } name) return;
         await Stop();
         try
         {
@@ -492,10 +493,11 @@ public sealed partial class TimelineViewModel : PageViewModel
             _document.Open(name); // comes back through SetShow, which may have more to say, e.g. about the timeline's music
         }
         catch (Exception e) { Status = e.Message; }
-    }
+    });
 
+    /// <summary>Asks first if that would replace another saved show.</summary>
     [RelayCommand]
-    private void SaveShow()
+    private Task SaveShow() => _document.Overwriting(() =>
     {
         try
         {
@@ -504,7 +506,8 @@ public sealed partial class TimelineViewModel : PageViewModel
             Status = $"Saved '{ShowName.Trim()}'.";
         }
         catch (Exception e) { Status = e.Message; }
-    }
+        return Task.CompletedTask;
+    });
 
     partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
 
@@ -1170,6 +1173,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         _operation++;
         try { change(); }
         finally { _operation--; }
+        if (_operation == 0 && !_restoring) _document.Touch();
     }
 
     private void ForgetUndo()
@@ -1219,6 +1223,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             _restoring = false;
         }
         _lastStep = null;
+        _document.Touch();
         (CanUndo, CanRedo) = (_undo.Count > 0, _redo.Count > 0);
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
@@ -1244,7 +1249,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         try
         {
             if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
             SetInstallation(inst);
             Status = "Connecting…";
@@ -1262,7 +1267,7 @@ public sealed partial class TimelineViewModel : PageViewModel
                 _unwatchView = Watch(_active);
                 Edit(() => _view = _active);
             }
-            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: Title);
             if (!IsOutputOn || Current is not { } current) // stopped or left while connecting
             {
                 IsOutputOn = false;
