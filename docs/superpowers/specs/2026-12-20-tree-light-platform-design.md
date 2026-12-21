@@ -452,6 +452,31 @@ movie that is already saved in that exact version.
 - Since the controller cannot export movies, every movie LightShow uploads is
   saved to the backup store first (same hash dedup), so it can be restored.
 
+## Additions, round 4 (2026-12-21, user request): filling scan gaps
+
+### Fill gaps (automatic)
+- After a scan, LEDs without a measured position (Interpolated / Uncertain without
+  observations) are lit ONE AT A TIME at full brightness while the camera watches.
+  With a single LED lit there is no code to decode, so merging/reflection/bit errors
+  cannot assign a wrong id; the brightest compact blob in a dark-vs-lit difference is
+  taken, ambiguous results (two similar blobs, nothing found) are left for manual
+  placement.
+- Anchors: between flashes, a few already-measured LEDs spread over the image are
+  flashed (or the all-known frame) to check the camera has not moved; a 2D similarity
+  (wall) or PnP pose (tree, using known 3D positions + calibration) corrects small
+  moves; a large move stops the pass with a message.
+- Wall mode: the found pixel maps directly to a position (same mapping as Solve2D).
+  Tree mode: per stop, the gap pass adds observations for the missing LEDs to that
+  stop (pose from the known LEDs); an LED seen in ≥ 2 stops is triangulated, an LED
+  seen in one stop is placed on its camera ray at the depth interpolated from its
+  chain neighbours (status Uncertain).
+### Click to place (manual)
+- On the Correct page: select an unplaced LED → it blinks on the real string while the
+  live camera view is shown (or a frozen frame with the LED lit); the user clicks on the
+  LED in the image. Wall: the click is the position. Tree: click it from two camera
+  positions (triangulate), or once (depth from chain neighbours, Uncertain). Placed LEDs
+  become Manual; undoable.
+
 ## Persistence
 
 JSON (System.Text.Json, polymorphic effect types):
