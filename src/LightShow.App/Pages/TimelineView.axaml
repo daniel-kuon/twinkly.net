@@ -20,6 +20,7 @@
     <!-- A text box that has the focus keeps Ctrl+Z for its own text. -->
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
     <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+    <KeyBinding Gesture="Escape" Command="{Binding ClearLoopRangeCommand}" />
   </UserControl.KeyBindings>
   <!-- ponytail: three fixed columns, made for a desktop window, like the effect editor. -->
   <DockPanel>
@@ -123,15 +124,9 @@
           <TextBlock Text="{Binding TimeText}" VerticalAlignment="Center" Margin="0,0,12,6" />
           <c:MusicVolumeView DataContext="{Binding MusicPlayer}" Margin="0,0,12,6" />
           <CheckBox Content="Snap to beats" IsChecked="{Binding SnapToBeats}" Margin="0,0,12,6" />
-          <ComboBox ItemsSource="{Binding Effects}" SelectedItem="{Binding SelectedEffect}" Width="190" Margin="0,0,6,6">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="fx:EffectInfo">
-                <TextBlock>
-                  <Run Text="{Binding DisplayName}" /><Run Text="  (" /><Run Text="{Binding Family}" /><Run Text=")" />
-                </TextBlock>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
+          <CheckBox Content="Loop selection" IsChecked="{Binding LoopSelection}" Margin="0,0,6,6"
+                    ToolTip.Tip="Draw a stretch in the lanes with the right mouse button: Play then repeats only that stretch." />
+          <TextBlock Text="{Binding LoopText}" IsVisible="{Binding HasLoopRange}" VerticalAlignment="Center" Opacity="0.7" Margin="0,0,12,6" />
           <Button Content="Add clip" Command="{Binding AddClipCommand}" Margin="0,0,6,6" />
           <Button Content="Remove clips" Command="{Binding RemoveClipsCommand}" Margin="0,0,12,6" />
           <Button Content="Add track" Command="{Binding AddTrackCommand}" Margin="0,0,6,6" />
@@ -140,11 +135,17 @@
           <Button Content="Redo" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" Margin="0,0,6,6" />
         </WrapPanel>
         <TextBlock DockPanel.Dock="Top" Classes="hint" Margin="0,0,0,4"
-                   Text="Top band: move the playhead. Drag a clip to move it, its edges to resize; Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms." />
+                   Text="Top band: move the playhead. Drag a clip to move it, its edges to resize; Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. Drag an effect from the list below onto a track to make a clip. Right-drag draws a stretch to loop; right-click or Esc clears it." />
         <ScrollViewer DockPanel.Dock="Top" MaxHeight="300" HorizontalScrollBarVisibility="Disabled">
           <c:TimelineLanes Timeline="{Binding}" />
         </ScrollViewer>
-        <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216" Margin="0,8,0,0" />
+        <Grid ColumnDefinitions="280,8,*" Margin="0,8,0,0">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Bottom" Classes="hint" Text="Drag onto a track, or double-click to add at the playhead." />
+            <p:EffectLibraryView DataContext="{Binding Library}" AllowDrag="True" />
+          </DockPanel>
+          <c:PointCloudView Grid.Column="2" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216" />
+        </Grid>
       </DockPanel>
 
       <!-- The selected track and clip -->
@@ -153,7 +154,7 @@
           <StackPanel Spacing="6" IsVisible="{Binding SelectedTrack, Converter={x:Static ObjectConverters.IsNotNull}}">
             <TextBlock Classes="h" Text="Track" Margin="0" />
             <TextBox Text="{Binding SelectedTrack.Name}" PlaceholderText="Track name" />
-            <TextBlock Classes="hint" Text="Blend, priority, opacity and masks below belong to the track and apply to all its clips." />
+            <TextBlock Classes="hint" Text="Blend, priority, opacity, white light and masks below belong to the track and apply to all its clips." />
           </StackPanel>
 
           <StackPanel Spacing="6" IsVisible="{Binding SelectedClip, Converter={x:Static ObjectConverters.IsNotNull}}">

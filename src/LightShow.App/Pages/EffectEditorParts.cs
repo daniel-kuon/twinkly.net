@@ -453,7 +453,7 @@ public sealed partial class LayerViewModel : ObservableObject
         _ctx = ctx;
         var effect = layer.Content;
         Title = Names.GetValueOrDefault(effect.GetType(), effect is GroupInstanceEffect ? "Group copy" : effect.GetType().Name);
-        (Priority, Blend, Opacity, Enabled) = (layer.Priority, layer.Blend, Math.Round(layer.Opacity, 3), layer.Enabled);
+        (Priority, Blend, Opacity, Enabled, WhiteLight) = (layer.Priority, layer.Blend, Math.Round(layer.Opacity, 3), layer.Enabled, layer.WhiteLight);
         if (effect is ColorEffect color) (Red, Green, Blue) = (Math.Round(color.Color.R, 3), Math.Round(color.Color.G, 3), Math.Round(color.Color.B, 3));
         if (effect is PaletteEffect palette)
         {
@@ -470,7 +470,7 @@ public sealed partial class LayerViewModel : ObservableObject
                 (CenterFields[i].Value, CenterFields[i].Unit) = (ctx.ToDisplay(_center[i], CoordinateUnit.Percent, Dim.X + i), ctx.UnitLabel(CoordinateUnit.Percent, Dim.X + i));
         }
         if (effect is ExpressionEffect expression)
-            (Mode, Channel1, Channel2, Channel3) = (expression.Mode, expression.Channel1, expression.Channel2, expression.Channel3);
+            (Mode, Base, Channel1, Channel2, Channel3) = (expression.Mode, expression.Base ?? "", expression.Channel1, expression.Channel2, expression.Channel3);
         foreach (var mask in Flatten(layer.Mask)) Masks.Add(new MaskItemViewModel(mask, ctx, MasksChanged));
         _loading = false;
         BuildParams();
@@ -495,6 +495,9 @@ public sealed partial class LayerViewModel : ObservableObject
     partial void OnBlendChanged(BlendMode value) => Set(() => Layer.Blend = value);
     partial void OnOpacityChanged(double value) => Set(() => Layer.Opacity = (float)Math.Clamp(value, 0, 1));
     partial void OnEnabledChanged(bool value) => Set(() => Layer.Enabled = value);
+    /// <summary>White light instead of colors: every LED keeps its brightness, and devices with white LEDs use those.</summary>
+    [ObservableProperty] public partial bool WhiteLight { get; set; }
+    partial void OnWhiteLightChanged(bool value) => Set(() => Layer.WhiteLight = value);
 
     public ObservableCollection<ParamViewModel> Params { get; } = [];
 
@@ -596,6 +599,10 @@ public sealed partial class LayerViewModel : ObservableObject
 
     public bool IsExpression => Layer.Content is ExpressionEffect;
     [ObservableProperty] public partial ExpressionMode Mode { get; set; }
+    /// <summary>Optional: evaluated first for every LED; the channels read its value as <c>b</c>. Empty for none.</summary>
+    [ObservableProperty] public partial string Base { get; set; } = "";
+    public string? BaseError => (Layer.Content as ExpressionEffect)?.BaseError;
+    partial void OnBaseChanged(string value) => SetChannel(e => e.Base = value, nameof(BaseError));
     [ObservableProperty] public partial string Channel1 { get; set; } = "";
     [ObservableProperty] public partial string Channel2 { get; set; } = "";
     [ObservableProperty] public partial string Channel3 { get; set; } = "";

@@ -33,6 +33,8 @@
       <TextBlock DockPanel.Dock="Left" Text="Opacity" VerticalAlignment="Center" Width="60" />
       <Slider Minimum="0" Maximum="1" Value="{Binding Opacity}" />
     </DockPanel>
+    <CheckBox Content="White light instead of colors" IsChecked="{Binding WhiteLight}"
+              ToolTip.Tip="Every LED keeps its brightness but loses its color. Strings with white LEDs light those; others mix an even white." />
 
     <StackPanel IsVisible="{Binding HasColor}" Spacing="2">
       <DockPanel>
@@ -81,6 +83,9 @@
         <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" Width="110" />
       </StackPanel>
       <TextBlock Classes="hint" Text="Use x y z (0..1), r, a (angle), h (height), i (LED number), t (seconds), bass, mid, treble, level, beat." />
+      <TextBox Text="{Binding Base}" FontFamily="Consolas,monospace" PlaceholderText="Base (optional), e.g. frac(h - t)" />
+      <TextBlock Classes="error" Text="{Binding BaseError}" IsVisible="{Binding BaseError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="hint" Text="The base is worked out first for every LED; the three channels below read its value as b, e.g. b, b, frac(b + 0.33)." />
       <TextBox Text="{Binding Channel1}" FontFamily="Consolas,monospace" />
       <TextBlock Classes="error" Text="{Binding Error1}" IsVisible="{Binding Error1, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <TextBox Text="{Binding Channel2}" FontFamily="Consolas,monospace" />

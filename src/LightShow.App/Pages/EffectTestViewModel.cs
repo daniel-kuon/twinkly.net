@@ -64,6 +64,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
             OnPropertyChanged(nameof(DisplayUnit));
             RebuildLayers();
         };
+        Library = new EffectLibraryViewModel(info => SelectedEffect = info, info =>
+        {
+            SelectedEffect = info;
+            AddLayer();
+        });
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();
@@ -94,6 +99,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <summary>The effect <see cref="AddLayerCommand"/> adds.</summary>
     public IReadOnlyList<EffectInfo> Effects => EffectRegistry.All;
     [ObservableProperty] public partial EffectInfo SelectedEffect { get; set; }
+    partial void OnSelectedEffectChanged(EffectInfo value) => Library.Show(value);
+    /// <summary>The effect list: picking sets <see cref="SelectedEffect"/>, a double click adds it as a layer.</summary>
+    public EffectLibraryViewModel Library { get; }
 
     public ObservableCollection<GroupDefinition> Groups { get; } = [];
     [ObservableProperty] public partial GroupDefinition? SelectedGroup { get; set; }

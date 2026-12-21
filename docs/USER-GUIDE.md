@@ -255,13 +255,21 @@ and masks. The open show is shared with the Timeline screen.
   **No**), and so does saving under the name of another saved show. Every change is also kept in an autosave: if
   the app closes without a save, the next start offers to restore it.
 - **Scenes**: **Add scene**, rename, **Remove**.
-- **Layers (bottom first)**: choose an effect from the list (Chase, Twinkle, Sparkle, Fire, Spiral, Sphere,
-  Expression, …) and **Add as layer**. The tick box switches a layer off without removing it. **Up** / **Down** reorder.
+- **Layers (bottom first)**: the tick box switches a layer off without removing it. **Up** / **Down** reorder,
+  **Remove** deletes.
+- **Effects** (second column): every effect, grouped by family (Math, Random, Shape, Classic, Music, Expression,
+  Modifier), each with a one-line description and a small live demo. The demo plays the effect on a made-up sheet
+  of LEDs bent into half a circle; music effects hear a steady made-up beat, and modifiers are shown working on a
+  simple effect below them. Type in **Search effects** to narrow the list (name, family or description). Pick one
+  and press **Add as layer**, or double-click it.
 
 ### The selected layer
 
 - **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades the layer.
 - **Priority**: higher draws on top; equal priorities go by list order.
+- **White light instead of colors**: every LED keeps the brightness the effect gives it but loses its color.
+  Strings with white LEDs (RGBW, AWW) then light those; plain RGB strings mix an even white. Brightness is the
+  perceived one, so a pure blue comes out much dimmer than a pure green.
 - **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
 - Each parameter is one of:
   - **Constant**: slider and number box (the box takes values outside the slider's range).
@@ -271,6 +279,9 @@ and masks. The open show is shared with the Timeline screen.
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
 - **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
   `t` (seconds), `bass mid treble level beat`. A broken formula is shown in red and renders as 0.
+  The optional **Base** formula (the box above the three channels) is worked out first for every LED; the channels
+  read its value as `b`. That gives all channels the same pattern (`b`, `b`, `b`) or a shifted one
+  (`b`, `frac(b + 0.33)`, `frac(b + 0.66)`) without writing it three times. Without a base, `b` is 0.
 
 ### Masks
 
@@ -310,7 +321,7 @@ sits at its "silence" value. Hear them on the Timeline or Music screen.
 ## 8. Timeline
 
 Arranges clips over time, against a song if the timeline has one. Layout: left = show, timeline, scenes, groups,
-output; middle = lanes and 3D view; right = the selected track and clip.
+output; middle = lanes, below them the effect list and the 3D view; right = the selected track and clip.
 
 - **Timeline**: **Add** makes another one; **Length** in seconds (grows when a clip is put past the end).
 - **Music…** picks the timeline's song (mp3, wav, flac, ogg, m4a, aac, mp4 – see Music): waveform and beats appear behind the lanes and the
@@ -318,17 +329,23 @@ output; middle = lanes and 3D view; right = the selected track and clip.
 - **Volume** beside the time: how loud the song plays while you work. The same setting as on the Music screen.
 - Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
   Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms.
-- **Add clip** places the chosen effect at the playhead on the selected track, 2 s long. **Remove clips**,
-  **Add track**, **Remove track**.
+- **Effect list** (below the lanes, the same list as on the Effects screen): **drag** an effect onto a track to
+  make a clip where you drop it, 4 s long (start and end snap to beats if snapping is on). Double-click an effect,
+  or pick it and press **Add clip**, to place it at the playhead on the selected track, 2 s long.
+  **Remove clips**, **Add track**, **Remove track**.
+- **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to
+  beats like clips do). While **Loop selection** is ticked, **Play** repeats only that stretch, on the lights, in
+  the 3D view and in the music. A right click without dragging, or **Esc**, clears it. The selection is not part
+  of the show: it is not saved and not undone.
 - **Snap to beats**: clip starts and ends go to the nearest beat. Without music nothing snaps.
-- Right panel: the **track** carries blend, priority, opacity and masks for all its clips; the **clip** has start,
+- Right panel: the **track** carries blend, priority, opacity, white light and masks for all its clips; the **clip** has start,
   length, fade in, fade out and the effect's parameters. Keyframe times count from the clip's start.
 - **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
   layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
 - **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups. A text box that has the
   focus keeps Ctrl+Z for its own text.
 - **Play** / pause, **Stop (lights off)**. While paused the lights hold the playhead's frame and follow it when
-  dragged. Playback stops at the end.
+  dragged. Playback stops at the end (or starts over at the start of the loop selection).
 - **Save** the show (left column); the timeline is part of it.
 
 ### Groups and linked copies

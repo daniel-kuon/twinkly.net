@@ -106,6 +106,46 @@ public sealed class ShowDocumentTests : IDisposable
     }
 
     [Fact]
+    public void The_effect_list_white_light_a_base_expression_and_a_dropped_clip_are_edits_and_the_loop_selection_is_not()
+    {
+        void Clean()
+        {
+            _effects.SaveShowCommand.Execute(null);
+            Assert.False(_doc.IsDirty);
+        }
+        _effects.ShowName = "Kept";
+        Clean();
+
+        _timeline.SetLoopRange(1, 3);
+        _timeline.LoopSelection = false;
+        _timeline.ClearLoopRangeCommand.Execute(null);
+        _effects.Library.Search = "fire";
+        _effects.Library.Selected = _effects.Library.Items[0];
+        Assert.False(_doc.IsDirty);
+
+        _effects.Library.Activate(_effects.Library.Items[0]); // a double click: a new layer
+        Assert.True(_doc.IsDirty);
+        Clean();
+
+        _effects.SelectedLayer!.WhiteLight = true;
+        Assert.True(_doc.IsDirty);
+        Clean();
+
+        _effects.SelectedEffect = _effects.Effects.First(e => e.TypeName == "expression");
+        _effects.AddLayerCommand.Execute(null);
+        Clean();
+        _effects.SelectedLayer!.Base = "h";
+        Assert.True(_doc.IsDirty);
+        Clean();
+
+        _timeline.DropEffect(_timeline.Effects[0], 2, 0);
+        Assert.True(_doc.IsDirty);
+        Clean();
+        _timeline.Editor!.WhiteLight = true; // the track's
+        Assert.True(_doc.IsDirty);
+    }
+
+    [Fact]
     public async Task A_burst_of_changes_is_one_autosave_a_second_later_and_closing_or_a_question_writes_at_once()
     {
         _effects.ShowName = "Party";

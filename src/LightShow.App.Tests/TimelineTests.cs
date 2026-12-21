@@ -730,6 +730,243 @@ public sealed class TimelineTests : IDisposable
         window.Close();
     }
 
+    [Fact]
+    public void An_effect_dropped_on_the_lanes_becomes_a_clip_there_and_is_one_undo_step()
+    {
+        _vm.AddTrackCommand.Execute(null);
+        var sparkle = _vm.Effects.First(e => e.TypeName == "sparkle");
+        _vm.DropEffect(sparkle, 3.25, 1);
+
+        var clip = _vm.Clips.Single();
+        Assert.Equal((3.25, TimelineViewModel.DroppedClipSeconds, 1), (clip.Clip.Start, clip.Clip.Duration, clip.TrackIndex));
+        Assert.IsType<Sparkle>(clip.Clip.Content);
+        Assert.Same(clip.Clip, _vm.Current!.Tracks[1].Clips.Single());
+        Assert.Same(clip, _vm.SelectedClip);
+
+        _vm.DropEffect(sparkle, 28, 99); // beyond the last track and the end: the last track, and the timeline grows
+        Assert.Equal(2, _vm.Current.Tracks[1].Clips.Count);
+        Assert.Equal(32, _vm.Length);
+
+        _vm.UndoCommand.Execute(null);
+        Assert.Same(_vm.Clips.Single().Clip, _vm.Current!.Tracks[1].Clips.Single());
+        _vm.UndoCommand.Execute(null);
+        Assert.Empty(_vm.Clips);
+        Assert.True(_vm.CanUndo); // the track that was added before is still there to take back
+        Assert.Equal(2, _vm.Tracks.Count);
+    }
+
+    [Fact]
+    public async Task A_dropped_clip_snaps_to_the_beat_and_the_effect_list_filters_picks_and_adds()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        Assert.NotNull(_vm.Music);
+        _vm.DropEffect(_vm.Effects.First(e => e.TypeName == "solid"), 1.3, 0);
+        double start = _vm.Clips.Single().Clip.Start;
+        Assert.Equal(TimelineViewModel.NearestBeat(1.3, _vm.Music!.Beats), start);
+        Assert.Equal(_vm.Snap(start + 4) - start, _vm.Clips.Single().Clip.Duration, 6);
+
+        var library = _vm.Library;
+        Assert.Equal(_vm.Effects.Count, library.Items.Count);
+        Assert.Equal(_vm.Effects.Select(e => e.Family).Distinct(), library.Items.Select(i => i.FamilyHeader).OfType<string>());
+        Assert.Equal("chase", library.Selected!.Info.TypeName); // what the screen starts with
+
+        library.Search = "  FLAKES ";
+        Assert.Equal("snowfall", library.Items.Single().Info.TypeName);
+        Assert.Equal("Classic", library.Items[0].FamilyHeader);
+        Assert.Null(library.Selected);
+        Assert.Equal("chase", _vm.SelectedEffect.TypeName); // hidden by the search, still what Add clip adds
+
+        library.Selected = library.Items[0];
+        Assert.Equal("snowfall", _vm.SelectedEffect.TypeName);
+        library.Search = "";
+        Assert.Equal("snowfall", library.Selected!.Info.TypeName);
+
+        _vm.SnapToBeats = false;
+        _vm.SeekCommand.Execute(6.0);
+        library.Activate(library.Items.First(i => i.Info.TypeName == "fire")); // a double click
+        Assert.Equal("fire", _vm.SelectedEffect.TypeName);
+        Assert.IsType<Fire>(_vm.SelectedClip!.Clip.Content);
+        Assert.Equal(6, _vm.SelectedClip.Clip.Start);
+    }
+
+    [Fact]
+    public async Task The_loop_selection_is_set_and_cleared_and_playback_starts_over_at_its_start()
+    {
+        Assert.Null(_vm.LoopRange);
+        _vm.SetLoopRange(2.5, 0.5); // drawn right to left
+        Assert.Equal((0.5, 2.5), _vm.LoopRange);
+        Assert.True(_vm.HasLoopRange);
+        _vm.SetLoopRange(2, 2.01); // too short to play
+        Assert.Null(_vm.LoopRange);
+        _vm.SetLoopRange(-5, 500); // kept inside the timeline
+        Assert.Equal((0.0, 30.0), _vm.LoopRange);
+        _vm.ClearLoopRangeCommand.Execute(null);
+        Assert.Null(_vm.LoopRange);
+        Assert.False(_vm.CanUndo); // the selection is no edit of the show
+
+        Solid(1); // lit from 1 to 3 s
+
+        _vm.SetLoopRange(0.5, 1.5);
+        _vm.SeekCommand.Execute(10.0);
+        await _vm.PlayPauseCommand.ExecuteAsync(null); // from outside the selection: starts at its start
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        Assert.Equal(0.5, _vm.Position);
+        Assert.Equal(0, await Step()); // 0.75 s: dark
+        Assert.Equal(1, await Step(), 3); // 1 s: lit
+        _vm.Tick();
+        Assert.Equal(1, _vm.Position);
+        await Step();
+        await Step(); // 1.5 s: the end of the selection
+        _vm.Tick();
+        Assert.Equal(0.5, _vm.Position);
+        Assert.True(_vm.IsPlaying);
+        Assert.True(_vm.IsOutputOn);
+        Assert.Equal(0, await Step()); // 0.75 s again: the lights went back too
+        Assert.Equal(1, await Step(), 3);
+
+        // Switched off, playback runs on past the end of the selection.
+        _vm.LoopSelection = false;
+        await Step();
+        await Step();
+        await Step();
+        _vm.Tick();
+        Assert.Equal(1.75, _vm.Position);
+
+        // Another timeline: the selection was drawn on this one.
+        _vm.AddTimelineCommand.Execute(null);
+        Assert.Null(_vm.LoopRange);
+    }
+
+    [Fact]
+    public async Task With_music_the_loop_selection_snaps_to_beats_and_sends_the_music_back_each_time_round()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        _vm.SetLoopRange(2.1, 4.1);
+        var (from, to) = _vm.LoopRange!.Value;
+        Assert.Equal((TimelineViewModel.NearestBeat(2.1, _vm.Music!.Beats), TimelineViewModel.NearestBeat(4.1, _vm.Music.Beats)), (from, to));
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_player.IsPlaying);
+        Assert.Equal(from, _player.PositionSeconds);
+
+        _player.PositionSeconds = to + 0.02;
+        _vm.Tick();
+        Assert.Equal(from, _player.PositionSeconds);
+        Assert.Equal(from, _vm.Position);
+        Assert.True(_vm.IsPlaying);
+
+        _player.IsPlaying = false; // the song ended inside the selection
+        _vm.Tick();
+        Assert.True(_player.IsPlaying);
+        Assert.Equal(from, _player.PositionSeconds);
+        Assert.True(_vm.IsOutputOn);
+    }
+
+    [Fact]
+    public async Task A_track_shown_as_white_light_loses_its_colors_and_undo_brings_them_back()
+    {
+        Solid(0);
+        _vm.Editor!.ColorHex = "#FF0000";
+        await Start();
+        await At(1);
+        Assert.Equal(new Rgb(1, 0, 0), _vm.Colors![0]);
+
+        _vm.Editor!.WhiteLight = true;
+        Assert.True(_vm.Current!.Tracks[0].WhiteLight);
+        await At(1);
+        Assert.Equal(new Rgb(0.2126f, 0.2126f, 0.2126f), _vm.Colors![0]);
+        _vm.Select(null);
+        Assert.True(_vm.Editor!.WhiteLight); // the track's editor shows it
+
+        _vm.UndoCommand.Execute(null);
+        Assert.False(_vm.Current!.Tracks[0].WhiteLight);
+        await At(1);
+        Assert.Equal(new Rgb(1, 0, 0), _vm.Colors![0]);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void The_right_button_draws_the_loop_selection_and_an_effect_is_dragged_from_the_list_onto_a_track()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Timeline");
+        vm.AddTrackCommand.Execute(null);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var lanes = window.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        Point In(double x, double y) => lanes.TranslatePoint(new Point(x, y), window)!.Value;
+
+        // Right-drag from 2 s to 5 s (60 pixels a second), across the rows.
+        window.MouseDown(In(120, 70), MouseButton.Right);
+        window.MouseMove(In(200, 90));
+        window.MouseMove(In(300, 100));
+        window.MouseUp(In(300, 100), MouseButton.Right);
+        Assert.NotNull(vm.LoopRange);
+        Assert.Equal(2, vm.LoopRange!.Value.From, 3);
+        Assert.Equal(5, vm.LoopRange.Value.To, 3);
+        Assert.Empty(vm.Clips);
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(); // the lanes draw it
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        // Esc clears it (the focus is in the lanes), and so does a right click.
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Assert.Null(vm.LoopRange);
+        window.MouseDown(In(60, 70), MouseButton.Right);
+        window.MouseMove(In(180, 70));
+        window.MouseUp(In(180, 70), MouseButton.Right);
+        Assert.NotNull(vm.LoopRange);
+        window.MouseDown(In(400, 70), MouseButton.Right);
+        window.MouseUp(In(400, 70), MouseButton.Right);
+        Assert.Null(vm.LoopRange);
+
+        // The effect list shows every effect by name with a description and a demo that draws something.
+        var library = window.GetVisualDescendants().OfType<EffectLibraryView>().Single();
+        Assert.True(library.AllowDrag);
+        var demos = library.GetVisualDescendants().OfType<EffectDemoView>().ToList();
+        Assert.NotEmpty(demos);
+        Assert.True(demos.Count < vm.Effects.Count); // only the rows in view exist
+        Assert.All(demos, d => Assert.NotNull(d.Info));
+
+        // Dropped at 4 s on the second track.
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.Create(EffectLibraryViewModel.DragFormat, vm.Effects.First(e => e.TypeName == "fire")));
+        var at = In(240, 56 + 40 + 10);
+        window.DragDrop(at, Avalonia.Input.Raw.RawDragEventType.DragEnter, data, DragDropEffects.Copy);
+        window.DragDrop(at, Avalonia.Input.Raw.RawDragEventType.DragOver, data, DragDropEffects.Copy);
+        window.DragDrop(at, Avalonia.Input.Raw.RawDragEventType.Drop, data, DragDropEffects.Copy);
+        var clip = vm.Clips.Single();
+        Assert.IsType<Fire>(clip.Clip.Content);
+        Assert.Equal(1, clip.TrackIndex);
+        Assert.Equal(4, clip.Clip.Start, 3);
+        Assert.Equal(TimelineViewModel.DroppedClipSeconds, clip.Clip.Duration, 3);
+        vm.UndoCommand.Execute(null);
+        Assert.Empty(vm.Clips);
+        window.Close();
+    }
+
+    [Fact]
+    public void Every_effect_demo_draws_on_its_sheet_and_modifiers_work_on_something_below()
+    {
+        Assert.Equal(EffectDemoView.Columns * EffectDemoView.Rows, EffectDemoView.Geometry.Count);
+        foreach (var info in EffectRegistry.All)
+        {
+            var demo = new EffectDemoView { Info = info };
+            bool lit = false;
+            for (double t = 0; t < 4 && !lit; t += 1 / EffectDemoView.FramesPerSecond)
+                foreach (var c in demo.RenderFrame(t))
+                    lit |= c.R > 0.05f || c.G > 0.05f || c.B > 0.05f;
+            Assert.True(lit, info.DisplayName + " stays dark in its demo");
+        }
+    }
+
     /// <summary>Plays a 6 s timeline of two clips on a real device, to its end. Skipped unless LIGHTSHOW_TWINKLY_IP is set.
     /// Leaves the device off.</summary>
     [Fact]

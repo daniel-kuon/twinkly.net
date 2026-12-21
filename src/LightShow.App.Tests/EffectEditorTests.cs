@@ -458,6 +458,73 @@ public sealed class EffectEditorTests : IDisposable
         Assert.False(vm.IsPlaying);
     }
 
+    [Fact]
+    public async Task A_base_expression_feeds_the_channels_and_its_error_is_shown()
+    {
+        var layer = Add("expression");
+        var effect = (ExpressionEffect)layer.Layer.Content;
+        Assert.Equal("", layer.Base);
+        Assert.Null(layer.BaseError);
+        (layer.Mode, layer.Channel1, layer.Channel2, layer.Channel3) = (ExpressionMode.Rgb, "b", "b / 2", "frac(b + 0.5)");
+
+        await _vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(Rgb.Black with { B = 0.5f }, await Step()); // no base: b is 0
+
+        var errors = new List<string?>();
+        layer.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LayerViewModel.BaseError)) errors.Add(layer.BaseError);
+        };
+        layer.Base = "0.25";
+        Assert.Equal("0.25", effect.Base);
+        Assert.Equal(new Rgb(0.25f, 0.125f, 0.75f), await Step());
+
+        layer.Base = "0.25 +";
+        Assert.EndsWith("at position 6.", layer.BaseError);
+        Assert.Equal("0.25 +", effect.Base); // kept as written
+        Assert.Equal(Rgb.Black with { B = 0.5f }, await Step()); // a broken base counts as 0
+
+        layer.Base = "";
+        Assert.Null(effect.Base);
+        Assert.Equal(3, errors.Count);
+        Assert.Null(errors[^1]);
+
+        // Saved and opened again, the base is still there.
+        layer.Base = "h";
+        _vm.ShowName = "Based";
+        await _vm.SaveShowCommand.ExecuteAsync(null);
+        var saved = _ws.LoadShow("Based").Scenes[0].Layers[^1];
+        Assert.Equal("h", ((ExpressionEffect)saved.Content).Base);
+    }
+
+    [Fact]
+    public async Task A_layer_shown_as_white_light_loses_its_color_on_the_lights()
+    {
+        var layer = Add("solid", Red);
+        await _vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(Red, await Step());
+
+        layer.WhiteLight = true;
+        Assert.True(layer.Layer.WhiteLight);
+        Assert.Equal(new Rgb(0.2126f, 0.2126f, 0.2126f), await Step());
+
+        _vm.ShowName = "White";
+        await _vm.SaveShowCommand.ExecuteAsync(null);
+        Assert.True(_ws.LoadShow("White").Scenes[0].Layers[^1].WhiteLight);
+        Assert.True(new LayerViewModel(layer.Layer, new EditorContext(_settings, a => a())).WhiteLight);
+    }
+
+    [Fact]
+    public void A_double_click_in_the_effect_list_adds_the_effect_as_a_layer()
+    {
+        int layers = _vm.Layers.Count;
+        _vm.Library.Search = "garland";
+        _vm.Library.Activate(_vm.Library.Items.Single());
+        Assert.Equal(layers + 1, _vm.Layers.Count);
+        Assert.IsType<Spiral>(_vm.SelectedLayer!.Layer.Content);
+        Assert.Equal("spiral", _vm.SelectedEffect.TypeName);
+    }
+
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_editor_renders_and_showing_it_changes_no_stored_value()
     {

@@ -12,7 +12,8 @@ namespace LightShow.App.Controls;
 /// track with its clips, and the playhead. Only draws and passes the pointer on; what a drag does (snapping, limits)
 /// is decided by the <see cref="TimelineViewModel"/>.
 /// <para>Top band: click or drag moves the playhead. Clip: click selects (Ctrl adds), drag moves it (also to another
-/// row), dragging an edge resizes. Wheel scrolls in time, Ctrl+wheel zooms.</para></summary>
+/// row), dragging an edge resizes. Wheel scrolls in time, Ctrl+wheel zooms. A drag with the right button draws the loop
+/// selection, a right click clears it. An effect dragged in from the effect list becomes a clip where it is dropped.</para></summary>
 public class TimelineLanes : Control
 {
     public static readonly StyledProperty<TimelineViewModel?> TimelineProperty =
@@ -33,20 +34,39 @@ public class TimelineLanes : Control
     private static readonly IPen Fade = new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(200, 255, 255, 255)));
     private static readonly IPen SelectedPen = new ImmutablePen(Brushes.White, 2);
     private static readonly IPen Playhead = new ImmutablePen(Brushes.White, 2);
+    private static readonly IBrush LoopFill = new ImmutableSolidColorBrush(Color.FromArgb(50, 255, 210, 80));
+    private static readonly IPen LoopEdge = new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(220, 255, 210, 80)));
     private static readonly Cursor Resize = new(StandardCursorType.SizeWestEast);
     private static readonly double[] TickSteps = [0.1, 0.5, 1, 2, 5, 10, 30, 60, 300];
 
-    private enum Drag { None, Seek, Move, Left, Right }
+    private enum Drag { None, Seek, Move, Left, Right, Loop }
 
     private double _offset; // seconds at the left edge
     private Drag _drag;
     private ClipViewModel? _clip;
     private double _grab;   // seconds from the dragged clip's start to where it was taken
+    private Point _pressed; // where the right button went down
+    private bool _drawing;  // the right button has moved far enough to count as a drag
 
     static TimelineLanes()
     {
         ClipToBoundsProperty.OverrideDefaultValue<TimelineLanes>(true);
         FocusableProperty.OverrideDefaultValue<TimelineLanes>(true); // so Ctrl+Z reaches the screen after a click here
+        DragDrop.AllowDropProperty.OverrideDefaultValue<TimelineLanes>(true);
+        DragDrop.DragOverEvent.AddClassHandler<TimelineLanes>((lanes, e) =>
+        {
+            e.DragEffects = lanes.Timeline != null && e.DataTransfer.Contains(EffectLibraryViewModel.DragFormat) && e.GetPosition(lanes).Y >= Header
+                ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        });
+        DragDrop.DropEvent.AddClassHandler<TimelineLanes>((lanes, e) =>
+        {
+            var p = e.GetPosition(lanes);
+            if (lanes.Timeline is not { } vm || p.Y < Header || e.DataTransfer.TryGetValue(EffectLibraryViewModel.DragFormat) is not { } effect) return;
+            vm.DropEffect(effect, lanes.TimeAt(p), (int)((p.Y - Header) / Row));
+            lanes.Focus(); // so Ctrl+Z takes the new clip back
+            e.Handled = true;
+        });
         TimelineProperty.Changed.AddClassHandler<TimelineLanes>((lanes, e) =>
         {
             if (e.OldValue is TimelineViewModel old)
@@ -148,6 +168,14 @@ public class TimelineLanes : Control
                 context.DrawText(Label(clip.Title, Text), new Point(Math.Max(box.X, 0) + 5, box.Y + 3));
         }
 
+        if (vm.LoopRange is { } loop)
+        {
+            double from = Math.Round(X(loop.From)) + 0.5, to = Math.Round(X(loop.To)) + 0.5;
+            context.FillRectangle(LoopFill, new Rect(from, 0, to - from, h));
+            context.DrawLine(LoopEdge, new Point(from, 0), new Point(from, h));
+            context.DrawLine(LoopEdge, new Point(to, 0), new Point(to, h));
+        }
+
         if (X(vm.Length) < w) context.FillRectangle(Beyond, new Rect(Math.Max(0, X(vm.Length)), 0, w, h));
         double head = X(vm.Position);
         context.DrawLine(Playhead, new Point(head, 0), new Point(head, h));
@@ -181,6 +209,11 @@ public class TimelineLanes : Control
         var p = e.GetPosition(this);
         e.Pointer.Capture(this);
         Focus();
+        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
+        {
+            (_drag, _pressed, _drawing) = (Drag.Loop, p, false);
+            return;
+        }
         if (p.Y < Header)
         {
             _drag = Drag.Seek;
@@ -213,6 +246,10 @@ public class TimelineLanes : Control
             case Drag.Seek: vm.SeekCommand.Execute(TimeAt(p)); break;
             case Drag.Move: vm.MoveClip(_clip!, TimeAt(p) - _grab, (int)Math.Floor((p.Y - Header) / Row)); break;
             case Drag.Left or Drag.Right: vm.ResizeClip(_clip!, _drag == Drag.Left, TimeAt(p)); break;
+            case Drag.Loop:
+                _drawing |= Math.Abs(p.X - _pressed.X) > 3;
+                if (_drawing) vm.SetLoopRange(TimeAt(_pressed), TimeAt(p));
+                break;
         }
     }
 
@@ -220,6 +257,7 @@ public class TimelineLanes : Control
     {
         base.OnPointerReleased(e);
         e.Pointer.Capture(null);
+        if (_drag == Drag.Loop && !_drawing) Timeline?.ClearLoopRange(); // a right click
         _drag = Drag.None;
         Timeline?.EndDrag(); // the next drag is an undo step of its own
     }

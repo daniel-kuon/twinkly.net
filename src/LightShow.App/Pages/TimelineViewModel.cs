@@ -240,7 +240,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             Operation(_proxy, () => Edit(() =>
             {
                 change();
-                if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask) = (p.Blend, p.Opacity, p.Priority, p.Mask);
+                if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask, t.WhiteLight) = (p.Blend, p.Opacity, p.Priority, p.Mask, p.WhiteLight);
             }));
             Changed?.Invoke();
         });
@@ -251,6 +251,11 @@ public sealed partial class TimelineViewModel : PageViewModel
             OnPropertyChanged(nameof(DisplayUnit));
             BuildEditor();
         };
+        Library = new EffectLibraryViewModel(info => SelectedEffect = info, info =>
+        {
+            SelectedEffect = info;
+            AddClip();
+        });
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();
@@ -312,6 +317,10 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The effect <see cref="AddClipCommand"/> places.</summary>
     public IReadOnlyList<EffectInfo> Effects => EffectRegistry.All;
     [ObservableProperty] public partial EffectInfo SelectedEffect { get; set; }
+    partial void OnSelectedEffectChanged(EffectInfo value) => Library.Show(value);
+    /// <summary>The effect list: picking sets <see cref="SelectedEffect"/>, a double click adds a clip of it, and its
+    /// entries are dragged onto the lanes (<see cref="DropEffect"/>).</summary>
+    public EffectLibraryViewModel Library { get; }
 
     /// <summary>Clip starts and ends go to the nearest beat of the music (or the very start). Without music nothing snaps.</summary>
     [ObservableProperty] public partial bool SnapToBeats { get; set; } = true;
@@ -362,6 +371,37 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The selected clip's parameters, for <see cref="ExposeCommand"/>.</summary>
     [ObservableProperty] public partial IReadOnlyList<string> ExposableParams { get; private set; } = [];
     [ObservableProperty] public partial string? SelectedExposable { get; set; }
+
+    // ----- loop selection -----
+    /// <summary>The stretch drawn in the lanes with the right mouse button, seconds; null without one. It belongs to
+    /// the screen, not to the show: it is not saved and not an undo step.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasLoopRange), nameof(LoopText))]
+    public partial (double From, double To)? LoopRange { get; private set; }
+    public bool HasLoopRange => LoopRange != null;
+    public string LoopText => LoopRange is { } r ? $"{r.From:0.00} – {r.To:0.00} s" : "";
+    /// <summary>Play only <see cref="LoopRange"/>, again and again, while there is one.</summary>
+    [ObservableProperty] public partial bool LoopSelection { get; set; } = true;
+    /// <summary>The stretch playback repeats now, kept inside the timeline; null plays straight through.</summary>
+    private (double From, double To)? Looping =>
+        LoopSelection && LoopRange is { } r && Math.Min(r.To, Length) - r.From >= MinClipSeconds ? (r.From, Math.Min(r.To, Length)) : null;
+
+    /// <summary>Makes the stretch between the two times (in either order, snapped, kept inside the timeline) the loop
+    /// selection. A stretch too short to play clears it.</summary>
+    public void SetLoopRange(double a, double b)
+    {
+        if (!double.IsFinite(a) || !double.IsFinite(b)) return;
+        double from = Math.Clamp(Snap(Math.Min(a, b)), 0, Length), to = Math.Clamp(Snap(Math.Max(a, b)), 0, Length);
+        LoopRange = to - from >= MinClipSeconds ? (from, to) : null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Forgets the loop selection: playback runs to the end again.</summary>
+    [RelayCommand]
+    public void ClearLoopRange()
+    {
+        LoopRange = null;
+        Changed?.Invoke();
+    }
 
     private bool UsesAudio => Music != null && _player != null;
     private double Now => UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds;
@@ -560,6 +600,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (_restoring) return; // undo and redo show the result themselves, with the playhead where it is
         Pause();
         _lastStep = null;
+        LoopRange = null; // it was drawn on what showed before
         foreach (var clip in Clips) clip.IsSelected = false;
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
@@ -866,12 +907,26 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (SelectedEffect is { } info) Place(info.Create(), 2);
     }
 
-    private void Place(Effect content, double seconds) => Operation(null, () =>
+    /// <summary>Length of a clip made by dropping an effect onto the lanes, seconds (to the beat).</summary>
+    public const double DroppedClipSeconds = 4;
+
+    /// <summary>An effect from the list was dropped onto the lanes: a new clip of it starts at <paramref name="time"/>
+    /// seconds (snapped) on the track with that index, <see cref="DroppedClipSeconds"/> long. One undo step.</summary>
+    public void DropEffect(EffectInfo info, double time, int trackIndex) => Operation(null, () =>
+    {
+        if (Current == null) return;
+        if (Tracks.Count == 0) AddTrack();
+        SelectTrack(Math.Clamp(trackIndex, 0, Tracks.Count - 1));
+        Place(info.Create(), DroppedClipSeconds, double.IsFinite(time) ? time : 0);
+    });
+
+    /// <param name="at">Where the clip starts, seconds; the playhead if left out.</param>
+    private void Place(Effect content, double seconds, double? at = null) => Operation(null, () =>
     {
         if (Current is not { } current) return;
         if (SelectedTrack == null) AddTrack();
         var track = SelectedTrack!.Track;
-        double start = Math.Max(0, Snap(Position)), end = Snap(start + seconds);
+        double start = Math.Max(0, Snap(at ?? Position)), end = Snap(start + seconds);
         var (from, duration) = Fit(start, end - start >= MinClipSeconds ? end - start : seconds, moved: true);
         var clip = new Clip { Start = from, Duration = duration, Content = content };
         Edit(() => track.Clips.Add(clip));
@@ -910,7 +965,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         var tracks = layers.Select((layer, i) => new Track
         {
             Name = layers.Count == 1 ? scene.Name : $"{scene.Name} {i + 1}",
-            Blend = layer.Blend, Opacity = layer.Opacity, Priority = layer.Priority, Mask = layer.Mask,
+            Blend = layer.Blend, Opacity = layer.Opacity, Priority = layer.Priority, Mask = layer.Mask, WhiteLight = layer.WhiteLight,
             Clips =
             [
                 new Clip
@@ -1000,7 +1055,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             var sources = current.Tracks.Where(t => t.Clips.Exists(clips.Contains)).ToList();
             foreach (var track in sources)
             {
-                var inner = new Track { Name = track.Name, Blend = track.Blend, Opacity = track.Opacity, Priority = track.Priority, Mask = track.Mask };
+                var inner = new Track { Name = track.Name, Blend = track.Blend, Opacity = track.Opacity, Priority = track.Priority, Mask = track.Mask, WhiteLight = track.WhiteLight };
                 inner.Clips.AddRange(track.Clips.Where(clips.Contains));
                 track.Clips.RemoveAll(clips.Contains);
                 foreach (var clip in inner.Clips) clip.Start -= from;
@@ -1120,7 +1175,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         _proxyTrack = track;
         _proxy = track == null ? null : new Layer
         {
-            Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority,
+            Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority, WhiteLight = track.WhiteLight,
         };
         Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
 
@@ -1308,7 +1363,11 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (Current == null || !await EnsureStarted()) return;
         try
         {
-            if (Now >= Length - 0.01) Seek(0);
+            if (Looping is { } loop)
+            {
+                if (Now < loop.From || Now >= loop.To - 0.01) Seek(loop.From);
+            }
+            else if (Now >= Length - 0.01) Seek(0);
             if (UsesAudio) _player!.Play();
             else _clock.Play();
             IsPlaying = true;
@@ -1341,8 +1400,8 @@ public sealed partial class TimelineViewModel : PageViewModel
         Position = seconds;
     }
 
-    /// <summary>Follows the clock: the playhead, and the end of the timeline (or of the music), where playback stops
-    /// and the lights go off. Runs about 30 times a second while the screen shows.</summary>
+    /// <summary>Follows the clock: the playhead, the end of the loop selection (where playback starts over at its
+    /// beginning), and the end of the timeline (or of the music), where playback stops and the lights go off. Runs about 30 times a second while the screen shows.</summary>
     public void Tick()
     {
         if (!IsPlaying) return;
@@ -1354,6 +1413,17 @@ public sealed partial class TimelineViewModel : PageViewModel
             ended = now >= Length || UsesAudio && !_player!.IsPlaying;
         }
         catch (Exception) { return; }
+        if (Looping is { } loop && (ended || now >= loop.To))
+        {
+            // Around again: the playhead, the music and (through the clock they read) the lights go back to the start.
+            Seek(loop.From);
+            try
+            {
+                if (UsesAudio && !_player!.IsPlaying) _player.Play(); // the song had ended inside the selection
+            }
+            catch (Exception e) { Status = e.Message; }
+            return;
+        }
         Position = Math.Min(now, Length);
         if (ended) _ = Stop();
     }

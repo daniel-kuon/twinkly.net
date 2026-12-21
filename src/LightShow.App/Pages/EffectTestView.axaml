@@ -20,13 +20,13 @@
       <Setter Property="Foreground" Value="OrangeRed" />
     </Style>
   </UserControl.Styles>
-  <!-- ponytail: three fixed columns, made for a desktop window; stack them for the phone when the editor is used there. -->
+  <!-- ponytail: four fixed columns, made for a desktop window; stack them for the phone when the editor is used there. -->
   <DockPanel>
     <TextBlock DockPanel.Dock="Top" Text="Effects" FontSize="24" Margin="0,0,0,8" />
     <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
                Classes="error" Margin="0,0,0,8" />
     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
-    <Grid ColumnDefinitions="290,16,360,16,*">
+    <Grid ColumnDefinitions="270,12,270,12,360,12,*">
       <!-- Show, scenes, layers, output -->
       <ScrollViewer Grid.Column="0">
         <StackPanel Spacing="6" Margin="0,0,12,0">
@@ -76,16 +76,6 @@
             <Button Content="Down" Command="{Binding MoveLayerCommand}" CommandParameter="-1" />
             <Button Content="Remove" Command="{Binding RemoveLayerCommand}" />
           </StackPanel>
-          <ComboBox ItemsSource="{Binding Effects}" SelectedItem="{Binding SelectedEffect}" HorizontalAlignment="Stretch">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="fx:EffectInfo">
-                <TextBlock>
-                  <Run Text="{Binding DisplayName}" /><Run Text="  (" /><Run Text="{Binding Family}" /><Run Text=")" />
-                </TextBlock>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <Button Content="Add as layer" Command="{Binding AddLayerCommand}" />
 
           <TextBlock Classes="h" Text="Play and preview" />
           <StackPanel Orientation="Horizontal" Spacing="12">
@@ -122,8 +112,16 @@
         </StackPanel>
       </ScrollViewer>
 
+      <!-- The effects to add -->
+      <DockPanel Grid.Column="2">
+        <TextBlock DockPanel.Dock="Top" Classes="h" Text="Effects" Margin="0,0,0,6" />
+        <Button DockPanel.Dock="Bottom" Content="Add as layer" Command="{Binding AddLayerCommand}" Classes="accent" Margin="0,6,0,0" />
+        <TextBlock DockPanel.Dock="Bottom" Classes="hint" Text="Pick an effect and press Add as layer, or double-click it." Margin="0,6,0,0" />
+        <p:EffectLibraryView DataContext="{Binding Library}" />
+      </DockPanel>
+
       <!-- The selected layer -->
-      <ScrollViewer Grid.Column="2">
+      <ScrollViewer Grid.Column="4">
         <ContentControl Content="{Binding SelectedLayer}" Margin="0,0,12,0">
           <ContentControl.ContentTemplate>
             <DataTemplate x:DataType="p:LayerViewModel">
@@ -133,7 +131,7 @@
         </ContentControl>
       </ScrollViewer>
 
-      <c:PointCloudView Grid.Column="4" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216" />
+      <c:PointCloudView Grid.Column="6" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216" />
     </Grid>
   </DockPanel>
 </UserControl>
