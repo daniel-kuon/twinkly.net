@@ -17,6 +17,13 @@ public interface ICameraSource
     /// For a scan the picture should be dark enough that only the lights stand out.</summary>
     /// <returns>False if the camera did not take it.</returns>
     bool SetExposure(int? value);
+    /// <summary>Freezes exposure, white balance and focus of the running camera at what they are now, so the picture does
+    /// not change while the lights blink. Called while the lights are on. Stays until <see cref="SetExposure"/>(null) or the next start.</summary>
+    /// <returns>False if the camera cannot do it (the scan goes on anyway).</returns>
+    bool LockExposureAndWhiteBalance();
+    /// <summary>Clockwise degrees (0, 90, 180, 270) by which the latest frame was turned from the sensor's picture to stand
+    /// upright. Frames are delivered already turned; a phone held differently delivers a different size.</summary>
+    int Orientation { get; }
     /// <summary>The first frame that arrives after this call.</summary>
     Task<GrayImage> NextFrameAsync(CancellationToken ct = default);
     /// <summary>Every frame, raised on the camera's own thread.</summary>

@@ -7,6 +7,9 @@
   <!-- Discovery sends a UDP broadcast. The controllers answer the sender directly (unicast), so no MulticastLock is
        taken; the permission is here for the day a driver has to receive broadcast or multicast packets. -->
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+  <!-- Scanning: the camera watches the lights blink. Asked for when the camera is first started. -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
   <!-- Twinkly controllers only speak plain HTTP, which Android blocks by default from API 28 on. -->
   <application android:label="LightShow" android:usesCleartextTraffic="true" />
 </manifest>

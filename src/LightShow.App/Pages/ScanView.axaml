@@ -34,6 +34,7 @@
         <TextBox Text="{Binding WallWidth}" />
         <TextBlock Text="Hold per pattern (ms)" />
         <TextBox Text="{Binding HoldMs}" />
+        <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
         <TextBlock Text="Pattern brightness" />
         <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
 

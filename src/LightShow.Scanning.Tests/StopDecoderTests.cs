@@ -126,6 +126,31 @@ public class StopDecoderTests(ITestOutputHelper output)
         output.WriteLine($"{pairs} pairs; merged pair reported as one of its own ids {mergedReturned}x; OR code equals a third LED's code (within 1 bit) for {orLooksLikeThird} pairs");
     }
 
+    [Theory]
+    [InlineData(2, 60, true)]    // a glint: far too faint to be (part of) the LED
+    [InlineData(3, 200, false)]  // as bright as an LED: could be one merged into it
+    public void Decode_OddBlobBesideAnLed_DropsItOnlyIfBrightEnoughToMatter(int size, int level, bool kept)
+    {
+        var codes = CodeBook.Create(40);
+        var grid = new SyntheticTree(
+            [.. Enumerable.Range(0, 40).Select(i => new Vector3(i % 8 * 0.1f - 0.35f, i / 8 * 0.1f + 0.8f, 0))],
+            [.. Enumerable.Repeat(Vector3.UnitZ, 40)]);
+        var capture = SyntheticFrames.Render(grid, SimCamera.LookAt(new Vector3(0, 1, 2), new Vector3(0, 1, 0), 600, 640, 480), codes, 0, 0, 1, out var truth);
+        var frame = capture.PatternFrames[0];
+        var pixels = (byte[])frame.Pixels.Clone();
+        int x0 = (int)truth[3]!.Value.X + 4, y0 = (int)truth[3]!.Value.Y;
+        for (int y = y0; y < y0 + size; y++)
+            for (int x = x0; x < x0 + size; x++) pixels[y * 640 + x] = (byte)level;
+        var patterns = capture.PatternFrames.ToArray();
+        patterns[0] = new GrayImage(640, 480, pixels);
+
+        var obs = StopDecoder.Decode(capture with { PatternFrames = patterns }, codes);
+
+        Assert.Equal(kept, obs.ById.ContainsKey(3));
+        Assert.Equal(kept ? 40 : 39, obs.ById.Count);
+        Assert.All(obs.ById, o => Assert.True(Vector2.Distance(o.Value.Pixel, truth[o.Key]!.Value) < 1));
+    }
+
     [Fact]
     public void Decode_SparseStopUnderShake_NoWrongIds()
     {

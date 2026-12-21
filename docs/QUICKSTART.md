@@ -27,7 +27,8 @@ Starting the app never lights anything; lights only come on with **Scan** or **P
 
 If few LEDs are identified: darken the exposure (the biggest lever: in a lit room automatic exposure found 152 of
 400 LEDs, exposure -8 found 327), lower **Pattern brightness** (LEDs blooming into each other), raise
-**Hold per pattern** (camera or controller lag, try 700 ms), move the camera closer.
+**Hold per pattern** and switch off **take pictures as soon as the lights change** (camera or controller lag, try
+700 ms), move the camera closer.
 
 **Save debug frames** writes every captured picture (PNG) and the decoder's statistics (`stats.json`: blobs found, how
 many were dropped by which guard) to `scan-debug\<time>` in the workspace.
@@ -35,11 +36,16 @@ many were dropped by which guard) to `scan-debug\<time>` in the workspace.
 The same scan without the window (prints the result):
 
 ```
-dotnet run --project src/LightShow.App.Desktop -- --scan 192.168.178.52 [width m] [hold ms] [brightness 0..1] [camera index] [exposure|auto] [--dump <folder>]
+dotnet run --project src/LightShow.App.Desktop -- --scan 192.168.178.52 [width m] [hold ms, 400+] [brightness 0..1] [camera index] [exposure|auto] [--dump <folder>]
 dotnet run --project src/LightShow.App.Desktop -- --decode <dump folder> <led count>
+dotnet run --project src/LightShow.App.Desktop -- --cameras
+dotnet run --project src/LightShow.App.Desktop -- --off 192.168.178.52
 ```
 
-Defaults: 1.0 m, 400 ms, 0.5, camera 0, exposure -8. `--dump` saves the frames and statistics; `--decode` runs the
+Defaults: 1.0 m, `400+` (hold 400 ms for the two reference pictures, then each picture as soon as the camera shows
+the change; a plain number holds that long for every picture), 0.5, camera 0, exposure -8. A scan runs the patterns
+twice, the second time at double brightness, and puts both together. `--cameras` lists the cameras (one with 0
+formats is busy or stuck), `--off` switches a device off. `--dump` saves the frames and statistics; `--decode` runs the
 decoder again on such a folder without lighting anything.
 
 ## 2. Test effects on the lights
@@ -53,7 +59,6 @@ decoder again on such a folder without lighting anything.
 
 - Wall mode only: one camera position, flat positions (z = 0). LEDs the camera cannot see are interpolated along the string.
 - Fixed exposure works on Windows (DirectShow) for cameras that offer it; elsewhere the camera stays automatic.
-- The scan waits a fixed hold time per pattern instead of detecting the change in the picture.
 - Only Twinkly devices; each Scan/Play opens its own connection (a Twinkly login from the phone app or another
   program at the same time can interrupt it).
 - Effect parameters: numbers only (no color or palette pickers); slider ranges are guessed from the defaults.

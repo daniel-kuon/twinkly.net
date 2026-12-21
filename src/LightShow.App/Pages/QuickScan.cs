@@ -74,69 +74,38 @@ public sealed record InstallationChoice(string Id, string Name)
 /// <summary>The wall (2D) scan from one camera position: light patterns, capture, decode, place.</summary>
 public static class QuickScan
 {
-    /// <summary>Lights the installation with all-on, all-off, the code patterns and all-on again, taking one camera frame of
-    /// each, then fills <see cref="Installation.Leds"/> with flat positions. The devices are switched off afterwards, also
-    /// on failure or cancellation. The installation is changed only on success; saving it is the caller's job.</summary>
-    /// <param name="hold">How long each pattern is shown before its picture is taken (two more camera frames are skipped
-    /// on top). Raise it if the camera or the controller lags.</param>
-    /// <param name="brightness">0..1; lower it if the LEDs bloom into each other in the camera image.</param>
+    /// <summary>Captures one stop (<see cref="StopCaptureService"/>) and fills <see cref="Installation.Leds"/> with flat
+    /// positions. The devices are switched off afterwards, also on failure or cancellation. The installation is changed
+    /// only on success; saving it is the caller's job.</summary>
+    /// <param name="capture">Hold, brightness and the other knobs of the capture.</param>
     /// <param name="dumpFolder">If set, the captured frames (PNG) and the decoder's statistics (stats.json) are saved there.</param>
-    /// <returns>How many LEDs the camera identified.</returns>
-    public static async Task<int> ScanWallAsync(Installation inst, DeviceAccess access, ICameraSource camera, float wallWidth,
-        TimeSpan hold, float brightness, Action<string>? progress = null, CancellationToken ct = default, string? dumpFolder = null)
+    /// <returns>The stop; <c>Observations.ById.Count</c> is how many LEDs the camera identified.</returns>
+    public static async Task<StopResult> ScanWallAsync(Installation inst, DeviceAccess access, ICameraSource camera, float wallWidth,
+        StopCaptureService capture, Action<string>? progress = null, CancellationToken ct = default, string? dumpFolder = null)
     {
         if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs. Add a device first.");
         if (!(wallWidth > 0)) throw new ArgumentException("The wall width must be above zero.");
-        var codes = CodeBook.Create(inst.Leds.Count);
 
         progress?.Invoke("Connecting…");
         var devices = await access.ConnectAllAsync(inst, ct);
-        StopCapture capture;
-        // Full frames only and no rate limit: the solid-color path may differ in brightness from real-time frames.
-        var router = new FrameRouter(new Installation
-        {
-            Devices = [.. inst.Devices.Select(d => d with { Output = OutputMode.FramesOnly, Timing = null })], Leds = inst.Leds,
-        }, devices);
+        StopResult stop;
         try
         {
-            var frame = new Rgb[codes.Count];
-            int shot = 0, shots = codes.Bits + 3;
-            async Task<GrayImage> Shot(Func<int, bool> on)
-            {
-                progress?.Invoke($"Capturing {++shot}/{shots}…");
-                var lit = Rgb.White * Math.Clamp(brightness, 0.02f, 1f);
-                for (int i = 0; i < frame.Length; i++) frame[i] = on(i) ? lit : Rgb.Black;
-                await router.SendAsync(frame, ct);
-                await Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync()));
-                if (router.Outputs.Values.FirstOrDefault(o => o.LastError != null) is { } failed)
-                    throw new IOException($"Sending to the lights failed: {failed.LastError!.Message}", failed.LastError);
-                await Task.Delay(hold, ct);
-                await camera.NextFrameAsync(ct); // may have been exposed before the change
-                return await camera.NextFrameAsync(ct);
-            }
-
-            var allOn = await Shot(_ => true);
-            var allOff = await Shot(_ => false);
-            var patterns = new GrayImage[codes.Bits];
-            for (int bit = 0; bit < patterns.Length; bit++)
-            {
-                var lit = codes.PatternFrame(bit);
-                patterns[bit] = await Shot(i => lit[i]);
-            }
-            capture = new StopCapture(allOn, allOff, patterns, await Shot(_ => true));
+            stop = await capture.CaptureAsync(inst, devices, camera, progress, ct);
         }
         finally
         {
-            try { await router.StopAsync(turnOff: true); }
-            catch (Exception e) { progress?.Invoke($"The lights could not be switched off: {e.Message}"); }
             foreach (var d in devices.Values) await d.DisposeAsync();
         }
 
-        progress?.Invoke("Decoding…");
-        var diagnostics = new DecodeDiagnostics();
-        var seen = await Task.Run(() => StopDecoder.Decode(capture, codes, diagnostics), ct);
-        if (dumpFolder != null) await Task.Run(() => Dump(dumpFolder, capture, diagnostics), ct);
-        var result = Reconstructor.Solve2D(seen, wallWidth);
+        if (dumpFolder != null)
+            await Task.Run(() =>
+            {
+                // The first pass in the folder itself (what --decode reads), the others in pass2, pass3, …
+                for (int i = 0; i < stop.Passes.Count; i++)
+                    Dump(i == 0 ? dumpFolder : Path.Combine(dumpFolder, $"pass{i + 1}"), stop.Passes[i].Capture, stop.Passes[i].Diagnostics);
+            }, ct);
+        var result = Reconstructor.Solve2D(stop.Observations, wallWidth);
         if (!result.Success)
             throw new InvalidOperationException($"No LED could be identified ({result.Error}) Check that the camera sees the lights, " +
                                                 "the room is not too bright, and try a lower brightness or a longer hold time.");
@@ -146,7 +115,7 @@ public static class QuickScan
         inst.NeedsRescan = false;
         float top = inst.Leds.Max(l => l.Position.Y);
         if (top > 0) inst.Height = top;
-        return seen.ById.Count;
+        return stop;
     }
 
     /// <summary>Sanity check of a scan: LEDs next to each other on the string should be next to each other in space.

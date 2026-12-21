@@ -7,6 +7,9 @@
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- CA1422: CameraDevice.CreateCaptureSession(IList<Surface>, ...) is obsolete from API 30, its replacement
+         (SessionConfiguration) needs API 28; the app supports 24. -->
+    <NoWarn>$(NoWarn);CA1422</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LightShow.App\LightShow.App.csproj" />

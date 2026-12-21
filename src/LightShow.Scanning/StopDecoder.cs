@@ -38,6 +38,7 @@ public static class StopDecoder
     // Safety guards; tune on real footage. All of them only ever drop LEDs.
     private const float SuspectPx = 6;     // an oddity in a pattern frame disqualifies every LED this close to it
     private const float EdgeMarginPx = 4;  // an LED must be this far inside every frame
+    private const float FaintFluxRatio = 0.3f; // ... unless the oddity has less than this fraction of the LED's all-on brightness
     private const float MinFluxRatio = 0.6f, MaxFluxRatio = 1.6f; // lit blob brightness relative to the all-on frame
     private const float MinPeakFactor = 2; // reference peak ≥ this × threshold, so "lit" never hovers at the threshold
     private const float LitFraction = 0.5f; // the pixel under an LED counts as lit above this fraction of its reference peak
@@ -84,6 +85,7 @@ public static class StopDecoder
 
         var bits = new bool[reference.Count][];
         var rejected = new bool[reference.Count];
+        var doubted = new bool[reference.Count]; // something faint and odd was near: no bit correction for this one
         for (var i = 0; i < bits.Length; i++)
         {
             bits[i] = new bool[codes.Bits];
@@ -127,12 +129,19 @@ public static class StopDecoder
                     bits[i][bit] = true;
                     continue;
                 }
-                // No reference blob here, a second blob on the same one, or the wrong brightness.
+                // No reference blob here, a second blob on the same one, or the wrong brightness: not this LED's bit,
+                // and whatever is near may be part of it (two LEDs in one blob blink with the OR of their codes).
                 if (i < 0) d.UnmatchedBlobs++;
-                else if (bits[i][bit]) d.DoubleBlobs++;
-                else d.FluxMismatches++;
+                else
+                {
+                    if (bits[i][bit]) d.DoubleBlobs++;
+                    else d.FluxMismatches++;
+                    Drop(i, DropReason.Suspect);
+                }
                 grid.Within(p, SuspectPx, near);
-                foreach (var j in near) Drop(j, DropReason.Suspect);
+                foreach (var j in near)
+                    if (blob.Flux >= FaintFluxRatio * reference[j].Flux) Drop(j, DropReason.Suspect);
+                    else doubted[j] = true; // too faint to be (part of) this LED: a reflection or a glint beside it
             }
 
             // Second opinion: the pixel under each LED must agree with the blob matching. It does not when
@@ -158,6 +167,11 @@ public static class StopDecoder
             }
             var corrected = false;
             for (var bit = 0; bit < codes.Bits; bit++) corrected |= bits[i][bit] != codes.IsOn(id, bit);
+            if (corrected && doubted[i])
+            {
+                reasons[i] = DropReason.Suspect;
+                continue;
+            }
             if (!byId.TryAdd(id, new Observation(centers[i], corrected ? 0.5f : 1f))) duplicates.Add(id);
         }
         foreach (var id in duplicates) byId.Remove(id);

@@ -15,9 +15,23 @@ public sealed class FlashCapCameraSource : ICameraSource
     private CaptureDevice? _device;
     private TaskCompletionSource<GrayImage>? _next;
     private DirectShowExposure? _exposure;
+    private bool _fixed;
 
     public (int Min, int Max)? ExposureRange => OperatingSystem.IsWindows() && _exposure is { } e ? (e.Min, e.Max) : null;
-    public bool SetExposure(int? value) => OperatingSystem.IsWindows() && _exposure?.Set(value) == true;
+    public bool SetExposure(int? value)
+    {
+        if (!OperatingSystem.IsWindows() || _exposure is not { } control) return false;
+        if (value == null) control.HoldFocus(false);
+        bool taken = control.Set(value);
+        _fixed = taken && value != null;
+        return taken;
+    }
+
+    /// <summary>Stops the autofocus where it is (in a dark room it would hunt every time the lights change). The exposure
+    /// is only fixed by <see cref="SetExposure"/>; an automatic one cannot be frozen here, and then this is false.</summary>
+    public bool LockExposureAndWhiteBalance() =>
+        OperatingSystem.IsWindows() && _exposure is { } control && control.HoldFocus(true) && _fixed;
+    public int Orientation => 0;
 
     public event Action<GrayImage>? FrameArrived;
     public bool IsRunning => _device != null;
@@ -63,8 +77,14 @@ public sealed class FlashCapCameraSource : ICameraSource
         if (_device == null) throw new InvalidOperationException("The camera is not running.");
         TaskCompletionSource<GrayImage> next;
         lock (_gate) next = _next ??= new TaskCompletionSource<GrayImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return Wait(next.Task, ct);
+    }
+
+    private static async Task<GrayImage> Wait(Task<GrayImage> frame, CancellationToken ct)
+    {
         // A camera that stops delivering must not hang the scan with the lights on.
-        return next.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        try { return await frame.WaitAsync(TimeSpan.FromSeconds(5), ct); }
+        catch (TimeoutException) { throw new TimeoutException("The camera delivers no pictures."); }
     }
 
     private void OnFrame(PixelBufferScope scope)

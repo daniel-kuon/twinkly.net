@@ -10,7 +10,7 @@ namespace LightShow.App.Desktop.Platform;
 [SupportedOSPlatform("windows")]
 internal sealed class DirectShowExposure
 {
-    private const int Exposure = 4, Auto = 1, Manual = 2;
+    private const int Exposure = 4, Focus = 6, Auto = 1, Manual = 2;
     private readonly IAMCameraControl _control;
 
     private DirectShowExposure(IAMCameraControl control, int min, int max) => (_control, Min, Max) = (control, min, max);
@@ -46,6 +46,11 @@ internal sealed class DirectShowExposure
     /// <param name="value">Null = automatic.</param>
     public bool Set(int? value) =>
         value is { } v ? _control.Set(Exposure, Math.Clamp(v, Min, Max), Manual) == 0 : _control.Set(Exposure, 0, Auto) == 0;
+
+    /// <summary>Stops the autofocus where the lens is now (true) or hands the focus back to it (false).</summary>
+    /// <returns>False if the camera has no focus control (a fixed lens needs none).</returns>
+    public bool HoldFocus(bool hold) =>
+        _control.Get(Focus, out int at, out _) == 0 && _control.Set(Focus, at, hold ? Manual : Auto) == 0;
 
     [ComImport, Guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ICreateDevEnum

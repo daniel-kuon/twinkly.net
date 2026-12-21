@@ -21,7 +21,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private readonly Action<Action> _post;
     private int _previewPending;
 
-    /// <summary>How long a camera that Scan had to start gets before the first picture.</summary>
+    /// <summary>How long the camera gets to adjust: after Scan had to start it, and to the lit string before the first picture.</summary>
     public TimeSpan SettleTime { get; init; } = TimeSpan.FromSeconds(1.5);
 
     /// <param name="camera">Null on a platform without a camera service.</param>
@@ -53,7 +53,9 @@ public sealed partial class ScanViewModel : PageViewModel
 
     /// <summary>Width of the lit area in meters; the scan is scaled to it.</summary>
     [ObservableProperty] public partial double WallWidth { get; set; } = 1.0;
-    /// <summary>Milliseconds each pattern is held before its picture is taken.</summary>
+    /// <summary>Take each pattern's picture as soon as the camera shows the change (at most 1.5 s), instead of after the hold.</summary>
+    [ObservableProperty] public partial bool WaitForChange { get; set; } = true;
+    /// <summary>Milliseconds a pattern is held before its picture is taken: the first two always, the rest if <see cref="WaitForChange"/> is off.</summary>
     [ObservableProperty] public partial int HoldMs { get; set; } = 400;
     /// <summary>Brightness of the scan patterns, 0..1.</summary>
     [ObservableProperty] public partial double Brightness { get; set; } = 0.5;
@@ -198,15 +200,17 @@ public sealed partial class ScanViewModel : PageViewModel
         if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first, or add a device to create one.");
         var inst = _workspace.LoadInstallation(choice.Id);
         await EnsureCameraAsync(restart: false);
-        int seen = await QuickScan.ScanWallAsync(inst, _access, _camera!, (float)WallWidth, TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)),
-            (float)Brightness, s => _post(() => Status = s), ct,
+        var stop = await QuickScan.ScanWallAsync(inst, _access, _camera!, (float)WallWidth,
+            new StopCaptureService { Warmup = SettleTime, WaitForChange = WaitForChange, Hold = TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)), Brightness = (float)Brightness },
+            s => _post(() => Status = s), ct,
             SaveDebugFrames ? Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss")) : null);
         _workspace.SaveInstallation(choice.Id, inst);
         _settings.LastInstallationId = choice.Id;
         Show(inst);
         int uncertain = inst.Leds.Count(l => l.Status == LedStatus.Uncertain);
         // Posted, so it lands after the progress messages still on their way.
-        _post(() => Status = $"Scan saved: {seen} of {inst.Leds.Count} LEDs identified, {uncertain} uncertain, the rest interpolated.");
+        _post(() => Status = $"Scan saved: {stop.Observations.ById.Count} of {inst.Leds.Count} LEDs identified, {uncertain} uncertain, the rest interpolated."
+                             + (stop.Retake ? " The camera moved during the scan: keep it still and scan again." : ""));
     });
 
     private async Task Guarded(Func<Task> body)
