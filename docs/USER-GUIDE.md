@@ -13,10 +13,12 @@ Rules that hold everywhere:
 - Leaving a screen stops what that screen lit and switches the lights off. Closing the window does the same
   (it can take a few seconds). Killing the process does not: use `--off`.
 - Errors do not pop up; they appear in the status line at the bottom of the screen or in red/orange at the top.
-- Every slider shows its value as a number beside it; type there for an exact value. The mouse wheel over a slider
-  changes it instead of scrolling the page: up (or the tilt wheel to the right) raises it, down (or left) lowers
-  it, one notch a hundredth of the slider's range, or one step on sliders that move in steps (frames per second,
-  exposure).
+- Every slider shows its value as a number beside it; type there for an exact value and press Enter or click
+  elsewhere. A number outside the slider's range is brought back into it (an effect parameter's box takes any value
+  and its slider grows). A point always works as the decimal point. The mouse wheel over a slider changes it
+  instead of scrolling the page: up (or the tilt wheel to the right) raises it, down (or left) lowers it, one
+  notch a hundredth of the slider's range, or one step on sliders that move in steps (frames per second, exposure).
+  At the end of the slider the wheel scrolls the page again.
 
 ## 1. Build and run
 

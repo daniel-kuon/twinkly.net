@@ -70,7 +70,7 @@
               <Binding Path="CanSetExposure" />
             </MultiBinding>
           </DockPanel.IsEnabled>
-          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Exposure, Converter={x:Static c:NumberText.Whole}}" />
+          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Exposure, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
           <Slider Minimum="{Binding ExposureMin}" Maximum="{Binding ExposureMax}" Value="{Binding Exposure}" TickFrequency="1"
                   IsSnapToTickEnabled="True" />
         </DockPanel>
@@ -80,7 +80,7 @@
         <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
         <TextBlock Text="Pattern brightness" />
         <DockPanel>
-          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}}" />
+          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
           <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
         </DockPanel>
 

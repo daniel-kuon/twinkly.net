@@ -96,8 +96,11 @@ public sealed class UndoAndPreviewTests : IDisposable
         Assert.Equal(0.5, slider.Value);
         SliderWheel.Turn(slider, new Vector(0, 80));
         Assert.Equal(1, slider.Value);
+        Assert.False(SliderWheel.Turn(slider, new Vector(0, 1))); // at its end: nothing changes, the page may scroll
         SliderWheel.Turn(slider, new Vector(0, -200));
         Assert.Equal(0, slider.Value);
+        Assert.False(SliderWheel.Turn(slider, new Vector(0, -1)));
+        Assert.False(SliderWheel.Turn(slider, default));
 
         var fps = new Slider { Minimum = 1, Maximum = 60, SmallChange = 5, Value = 10 };
         SliderWheel.Turn(fps, new Vector(0, 1)); // its own step
@@ -119,11 +122,20 @@ public sealed class UndoAndPreviewTests : IDisposable
         window.Show();
         Dispatcher.UIThread.RunJobs();
 
+        SliderWheel.Register(); // again: still one step a notch
         var at = slider.TranslatePoint(new Point(100, slider.Bounds.Height / 2), window)!.Value;
         window.MouseWheel(at, new Vector(0, -1));
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(49, slider.Value);
         Assert.Equal(0, scroll.Offset.Y);
+
+        slider.Value = 0; // at its end the wheel is the page's again
+        window.MouseWheel(at, new Vector(0, -1));
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(scroll.Offset.Y > 0);
+        scroll.Offset = default;
+        Dispatcher.UIThread.RunJobs();
+        slider.Value = 49;
 
         window.MouseWheel(new Point(300, 100), new Vector(0, -1)); // beside it: the page scrolls
         Dispatcher.UIThread.RunJobs();
@@ -137,6 +149,9 @@ public sealed class UndoAndPreviewTests : IDisposable
     {
         var de = CultureInfo.GetCultureInfo("de-DE");
         Assert.Equal("0.123", NumberText.Three.Convert(0.12349, typeof(string), null, CultureInfo.InvariantCulture));
+        Assert.Equal("0.12346", NumberText.Five.Convert(0.123456, typeof(string), null, CultureInfo.InvariantCulture)); // an effect parameter
+        Assert.Equal(0.5, NumberText.Five.ConvertBack("0.5", typeof(double), null, de)); // not 5
+        Assert.Equal((0.05, 1.0, 0.0), (NumberText.Clamp(0, 0.05, 1), NumberText.Clamp(7, 0, 1), NumberText.Clamp(double.NaN, 0, 1)));
         Assert.Equal("0,5", NumberText.Three.Convert(0.5, typeof(string), null, de));
         Assert.Equal("7", NumberText.Whole.Convert(7.4, typeof(string), null, CultureInfo.InvariantCulture));
         Assert.Equal(0.25, NumberText.Three.ConvertBack("0.25", typeof(double), null, CultureInfo.InvariantCulture));
@@ -160,9 +175,17 @@ public sealed class UndoAndPreviewTests : IDisposable
         var opacity = All<Slider>()[0];
         var box = (TextBox)((DockPanel)opacity.Parent!).Children.First(c => c is TextBox);
         Assert.Equal("1", box.Text);
+        box.Focus();
+        box.Text = "7";
+        Assert.Equal(1f, solid.Layer.Opacity); // not while typing
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+        Assert.Equal((1f, "1"), (solid.Layer.Opacity, box.Text)); // kept in the slider's range
         box.Text = 0.25.ToString(CultureInfo.CurrentCulture);
+        opacity.Focus(); // leaving the box takes the number too
         Assert.Equal(0.25f, solid.Layer.Opacity);
         Assert.Equal(0.25, opacity.Value);
+        solid.Red = 3;
+        Assert.Equal((1.0, 1f), (solid.Red, ((ColorEffect)solid.Layer.Content).Color.R));
         _time.Advance(TimeSpan.FromSeconds(1));
         int steps = Steps();
         var at = opacity.TranslatePoint(new Point(opacity.Bounds.Width / 2, opacity.Bounds.Height / 2), window)!.Value;
@@ -299,6 +322,27 @@ public sealed class UndoAndPreviewTests : IDisposable
         int undone = 7;
         for (; _vm.CanUndo; undone++) _vm.UndoCommand.Execute(null);
         Assert.Equal(steps, undone);
+    }
+
+    [Fact]
+    public void Undo_and_coming_back_from_the_Timeline_keep_the_selected_scene_and_group()
+    {
+        _doc.Show.Groups.AddRange([new GroupDefinition { Name = "A" }, new GroupDefinition { Name = "B" }]);
+        _vm.Entered(); // as after groups were made on the Timeline screen
+        _vm.AddSceneCommand.Execute(null);
+        _vm.SelectedGroup = _vm.Groups[1];
+        _vm.PreviewGroup = true;
+        Add("solid");
+
+        _vm.UndoCommand.Execute(null); // every object of the show is a new one now
+        Assert.Equal(("B", true), (_vm.SelectedGroup!.Name, _vm.PreviewGroup));
+        Assert.Equal(1, _vm.Scenes.IndexOf(_vm.SelectedScene!));
+
+        Assert.True(_doc.Redo(a => a())); // as the Timeline screen does it
+        _vm.Entered();
+        Assert.Equal(("B", true), (_vm.SelectedGroup!.Name, _vm.PreviewGroup));
+        Assert.Equal(1, _vm.Scenes.IndexOf(_vm.SelectedScene!));
+        Assert.Same(_doc.Show.Scenes[1], _vm.SelectedScene!.Scene);
     }
 
     [Fact]

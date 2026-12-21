@@ -98,7 +98,7 @@
                   </TextBlock>
                   <DockPanel MaxWidth="680" HorizontalAlignment="Stretch">
                     <TextBlock DockPanel.Dock="Right" Text="fps" VerticalAlignment="Center" Margin="4,0,0,0" />
-                    <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}}" />
+                    <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
                     <Slider Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
                             Value="{Binding Fps}" />
                   </DockPanel>

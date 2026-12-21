@@ -245,22 +245,30 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
     /// was no longer ago than that.</summary>
     public void Operation(object? joins, Action change, TimeSpan? within = null)
     {
+        string? before = null; // the show before a step of its own
         if (_depth == 0)
         {
             long now = _time.GetTimestamp();
-            if (joins == null || !Equals(joins, _lastStep) || _time.GetElapsedTime(_lastAt, now) > within)
-            {
-                _undo.Add(Capture());
-                if (_undo.Count > UndoSteps) _undo.RemoveAt(0);
-                _redo.Clear();
-                (CanUndo, CanRedo) = (true, false);
-            }
+            if (joins == null || !Equals(joins, _lastStep) || _time.GetElapsedTime(_lastAt, now) > within) before = Capture();
             (_lastStep, _lastAt) = (joins, now);
         }
         _depth++;
         try { change(); }
+        catch
+        {
+            if (_depth == 1) _lastStep = null; // a change that failed is no step, and nothing joins it
+            throw;
+        }
         finally { _depth--; }
-        if (_depth == 0) Touch();
+        if (_depth > 0) return;
+        if (before != null)
+        {
+            _undo.Add(before);
+            if (_undo.Count > UndoSteps) _undo.RemoveAt(0);
+            _redo.Clear();
+            (CanUndo, CanRedo) = (true, false);
+        }
+        Touch();
     }
 
     /// <summary>Runs something whose changes to the show are no undo steps and no edits: a screen building its

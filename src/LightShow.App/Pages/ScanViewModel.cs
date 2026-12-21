@@ -118,7 +118,16 @@ public sealed partial class ScanViewModel : PageViewModel
         : "Fixes the webcam's exposure time. Move it left until the picture is nearly black and only the lights stand out.";
 
     partial void OnManualExposureChanged(bool value) => ApplyExposure();
-    partial void OnExposureChanged(double value) => ApplyExposure();
+    partial void OnExposureChanged(double value)
+    {
+        if (LightShow.App.Controls.NumberText.Clamp(value, ExposureMin, ExposureMax) is var inRange && inRange != value) Exposure = inRange; // comes back here
+        else ApplyExposure();
+    }
+
+    partial void OnBrightnessChanged(double value)
+    {
+        if (LightShow.App.Controls.NumberText.Clamp(value, 0.05, 1) is var inRange && inRange != value) Brightness = inRange;
+    }
 
     private void ApplyExposure()
     {

@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Controls;
 using LightShow.Core;
 using LightShow.Effects;
 
@@ -410,7 +411,12 @@ public sealed partial class BallViewModel(int number, Rgb color, Action<Rgb> sto
         }
     }
 
-    private void StoreColor() => store(new Rgb((float)Red, (float)Green, (float)Blue));
+    private void StoreColor()
+    {
+        // A channel typed outside 0..1 is brought back in; that comes back here.
+        (Red, Green, Blue) = (NumberText.Clamp(Red, 0, 1), NumberText.Clamp(Green, 0, 1), NumberText.Clamp(Blue, 0, 1));
+        store(new Rgb((float)Red, (float)Green, (float)Blue));
+    }
 }
 
 public enum MaskKind { Slice, Box, Sphere, HeightBand, AngleSector, ChainRange, DeviceSet, Capability, DeviceGroup }
@@ -674,7 +680,11 @@ public sealed partial class LayerViewModel : ObservableObject
     [ObservableProperty] public partial bool Enabled { get; set; }
     partial void OnPriorityChanged(int value) => Set(() => Layer.Priority = value);
     partial void OnBlendChanged(BlendMode value) => Set(() => Layer.Blend = value);
-    partial void OnOpacityChanged(double value) => Set(() => Layer.Opacity = (float)Math.Clamp(value, 0, 1));
+    partial void OnOpacityChanged(double value)
+    {
+        if (NumberText.Clamp(value, 0, 1) is var inRange && inRange != value) Opacity = inRange; // comes back here
+        else Set(() => Layer.Opacity = (float)value);
+    }
     partial void OnEnabledChanged(bool value) => Set(() => Layer.Enabled = value);
     /// <summary>White light instead of colors: every LED keeps its brightness, and devices with white LEDs use those.</summary>
     [ObservableProperty] public partial bool WhiteLight { get; set; }
@@ -700,7 +710,12 @@ public sealed partial class LayerViewModel : ObservableObject
         }
     }
 
-    private void StoreColor() => Set(() => ((ColorEffect)Layer.Content).Color = new Rgb((float)Red, (float)Green, (float)Blue));
+    private void StoreColor()
+    {
+        // A channel typed outside 0..1 is brought back in; that comes back here.
+        (Red, Green, Blue) = (NumberText.Clamp(Red, 0, 1), NumberText.Clamp(Green, 0, 1), NumberText.Clamp(Blue, 0, 1));
+        Set(() => ((ColorEffect)Layer.Content).Color = new Rgb((float)Red, (float)Green, (float)Blue));
+    }
 
     /// <summary>The show's palettes, then the built-in ones; null if the effect takes no palette.</summary>
     public IReadOnlyList<PaletteChoice>? Palettes { get; }

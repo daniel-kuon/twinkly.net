@@ -31,7 +31,7 @@
     </StackPanel>
     <DockPanel>
       <TextBlock DockPanel.Dock="Left" Text="Opacity" VerticalAlignment="Center" Width="60" />
-      <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Opacity, Converter={x:Static c:NumberText.Three}}" />
+      <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Opacity, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
       <Slider Minimum="0" Maximum="1" Value="{Binding Opacity}" />
     </DockPanel>
     <CheckBox Content="White light instead of colors" IsChecked="{Binding WhiteLight}"
@@ -45,15 +45,15 @@
         <TextBlock Text="Color (red, green, blue)" VerticalAlignment="Center" />
       </DockPanel>
       <DockPanel>
-        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}}" />
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
         <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
       </DockPanel>
       <DockPanel>
-        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}}" />
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
         <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
       </DockPanel>
       <DockPanel>
-        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}}" />
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
         <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
       </DockPanel>
     </StackPanel>
@@ -130,15 +130,15 @@
                 <TextBlock Text="Color (red, green, blue)" VerticalAlignment="Center" />
               </DockPanel>
               <DockPanel>
-                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}}" />
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
                 <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
               </DockPanel>
               <DockPanel>
-                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}}" />
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
                 <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
               </DockPanel>
               <DockPanel>
-                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}}" />
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
                 <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
               </DockPanel>
               <ItemsControl ItemsSource="{Binding Params}">

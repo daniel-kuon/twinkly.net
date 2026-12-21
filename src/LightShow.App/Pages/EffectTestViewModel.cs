@@ -248,7 +248,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         Refresh();
         // The Timeline screen edits the same show: read again what it may have changed.
-        if (!ReferenceEquals(_show, _document.Show) || !_show.Scenes.SequenceEqual(Scenes.Select(s => s.Scene)) || !_show.Groups.SequenceEqual(Groups)) SetShow();
+        if (!ReferenceEquals(_show, _document.Show) || !_show.Scenes.SequenceEqual(Scenes.Select(s => s.Scene)) || !_show.Groups.SequenceEqual(Groups))
+            SetShow(SelectedScene is { } scene ? Scenes.IndexOf(scene) : 0); // undo there brings new objects: the selection stays where it was
         else
         {
             ShowName = _document.Name;
@@ -341,7 +342,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         var show = _document.Show;
         var selectedScene = SelectedScene?.Scene;
-        var selectedGroup = SelectedGroup;
+        string? selectedGroup = SelectedGroup?.Id; // by id: what undo brings back are new objects
+        bool previewGroup = PreviewGroup;
         _show = _ctx.Show = show;
         ShowName = _document.Name;
         if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
@@ -349,8 +351,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
         foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene, Rename(scene)));
         Groups.Clear();
         foreach (var group in show.Groups) Groups.Add(group);
-        SelectedGroup = Groups.FirstOrDefault(g => g == selectedGroup) ?? Groups.FirstOrDefault();
-        if (SelectedGroup == null) PreviewGroup = false;
+        SelectedGroup = Groups.FirstOrDefault(g => g.Id == selectedGroup) ?? Groups.FirstOrDefault();
+        PreviewGroup = previewGroup && SelectedGroup?.Id == selectedGroup; // a list that was emptied on the way may have cleared it
         SelectedScene = Scenes.FirstOrDefault(s => s.Scene == selectedScene) ?? Scenes[Math.Clamp(sceneAt, 0, Scenes.Count - 1)];
         Validate();
     }

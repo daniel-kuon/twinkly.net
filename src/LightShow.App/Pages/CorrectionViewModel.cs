@@ -91,7 +91,11 @@ public sealed partial class SliceCheckViewModel : ObservableObject
 
     partial void OnIsOnChanged(bool value) => Update();
     partial void OnAxisChanged(SliceAxis value) => Center();
-    partial void OnPositionChanged(double value) => Update();
+    partial void OnPositionChanged(double value)
+    {
+        if (LightShow.App.Controls.NumberText.Clamp(value, Minimum, Maximum) is var inRange && inRange != value) Position = inRange; // comes back here
+        else Update();
+    }
     partial void OnThicknessChanged(double value) => Update();
 
     private (float Min, float Size) Extent()
@@ -508,7 +512,11 @@ public sealed partial class CorrectionViewModel : PageViewModel
 
     partial void OnIsDirtyChanged(bool value) => SaveCommand.NotifyCanExecuteChanged();
     partial void OnOnLightsChanged(bool value) => _ = SyncOutputAsync();
-    partial void OnBrightnessChanged(double value) => _ = SyncOutputAsync();
+    partial void OnBrightnessChanged(double value)
+    {
+        if (LightShow.App.Controls.NumberText.Clamp(value, 0.05, 1) is var inRange && inRange != value) Brightness = inRange; // comes back here
+        else _ = SyncOutputAsync();
+    }
 
     // ---- Corrections ----
 

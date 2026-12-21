@@ -14,7 +14,7 @@
       </TextBlock>
     </DockPanel>
     <DockPanel IsVisible="{Binding IsConstant}">
-      <TextBox DockPanel.Dock="Right" Width="90" Text="{Binding Value}" />
+      <TextBox DockPanel.Dock="Right" Width="90" Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
       <Slider Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
     </DockPanel>
     <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">

@@ -66,7 +66,7 @@
         <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" Foreground="OrangeRed" />
         <WrapPanel>
           <Slider Minimum="-500" Maximum="500" Value="{Binding OffsetMs}" Width="320" Margin="0,0,12,0" />
-          <TextBox Text="{Binding OffsetMs, Converter={x:Static controls:NumberText.Whole}}" Width="64" VerticalAlignment="Center" Margin="0,0,4,0" />
+          <TextBox Text="{Binding OffsetMs, Converter={x:Static controls:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="64" VerticalAlignment="Center" Margin="0,0,4,0" />
           <TextBlock Text="ms" VerticalAlignment="Center" />
         </WrapPanel>
         <WrapPanel>

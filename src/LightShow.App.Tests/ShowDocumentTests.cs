@@ -302,6 +302,14 @@ public sealed class ShowDocumentTests : IDisposable
         _doc.Undo(a => a());
         Assert.Equal(3, show.Palettes.Count);
 
+        // A change that fails is no step, and what was taken back can still be made again.
+        _doc.Redo(a => a());
+        _doc.Undo(a => a());
+        Assert.Throws<InvalidOperationException>(() => _doc.Operation("drag", () => throw new InvalidOperationException()));
+        Assert.True(_doc.CanRedo);
+        Assert.True(_doc.Undo(a => a()));
+        Assert.False(_doc.Undo(a => a()));
+
         for (int i = 0; i < 60; i++) _doc.Operation(null, () => show.Palettes.Add(new Palette($"P{i}", [])));
         int undone = 0;
         for (; _doc.Undo(a => a()); undone++) { }
