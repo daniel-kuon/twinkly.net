@@ -1,0 +1,450 @@
+# LightShow user guide
+
+LightShow drives Twinkly strings from positions it measures with a camera: scan where every LED is, build effects
+and timelines on those positions, play them live (with music) or store them on the controllers.
+
+Screens, in the order of the navigation (left side on a wide window, bottom tabs on a phone):
+**Devices, Installations, Scan, Correct, Effects, Timeline, Music, Bake, Settings.**
+
+Rules that hold everywhere:
+
+- Starting the app never lights anything. Lights come on only when you press something that says so (Identify,
+  Capture stop, Play, Preview, "On the real lights", Start calibration, Bake).
+- Leaving a screen stops what that screen lit and switches the lights off. Closing the window does the same
+  (it can take a few seconds). Killing the process does not: use `--off`.
+- Errors do not pop up; they appear in the status line at the bottom of the screen or in red/orange at the top.
+
+## 1. Build and run
+
+### Desktop (Windows, Linux)
+
+Needs the .NET 10 SDK.
+
+```
+dotnet run --project src/LightShow.App.Desktop
+```
+
+Webcam access is DirectShow on Windows and V4L2 on Linux. The fixed-exposure slider works on Windows only.
+
+### Android (sideload)
+
+Needs the Android workload (`dotnet workload install android`) and an Android 7.0+ phone (API 24) with USB debugging.
+
+```
+dotnet build src/LightShow.App.Android -c Release -f net10.0-android
+adb devices
+adb install -r src/LightShow.App.Android/bin/Release/net10.0-android/net.lightshow.app-Signed.apk
+```
+
+- App id `net.lightshow.app`, label "LightShow". `adb uninstall net.lightshow.app` removes it together with its data.
+- For a debug build let the SDK deploy it: `dotnet build src/LightShow.App.Android -f net10.0-android -t:Install`.
+  A Debug APK copied by hand with `adb install` may not start, because Debug builds can leave the assemblies out of
+  the APK (fast deployment).
+- The app asks for the camera permission when the camera is first started. The phone must be on the same Wi-Fi as
+  the controllers.
+- `adb logcat -s DOTNET AndroidRuntime` shows crashes.
+
+### Command line (desktop, no window)
+
+```
+dotnet run --project src/LightShow.App.Desktop -- --scan <ip> [width m] [hold ms, 400+] [brightness 0..1] [camera index] [exposure|auto] [--dump <folder>]
+dotnet run --project src/LightShow.App.Desktop -- --decode <dump folder> <led count>
+dotnet run --project src/LightShow.App.Desktop -- --cameras
+dotnet run --project src/LightShow.App.Desktop -- --off <ip>
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--scan` | A wall (2D) scan of one device, saved as an installation that is just that device (reused if it exists). Defaults: 1.0 m, `400+`, 0.5, camera 0, exposure -8. `400+` = hold 400 ms for the two reference pictures, then take each picture as soon as the camera shows the change; a plain number holds that long for every picture. |
+| `--dump <folder>` | With `--scan`: saves every captured picture and the decoder statistics. |
+| `--decode` | Runs the decoder again on a dump folder (no lights, no camera), prints why LEDs were dropped, writes `decoded.csv`. |
+| `--cameras` | Lists the cameras by index. One shown with 0 formats is busy or stuck. |
+| `--off` | Switches a device off, e.g. after a killed scan. |
+
+## 2. Workspace: where things are saved
+
+`Documents\LightShow` by default; the environment variable `LIGHTSHOW_WORKSPACE` picks another folder. On Android it
+is the app's own files folder (not visible in a file manager: use packages to move things). The **Settings** screen
+shows the path.
+
+| Path | Content |
+| --- | --- |
+| `devices.json` | The device list: name, address, LED count, color format, output mode, frame timing. |
+| `installations/<id>.json` | One installation: its devices, groups, LED positions and status, camera calibration. |
+| `installations/<id>.stops.json` | The camera stops of its saved scan (so a stop can be added later). |
+| `installations/<id>.stops.draft.json` | Stops captured but not saved yet. |
+| `shows/<name>.show.json` | A show: scenes, timelines, groups, palettes. |
+| `music/` | Music analysis (by content hash); on Android also copies of the picked music files. |
+| `backup/` | Backup of every movie baked to a device. |
+| `settings.json` | Display unit, audio latency per output, last installation. |
+| `scan-debug/<time>/` | Pictures and `stats.json` of a stop, when **Save debug frames** is ticked. |
+
+A `devices.json` that cannot be read is moved aside as `devices.json.bad`, never overwritten.
+
+**Settings** has one switch: coordinates shown in **Meters** or **Percent** (of the installation's bounding box).
+It changes how numbers are shown and entered everywhere; stored values keep their own unit.
+
+## 3. Devices
+
+The list of known controllers.
+
+- **Search the network** (about 3 s): new controllers are added; a known one that got a new address is updated and
+  keeps its name and settings.
+- **IP address** + **Add**: for networks where the search finds nothing.
+- Select a device to rename it, change its address, or:
+  - **Connect**: logs in again. Use it after the Twinkly phone app was open.
+  - **Identify (blink)**: blinks the string white three times, then off.
+  - **Remove**: takes it off the list (installations that use it keep it until you untick it there).
+- **Uniform frames (strobe, flashes)**: output mode. Off (default) sends a frame in which all LEDs have the same
+  color through the controller's faster solid-color path. Switch to **Always sent as frames** if strobes or flashes
+  look uneven or delayed against the rest.
+
+### Frame-rate test
+
+Measures how fast the controller really shows frames. Without it frames are sent without a limit ("Not measured").
+The result limits live output and the frame rate of baked movies.
+
+1. Select the device, **Frame-rate test…**, **Start**. This lights the string. The patterns flicker; the last row
+   flashes the whole string. Use **Skip this row** if anyone nearby is sensitive to flashing light.
+2. The test plays a pattern at some frame rate. Answer **Looks correct** or **Looks wrong**; it halves the range
+   each time, at most six answers per row.
+3. Rows: 5 %, 25 %, 50 %, 100 % of the LEDs changing per frame, then "Whole string flashes" (only in the default
+   output mode).
+4. After the last row the result is stored with the device and shown under **Frame timing**. **Close (lights off)**
+   leaves the test at any time without changing anything.
+
+How to judge:
+
+- LED rows: blocks of LEDs step through red, green, blue. **Correct** = every block shows one clean color and the
+  steps come evenly. **Wrong** = mixed colors inside a block, flicker, or the lights stall and jump.
+- Flash row: the whole string flashes white. **Correct** = even flashing. **Wrong** = stutter, missed flashes, colors.
+- When unsure, answer **Looks wrong**: a rate that is too low only costs smoothness, one that is too high shows
+  broken frames. Look at the far end of the string too.
+- If sending fails during the test it stops and saves nothing; press **Start** again.
+
+## 4. Installations
+
+An installation is a named set of devices that hang together (the tree, the wall) with one scan and its device groups.
+
+- **New**, then type a name and tick the devices. The order of ticking is the order of the LEDs.
+- **Device groups**: **Add group**, name it, tick its members. Effects can be limited to a group (mask "DeviceGroup"),
+  e.g. "inner string" and "outer string".
+- **Duplicate** copies everything including positions. **Delete** removes the installation and its scan.
+- **Scan** opens the Scan screen on the selected installation.
+- The line under the name says **Not scanned**, **Scanned, N uncertain**, or **Devices changed, needs a rescan**.
+  The last one appears when devices were ticked or unticked (or a device's LED count changed): LEDs of devices that
+  stayed keep their positions, new ones have none, and the saved stops no longer fit. Scan again from the start.
+
+Every change here is saved at once.
+
+## 5. Scan
+
+The lights show all-on, all-off and a series of blink patterns; the camera takes a picture of each and the app works
+out which light is which LED. All devices of the installation are scanned together.
+
+### Before the first capture
+
+1. Pick the **Installation** and **What is scanned**:
+   - **Wall (2D, one picture)**: one camera position, flat positions. Enter the **width of the lit area**.
+   - **Tree (3D, walk around it)**: several stops around the tree. Enter the **height of the lit tree**.
+   The result is scaled to that size, so measure it roughly right.
+2. Make the room dark. Switch off other lights, screens and anything that blinks; cover windows and mirrors behind
+   the lights if you can.
+3. Pick the **Camera** and press **Start camera**.
+4. Exposure: leave **Fixed exposure** ticked and move the slider until the picture is nearly black and the lights
+   are small separate dots. Left = darker. Too bright: the room is visible and neighbouring LEDs melt together.
+   Too dark: dim LEDs vanish. This is the biggest lever (in a lit room automatic exposure found 152 of 400 LEDs,
+   exposure -8 found 327). On Linux the slider is disabled; on Android it is exposure compensation, not a fixed value.
+5. Defaults that usually stay: **Hold per pattern** 400 ms, **take pictures as soon as the lights change** on,
+   **Pattern brightness** 0.5.
+
+**Demo (simulated lights and camera)** runs the whole flow without hardware and does not touch the real devices.
+
+### Capture
+
+- **Capture stop** takes one stop: it runs the patterns twice (two passes, the second at double brightness) and
+  merges them, because each pass loses different LEDs. The lights are off afterwards. **Cancel** stops and switches off.
+- The bottom lines show what to do next, how many LEDs are identified, and the result of the last stop. The right
+  view shows the computed positions (and the camera positions of a tree scan).
+- Hold the camera still during a stop: lean it on something or use a tripod. A phone held by hand works, but a
+  moving camera is the usual reason for a retake.
+
+Wall: stand straight in front, everything in the picture, **Capture stop**, check, **Save**. Capturing again
+replaces the stop.
+
+Tree:
+
+1. Stop 1: 2–3 m away, the whole tree in the picture, camera upright.
+2. Walk an eighth of the way around, same distance, same way of holding the camera, **Capture stop**. Repeat, about
+   8 stops. Positions appear from the second stop on.
+3. The ring shows which sides have a stop. When it is closed the guidance says so; add stops facing LEDs that are
+   still orange or red if you want.
+4. **Save**.
+
+After a stop:
+
+| Message | What to do |
+| --- | --- |
+| "The camera moved during this stop, so it was not used" | Hold still, capture again from the same spot. |
+| "Stop N could not be placed" / "does not fit the others" | **Remove last stop**, take it again nearer to an earlier stop. |
+| "This picture is W x H, the earlier stops are …" | The phone was turned. Hold it as before, or **Start over**. |
+| "No LED could be identified" | Camera does not see the lights, or the picture is too bright: see Troubleshooting. |
+| "Left out N LEDs seen away from their neighbours" | Reflections were dropped. Normal. |
+| "The camera did not show N pattern changes" | Camera or controller lag: untick "as soon as the lights change" and raise the hold (try 700 ms). |
+
+### Saving, drafts, adding a stop later
+
+- Nothing changes in the installation before **Save**. **Unsaved stops** is shown until then.
+- Captured stops are written to a draft file at once. If the app closes or you leave the installation, they are
+  restored next time ("Restored N stops…"): press **Compute positions**, then **Save**, or go on capturing.
+- **Compute positions** solves again, e.g. after changing height or width. **Start over** forgets the stops.
+- To improve a tree scan later: open the installation on the Scan screen (its saved stops load by themselves),
+  **Capture stop** from the side that needs it, **Save**.
+- Saving a scan computes all positions again. Corrections made by hand on the Correct screen are lost; the screen
+  warns in orange when the installation has any.
+
+Colors in the scan view: green = measured, orange = uncertain, red = not seen (placed between its neighbours on
+the string).
+
+## 6. Correct
+
+Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
+tap selects, double tap re-frames.
+
+Status colors: **green** measured, **orange** uncertain, **yellow** interpolated (not seen, placed between
+neighbours), **blue** corrected by hand.
+
+1. Pick the installation. The list starts filtered to **Needs a look** (uncertain and interpolated).
+2. Switch **On the real lights** on: the selected LED blinks on the string, so you can compare where it really is
+   with where the view shows it.
+3. Fix the selected LED:
+   - **Drag** it in the 3D view (it moves in the screen plane; turn the view to move it in depth).
+   - **X− X+ Y− Y+ Z− Z+** move it one **Step** along an axis (Y is up).
+   - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
+   - **Mark as correct** keeps the position and stops flagging it.
+   Any of these makes it blue (manual).
+4. **Undo** takes back the last step. **Save** saves; leaving the screen or changing installation saves too.
+
+### Slice check
+
+Finds misplaced LEDs you would not spot in the list. Switch **Slice on** (and "On the real lights"): only the LEDs
+that the scan puts inside a thin slab light up. Choose the **Axis** and **Thickness**, move the slider through the
+installation and watch the real lights: they should form a clean band that moves steadily. A light that is on
+well ahead of or behind the band is misplaced: tap it in the 3D view and fix it. Do it once per axis.
+**Brightness on the lights** dims the band.
+
+### Automatic check (verification stop)
+
+Tree scans only (it needs the camera facts a 3D scan finds). Stand somewhere you did **not** scan from, same camera
+held the same way as for the scan, lights in the picture, **Capture and check**. Every LED seen farther than
+**Misplaced from** (pixels) from where the scan says it should appear is listed, worst first, and marked uncertain.
+Pick one from the list to select it. It needs at least 8 known LEDs in the picture. "None looks misplaced" can also
+mean the camera position could not be worked out; check from a second spot.
+
+## 7. Effects
+
+A **show** holds **scenes**; a scene is a stack of **layers**; a layer is one effect with its parameters, blending
+and masks. The open show is shared with the Timeline screen.
+
+- **Show**: type a name and **Save**; **Open** loads a saved one; **New** starts empty. Shows are not saved by themselves.
+- **Scenes**: **Add scene**, rename, **Remove**.
+- **Layers (bottom first)**: choose an effect from the list (Chase, Twinkle, Sparkle, Fire, Spiral, Sphere,
+  Expression, …) and **Add as layer**. The tick box switches a layer off without removing it. **Up** / **Down** reorder.
+
+### The selected layer
+
+- **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades the layer.
+- **Priority**: higher draws on top; equal priorities go by list order.
+- **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
+- Each parameter is one of:
+  - **Constant**: slider and number box (the box takes values outside the slider's range).
+  - **Keyframes**: "at N s: value" entries, **Add key**.
+  - **Music**: an input (Bass, Mid, Treble, Level, BeatPulse) mapped from a value at silence to a value at full input.
+- **Sphere**: center and radius are **Saved in** percent or meters. Percent carries over to other installations;
+  meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
+- **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
+  `t` (seconds), `bass mid treble level beat`. A broken formula is shown in red and renders as 0.
+
+### Masks
+
+A mask limits where a layer shows. **Add mask** after picking a kind; with several masks an LED must pass all of them.
+
+| Kind | Selects |
+| --- | --- |
+| Slice, Box, Sphere | A region in space, saved in percent or meters. A Sphere mask in percent is stretched like the installation; use meters for a round one. |
+| HeightBand, AngleSector | A band of height; a sector of the angle around the vertical axis. |
+| ChainRange | A range of LED numbers along a device's string. |
+| DeviceSet | The ticked devices. |
+| DeviceGroup | A device group of the installation (made on the Installations screen). |
+| Capability | Devices with real white LEDs and/or devices with full color. |
+
+Device masks refer to devices and groups by identity. A show opened on an installation that lacks them says so in
+red at the top; those layers light nothing there.
+
+### Units
+
+Positions and sizes are shown in the unit chosen under **Settings**. Changing "Saved in" on a sphere or mask keeps
+it where it is and only changes what is stored. Before an installation is scanned nothing can be converted and
+numbers are shown as stored.
+
+### Play and preview
+
+- **Real lights** and **3D view** choose where it plays (tick at least one). They and **Frames per second** apply
+  from the next start.
+- **Play scene** plays the whole scene until **Stop (lights off)**.
+- **Preview** shows the selected layer alone for the number of seconds next to **Loop**: looping until
+  **Stop preview** if Loop is ticked, once per press if not. If a scene was playing it continues afterwards.
+- **Preview a group instead of the layer** previews a timeline group for its own length.
+- Edits apply while it plays.
+
+Music-bound parameters get no music here: Play scene and Preview treat the music as silent, so such a parameter
+sits at its "silence" value. Hear them on the Timeline or Music screen.
+
+## 8. Timeline
+
+Arranges clips over time, against a song if the timeline has one. Layout: left = show, timeline, scenes, groups,
+output; middle = lanes and 3D view; right = the selected track and clip.
+
+- **Timeline**: **Add** makes another one; **Length** in seconds (grows when a clip is put past the end).
+- **Music…** picks the timeline's song (mp3, wav, flac, ogg): waveform and beats appear behind the lanes and the
+  timeline grows to the song's length. **No music** removes it.
+- Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
+  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms.
+- **Add clip** places the chosen effect at the playhead on the selected track, 2 s long. **Remove clips**,
+  **Add track**, **Remove track**.
+- **Snap to beats**: clip starts and ends go to the nearest beat. Without music nothing snaps.
+- Right panel: the **track** carries blend, priority, opacity and masks for all its clips; the **clip** has start,
+  length, fade in, fade out and the effect's parameters. Keyframe times count from the clip's start.
+- **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
+  layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
+- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups. A text box that has the
+  focus keeps Ctrl+Z for its own text.
+- **Play** / pause, **Stop (lights off)**. While paused the lights hold the playhead's frame and follow it when
+  dragged. Playback stops at the end.
+- **Save** the show (left column); the timeline is part of it.
+
+### Groups and linked copies
+
+A group is a piece of timeline to reuse. Every copy follows it.
+
+1. Select clips (Ctrl+click), **Group the selected clips**. They are replaced by one copy of the new group.
+2. **Place copy** puts another copy at the playhead on the selected track.
+3. **Edit group** opens the group's content in the lanes (purple bar); changes there change every copy.
+   **Back to the timeline** returns.
+4. While editing a group: select a clip, pick a parameter under **Adjustable on copies**, **Make adjustable**.
+5. Back on the timeline, select a copy: tick a parameter under **Own values** to give this copy its own value
+   (constant, keyframes or music); unticked, it follows the group.
+6. A copy longer or shorter than its group: **Loop** starts over, **Crop** goes dark, **Stretch** plays slower or faster.
+7. **Make independent** gives the selected copy a group of its own ("… copy"); editing either no longer changes the other.
+
+A group cannot contain itself, and clips inside a group are kept within its length.
+
+## 9. Music
+
+- **Open music…** loads and analyses a file (beats, tempo, bass/mid/treble). The analysis is kept in the workspace,
+  so the same file loads at once next time. Click the waveform to seek; the meters show what effects get as music input.
+- **Lights**: pick an installation and a show, **Play with lights**. "Built-in: beat and spectrum" needs no show.
+  A saved show plays its **first** timeline; use the Timeline screen to play another one. **Lights off** stops the
+  lights and lets the music play on.
+
+### Latency calibration
+
+Sound reaches your ears later than the player thinks (Bluetooth: a lot). Calibrate once per audio output.
+
+1. Pick the installation under **Lights**. **Start calibration**.
+2. The speakers play a high and a low beep in turn, half a second apart; the lights go on with the high beep and off
+   with the low one.
+3. Move the slider (−500..500 ms) until on/off and the beeps agree. Positive = lights later.
+4. **Save for this output**.
+
+The value is kept per audio output and switches by itself when the output changes. An output that was never
+calibrated uses the value calibrated last, and the screen says so.
+
+## 10. Bake, backup and packages
+
+All three are on the **Bake** screen.
+
+### Bake
+
+Stores a scene or a stretch of a timeline on the controllers as a movie. It then plays without the app, in a loop,
+without music.
+
+1. Pick **Installation**, **Show**, **Scene or timeline**.
+2. **From** / **To** in seconds. For a scene, To is how long it runs before it loops.
+3. **Frames per second (at most)**: the movie uses the lowest of this, what each device plays, and what the
+   frame-rate test measured for a full-change frame. Fewer frames per second = longer movie in the same room.
+4. **Movie name** (up to 32 characters).
+5. **Check room on the devices** says whether it fits. The app keeps a reserve on top of the movie's own frames
+   (a tenth, at least 6 frames) because devices use some. If it does not fit: shorter or slower.
+6. **Bake and play**: renders, saves a backup, uploads to every device, then starts the movie on all of them.
+
+Things to know:
+
+- Baking stops the live output.
+- **The backup is written before each upload.** If the backup cannot be written, that movie is not uploaded.
+- If it is cancelled or a device refuses, devices that already got the movie keep it and none is started.
+- **Devices loop independently.** With several controllers each plays its own copy; they are not synchronized and
+  drift apart over time. Bake things that do not need to line up across strings, or use one controller.
+- LightShow never deletes movies by itself. **Clear all movies on the devices…** is the only way to make room, and
+  the devices can only delete **all** movies at once, including those made in the Twinkly app, which are not backed
+  up and cannot be brought back. It asks for confirmation.
+
+### Movie backup
+
+Every movie baked here is saved under `backup/` in the workspace and listed on the screen. **Back up the devices'
+movies now** copies what the devices hand out; Twinkly devices generally do not give stored movies back, so the
+result line usually reads "not downloadable" for movies from other apps.
+
+### Packages
+
+A `.lightshow` file (a zip) carries a project to another computer or the phone.
+
+- **Export**: tick installations and shows, **Export package…**. Included: the ticked installations (positions,
+  groups, their devices with addresses), the ticked shows, the music analysis. **Include the music files** adds the
+  music files from the workspace's music folder. Not included: the device list, settings, movie backup, scan stops.
+- **Import**: **Import package…**. Nothing is overwritten: what clashes comes in as "name (2)", what is already
+  there unchanged is left alone. The report lists everything. If anything in the package is wrong, nothing is imported.
+- **Import: add the package's devices…** also puts the installations' devices, with the addresses written in the
+  package, into your device list. Leave it off for a package from someone else's network.
+- A show's music path is only kept if the music file came in the package. Otherwise the report says to pick the
+  music again on the Timeline screen.
+
+Typical use: scan and edit on the desktop, export with music, copy the file to the phone, import there.
+
+## 11. Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Camera stops delivering ("The camera is not delivering frames", black preview) | Unplug the webcam and plug it in again, or pick another camera, then **Start camera**. `--cameras` shows a stuck one with 0 formats. Close other programs that use it. |
+| Lights stay on (crash, killed process, cancelled CLI scan) | `dotnet run --project src/LightShow.App.Desktop -- --off <ip>`, or Devices → Identify (it ends with off). |
+| Output stops or "Not reachable" after using the Twinkly phone app | The phone app took over the controller's session (one login at a time). Close it, then **Connect** on the Devices screen or start playing again. Do not keep both open. |
+| Device not found by the search | Add it by IP. Check the phone or PC is on the same network; guest Wi-Fi often blocks it. |
+| "'X' reports N LEDs, the installation expects M" | The string was changed in the Twinkly app. Press Connect on the Devices screen (it reads the new count), open Installations (the installation then says "needs a rescan") and scan again. |
+| Scan identifies few LEDs | In this order: darker room; exposure further left; lower **Pattern brightness** (LEDs blooming into each other); untick "as soon as the lights change" and raise **Hold** to 700 ms (lag); move closer; make sure nothing reflects the lights (window, floor). |
+| Still low | Tick **Save debug frames**, capture, and look at `scan-debug/<time>/` in the workspace: the pictures show at once whether they are too bright, too dark or blurred, and `stats.json` says how many blobs were dropped by which guard. `--decode <folder> <led count>` runs the decoder on it again. |
+| Every tree stop ends as "camera moved" | Use a tripod or lean the camera on something. With a shaky hand-held phone, untick "as soon as the lights change". |
+| Strobe or flashes out of step with the rest | Devices → **Always sent as frames**. |
+| Stutter, broken colors at high frame rates | Run the frame-rate test; lower **Frames per second**. |
+| Lights and music out of step | Music → Latency calibration, for the audio output in use. |
+| "The music … is not there any more" / "is on another computer and is not opened" | Pick the file again with **Music…** on the Timeline screen. |
+| Bake: "has room for only N" | Shorter stretch, fewer frames per second, or Clear all movies (read the warning). |
+| A red line at the top of the app at start | A workspace file could not be read; the line names it. |
+
+## 12. Known limits
+
+- **Audio is unverified without speakers**: music playback, play-in-step and the latency calibration were built
+  and tested without listening to them. Expect to calibrate, and report what is off.
+- **AWW channel order is unconfirmed**: for amber/warm/cold strings the byte order (amber, warm, cold) and the color
+  mapping are guesses. If colors look swapped on the AWW string, that is the place (`ColorEncoder.AwwOrder`).
+- **Android has not been run on a device.** Build and packaging work; camera, permissions, audio output naming and
+  the file picker are untested. Correct, Effects and Timeline use fixed desktop columns and are cramped on a phone;
+  Devices, Installations, Scan, Music and Bake are the screens to use there.
+- **Music-bound parameters are silent in preview**: Play scene and Preview on the Effects screen (and group
+  previews) render without music.
+- Fixed exposure: Windows only. Linux has no exposure control; Android offers exposure compensation.
+- Several controllers baked with the same movie drift apart (no device sync).
+- Only Twinkly devices.
+- The `--scan` command does wall scans only; tree scans need the app.
+- The workspace folder can only be changed with `LIGHTSHOW_WORKSPACE`.
+- The verification stop cannot tell "all fine" from "camera position not found".
+- An adjustable parameter of a group cannot be renamed; remove it and make it adjustable again.
