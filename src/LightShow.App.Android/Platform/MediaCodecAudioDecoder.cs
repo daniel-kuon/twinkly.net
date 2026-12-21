@@ -72,6 +72,7 @@ public sealed class MediaCodecAudioDecoder : IAudioDecoder
                     buffer.Position(info.Offset);
                     buffer.Get(block, 0, info.Size);
                     wav.Write(block, 0, info.Size);
+                    DecodedAudio.CheckSize(wav.Length, (long)rate * channels * 2); // "too long" for a file made to fill the storage
                 }
                 codec.ReleaseOutputBuffer(output, false);
                 if ((info.Flags & MediaCodecBufferFlags.EndOfStream) != 0) break;

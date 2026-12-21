@@ -24,6 +24,7 @@ public sealed class MediaFoundationAudioDecoder : IAudioDecoder
                 if (n <= 0) break;
                 writer.Write(block, 0, n);
                 done += n;
+                DecodedAudio.CheckSize(done, reader.WaveFormat.AverageBytesPerSecond); // "too long" for a file made to fill the disk
                 if (total > 0) progress?.Invoke(Math.Min(1, (double)done / total));
             }
         }

@@ -177,6 +177,8 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
 
     public (float[] Mono, int SampleRate) DecodeMono(Stream audio, Action<double>? progress = null, CancellationToken ct = default)
     {
+        // No honest song is that large, in any format; and the samples are all held in memory.
+        if (audio.CanSeek) DecodedAudio.CheckSize(audio.Length, 0);
         MiniAudioEngine engine;
         lock (_sync) engine = Engine();
         var decoder = engine.CreateDecoder(audio, out var format);
@@ -184,6 +186,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
         {
             int channels = Math.Max(1, format.Channels);
             long total = decoder.Length; // samples over all channels; 0 if the format does not say
+            DecodedAudio.CheckSize(total / channels * sizeof(float), (long)format.SampleRate * sizeof(float)); // before anything is allocated
             var mono = new List<float>(total > 0 ? (int)Math.Min(total / channels, int.MaxValue / 8) : 1 << 20);
             var block = new float[channels * 16384];
             while (true)
@@ -197,6 +200,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
                     for (int c = 0; c < channels; c++) sum += block[i + c];
                     mono.Add(sum / channels);
                 }
+                DecodedAudio.CheckSize((long)mono.Count * sizeof(float), (long)format.SampleRate * sizeof(float)); // the length it claims may be wrong
                 if (total > 0) progress?.Invoke(Math.Min(1, (double)mono.Count * channels / total));
             }
             return ([.. mono], format.SampleRate);

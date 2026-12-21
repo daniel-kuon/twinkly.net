@@ -369,10 +369,61 @@ public sealed class MusicTests : IDisposable
         Assert.DoesNotContain(formats, f => f is "hls" or "concat" or "dash" or "applehttp" or "image2" or "lavfi" or "sdp" or "rtsp");
         Assert.Equal("file:" + wav, args[^1]);
         Assert.Equal("wav", args[args.IndexOf("-f") + 1]);
+        // Output options, after -i: three hours of sound at most, and no more bytes than are refused afterwards.
+        Assert.Equal("10800", args[args.IndexOf("-t") + 1]);
+        Assert.InRange(args.IndexOf("-t"), input + 2, args.Count - 3);
+        Assert.InRange(long.Parse(args[args.IndexOf("-fs") + 1]), DecodedAudio.MaxBytes + 1, DecodedAudio.MaxBytes + (16 << 20));
 
         // A relative or odd name is made a full local path, never an option or an address.
         Assert.Equal("file:" + Path.GetFullPath("-y.m4a"), FfmpegAudioDecoder.Arguments("-y.m4a", wav)[input + 1]);
         Assert.All(FfmpegAudioDecoder.Arguments("-y.m4a", "-o.wav").Where(a => a.Contains(".m4a") || a.Contains(".wav")), a => Assert.StartsWith("file:", a));
+    }
+
+    [Fact]
+    public void Sound_that_decodes_to_more_than_the_cap_is_refused_and_leaves_nothing_behind()
+    {
+        Assert.Equal(3 * 3600, DecodedAudio.MaxSeconds);
+        Assert.Equal(2L * 1024 * 1024 * 1024, DecodedAudio.MaxBytes);
+        DecodedAudio.CheckSize(DecodedAudio.MaxBytes, 0);
+        DecodedAudio.CheckSize(176400L * DecodedAudio.MaxSeconds, 176400); // three hours of CD sound
+        Assert.Contains("too long", Assert.Throws<InvalidDataException>(() => DecodedAudio.CheckSize(DecodedAudio.MaxBytes + 1, 0)).Message);
+        Assert.Throws<InvalidDataException>(() => DecodedAudio.CheckSize(8000L * DecodedAudio.MaxSeconds + 1, 8000)); // 3 h of a small format
+
+        // A decoder that lets more through than is kept (ffmpeg stops only at the limits it is given).
+        string song = Song("song.m4a"), cache = Path.Combine(_root, "cache");
+        var e = Assert.Throws<InvalidDataException>(() =>
+            DecodedAudio.EnsureWav(new FakeDecoder(), song, HashOf(song), cache, ct: TestContext.Current.CancellationToken, maxBytes: 10000));
+        Assert.Contains("too long", e.Message);
+        Assert.Empty(Directory.GetFiles(cache));
+    }
+
+    [Fact]
+    public void Parts_left_behind_by_a_killed_decode_are_deleted_after_an_hour()
+    {
+        string song = Song("song.m4a"), cache = Path.Combine(_root, "cache");
+        Directory.CreateDirectory(cache);
+        string stale = Path.Combine(cache, "aa.wav.1.part"), fresh = Path.Combine(cache, "bb.wav.2.part"); // the second is being written by another load
+        File.WriteAllBytes(stale, [1]);
+        File.WriteAllBytes(fresh, [1]);
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddHours(-2));
+
+        DecodedAudio.EnsureWav(new FakeDecoder(), song, HashOf(song), cache, ct: TestContext.Current.CancellationToken);
+
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(fresh));
+    }
+
+    [Fact]
+    public void What_ffmpeg_says_is_read_to_the_end_but_only_the_start_is_kept()
+    {
+        var reader = new StringReader(new string('x', FfmpegAudioDecoder.MaxErrorChars) + new string('y', 300_000));
+
+        string kept = FfmpegAudioDecoder.ReadCapped(reader);
+
+        Assert.Equal(FfmpegAudioDecoder.MaxErrorChars, kept.Length);
+        Assert.DoesNotContain('y', kept);
+        Assert.Equal(-1, reader.Read()); // all of it was read: the program is not left blocked on a full pipe
+        Assert.Equal("short", FfmpegAudioDecoder.ReadCapped(new StringReader("short")));
     }
 
     [Fact]

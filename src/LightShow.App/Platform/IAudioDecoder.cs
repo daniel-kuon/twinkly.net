@@ -10,6 +10,8 @@ public interface IAudioDecoder
     /// <summary>Writes the first audio track of <paramref name="source"/> to <paramref name="wavPath"/> (created or
     /// replaced). Blocks: call it off the UI thread. What it leaves behind when it throws is the caller's to delete.</summary>
     /// <param name="progress">Gets 0..1 where the length is known beforehand; never called otherwise.</param>
+    /// <exception cref="InvalidDataException">The file cannot be decoded, or holds more sound than
+    /// <see cref="DecodedAudio.CheckSize"/> allows.</exception>
     void Decode(string source, string wavPath, Action<double>? progress = null, CancellationToken ct = default);
 }
 
@@ -18,6 +20,23 @@ public static class DecodedAudio
 {
     /// <summary>The file types miniaudio does not read.</summary>
     public static readonly IReadOnlyList<string> Extensions = [".m4a", ".aac", ".mp4"];
+
+    /// <summary>The longest sound that is decoded, in seconds (3 hours). A file's content is anyone's: a small file can
+    /// claim, or really hold, days of silence, which would fill the disk and the memory.</summary>
+    public const int MaxSeconds = 3 * 60 * 60;
+    /// <summary>The most decoded sound that is written or held, in bytes (2 GB).</summary>
+    public const long MaxBytes = 2L << 30;
+
+    private static InvalidDataException TooLong() =>
+        new($"the sound is too long: more than {MaxSeconds / 3600} hours, or {MaxBytes >> 30} GB when decoded. Cut the file shorter.");
+
+    /// <summary>Called by a decoder with what it has written so far.</summary>
+    /// <exception cref="InvalidDataException">More than <paramref name="maxBytes"/>, or than <see cref="MaxSeconds"/> at
+    /// <paramref name="bytesPerSecond"/> (0: not known).</exception>
+    public static void CheckSize(long bytes, long bytesPerSecond, long maxBytes = MaxBytes)
+    {
+        if (bytes > maxBytes || (bytesPerSecond > 0 && bytes > bytesPerSecond * MaxSeconds)) throw TooLong();
+    }
 
     public static bool NeedsDecoding(string path) => Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
@@ -37,10 +56,19 @@ public static class DecodedAudio
     /// complete) and only if all three still hold; anything else is decoded again. Whole or not there at all: the copy
     /// is written beside its place and moved in when complete.</summary>
     /// <param name="sourceHash">The SHA-256 of the source's content, in hex.</param>
+    /// <param name="maxBytes">A copy larger than this is not kept (tests lower it).</param>
+    /// <exception cref="InvalidDataException">No sound in the file, or more than is decoded (<see cref="MaxBytes"/>).</exception>
     public static string EnsureWav(IAudioDecoder decoder, string source, string sourceHash, string cacheFolder,
-        Action<double>? progress = null, CancellationToken ct = default)
+        Action<double>? progress = null, CancellationToken ct = default, long maxBytes = MaxBytes)
     {
         Directory.CreateDirectory(cacheFolder);
+        // What a decode left behind that could not clean up after itself (the app was killed): an hour later nobody writes it any more.
+        foreach (string stale in Directory.EnumerateFiles(cacheFolder, "*.part"))
+            try
+            {
+                if (File.GetLastWriteTimeUtc(stale) < DateTime.UtcNow.AddHours(-1)) File.Delete(stale);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* next time */ }
         string wavPath = Path.Combine(cacheFolder, sourceHash + ".wav"), note = wavPath + ".source";
         long sourceSize = new FileInfo(source).Length;
         string Note(long wavSize) => FormattableString.Invariant($"{sourceHash} {sourceSize} {wavSize}");
@@ -56,8 +84,9 @@ public static class DecodedAudio
             decoder.Decode(source, part, progress, ct);
             ct.ThrowIfCancellationRequested();
             if (!File.Exists(part) || new FileInfo(part).Length <= WavFile.HeaderSize) throw new InvalidDataException("no sound could be read from the file.");
-            File.Delete(note); // never a note that vouches for a copy it was not written for
             long size = new FileInfo(part).Length;
+            CheckSize(size, 0, maxBytes); // whatever the decoder let through
+            File.Delete(note); // never a note that vouches for a copy it was not written for
             File.Move(part, wavPath, overwrite: true);
             File.WriteAllText(note, Note(size));
             return wavPath;
@@ -105,14 +134,32 @@ public sealed class FfmpegAudioDecoder(string program = "ffmpeg") : IAudioDecode
     /// <summary>What ffmpeg is started with. The file is the user's pick but its content is anyone's: ffmpeg may only
     /// read it as what its name says (an MP4 container or raw AAC, never a playlist such as HLS or concat that names
     /// other files or addresses) and may open nothing but local files. "file:" + the full path keeps a name from
-    /// being read as an option or as another protocol.</summary>
+    /// being read as an option or as another protocol. The output ends after <see cref="DecodedAudio.MaxSeconds"/>
+    /// and just past <see cref="DecodedAudio.MaxBytes"/> (which <see cref="DecodedAudio.EnsureWav"/> then refuses).</summary>
     public static IReadOnlyList<string> Arguments(string source, string wavPath) =>
     [
         "-nostdin", "-v", "error", "-y",
         "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,aac",
         "-i", "file:" + Path.GetFullPath(source),
-        "-vn", "-acodec", "pcm_s16le", "-f", "wav", "file:" + Path.GetFullPath(wavPath),
+        "-vn", "-acodec", "pcm_s16le",
+        "-t", DecodedAudio.MaxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "-fs", (DecodedAudio.MaxBytes + (1 << 20)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        "-f", "wav", "file:" + Path.GetFullPath(wavPath),
     ];
+
+    /// <summary>How much of what ffmpeg says is kept for the message, in characters.</summary>
+    public const int MaxErrorChars = 64 * 1024;
+
+    /// <summary>The first <see cref="MaxErrorChars"/> of the text; the rest is read (the program must not block on a
+    /// full pipe) and dropped. A crafted file can make ffmpeg say a line per packet.</summary>
+    public static string ReadCapped(TextReader from)
+    {
+        var buffer = new char[MaxErrorChars];
+        int n = from.ReadBlock(buffer, 0, buffer.Length);
+        var rest = new char[4096];
+        while (from.Read(rest, 0, rest.Length) > 0) { }
+        return new string(buffer, 0, n);
+    }
 
     public void Decode(string source, string wavPath, Action<double>? progress = null, CancellationToken ct = default)
     {
@@ -135,7 +182,7 @@ public sealed class FfmpegAudioDecoder(string program = "ffmpeg") : IAudioDecode
                    catch (Exception e) when (e is InvalidOperationException or Win32Exception) { /* already gone */ }
                }))
         {
-            string errors = process.StandardError.ReadToEnd(); // "-v error": a few lines at most
+            string errors = ReadCapped(process.StandardError); // "-v error": a few lines for an honest file
             process.WaitForExit();
             ct.ThrowIfCancellationRequested();
             if (process.ExitCode != 0)
