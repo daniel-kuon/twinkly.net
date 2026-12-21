@@ -40,6 +40,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private OutputEngine _active; // the engine this screen played on last
     private Show _show = new();
     private bool _connecting, _looping, _playingScene;
+    private EffectInfo? _listed;  // the effect list's preview that plays (or is about to)
+    private bool _listedWasOn;    // this screen was playing when that began
     private string? _loadedId; // the installation the editor shows
 
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
@@ -70,7 +72,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddLayer();
-        }, workspace.Presets, () => SelectedLayer?.Layer.Content);
+        }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info));
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();
@@ -159,7 +161,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             if (engine != _active || !IsPlaying || _connecting) return; // another screen's output, or the engine stopping what played before
             this.Status = engine.StatusText;
-            if (engine.Status == OutputStatus.Stopped) IsPlaying = _looping = _playingScene = false; // it stopped by itself
+            if (engine.Status != OutputStatus.Stopped) return;
+            IsPlaying = _looping = _playingScene = false; // it stopped by itself
+            _listed = null;
         }
         void Frame(Rgb[] frame)
         {
@@ -493,6 +497,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private async Task Play()
     {
+        _listed = null; // Play ends the effect list's preview
         if (SelectedScene is not { } scene || !await EnsureStarted()) return;
         _playingScene = true;
         _looping = false; // Play shows the scene: a preview that was running ends
@@ -509,7 +514,33 @@ public sealed partial class EffectTestViewModel : PageViewModel
             Status = "Select a layer or a group to preview.";
             return;
         }
+        _listed = null; // this preview takes the place of the effect list's
         if (await EnsureStarted()) StartPreview();
+    }
+
+    /// <summary>Plays an effect from the effect list alone, looping, where this screen plays (a modifier on a simple
+    /// effect below it); null ends that: what played before plays on, or the lights go off if nothing did. Play,
+    /// Preview and Stop end it too.</summary>
+    public async Task PreviewEffect(EffectInfo? info)
+    {
+        if (info == null)
+        {
+            if (_listed == null) return;
+            _listed = null;
+            if (!_listedWasOn) await Stop();
+            else if (_looping) StartPreview(); // the layer preview that was looping
+            else StopPreview();
+            return;
+        }
+        if (_listed == null) _listedWasOn = IsPlaying;
+        _listed = info;
+        if (!await EnsureStarted())
+        {
+            _listed = null;
+            return;
+        }
+        // The one clicked last, if several were while connecting; none if the focus left meanwhile.
+        if (_listed is { } now) _active.Preview(EffectDemoView.DemoScene(now), Math.Max(PreviewSeconds, 0.1), loop: true);
     }
 
     private void StartPreview()
@@ -538,6 +569,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private async Task Stop()
     {
+        _listed = null;
         if (!IsPlaying) return;
         IsPlaying = _looping = _playingScene = false;
         await _active.StopAsync();

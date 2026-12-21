@@ -12,7 +12,7 @@ namespace LightShow.App.Controls;
 /// track with its clips, and the playhead. Only draws and passes the pointer on; what a drag does (snapping, limits)
 /// is decided by the <see cref="TimelineViewModel"/>.
 /// <para>Top band: click or drag moves the playhead. Clip: click selects (Ctrl adds), drag moves it (also to another
-/// row), dragging an edge resizes. Wheel scrolls in time, Ctrl+wheel zooms. A drag with the right button draws the loop
+/// row), dragging an edge resizes. Wheel scrolls in time, Ctrl+wheel zooms, the tilt wheel moves the playhead. A drag with the right button draws the loop
 /// selection, a right click clears it. An effect dragged in from the effect list becomes a clip where it is dropped.</para></summary>
 public class TimelineLanes : Control
 {
@@ -93,13 +93,16 @@ public class TimelineLanes : Control
 
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(TimelineViewModel.Position) && Timeline is { IsPlaying: true } vm && Bounds.Width > 0)
-        {
-            // Keep the moving playhead in view.
-            double x = (vm.Position - _offset) * vm.Zoom;
-            if (x < 0 || x > Bounds.Width) _offset = Math.Max(0, vm.Position - 20 / vm.Zoom);
-        }
+        if (e.PropertyName == nameof(TimelineViewModel.Position) && Timeline is { IsPlaying: true } vm) KeepInView(vm);
         InvalidateVisual();
+    }
+
+    /// <summary>Scrolls so that the playhead shows, if it has moved out of view.</summary>
+    private void KeepInView(TimelineViewModel vm)
+    {
+        if (!(Bounds.Width > 0)) return;
+        double x = (vm.Position - _offset) * vm.Zoom;
+        if (x < 0 || x > Bounds.Width) _offset = Math.Max(0, vm.Position - 20 / vm.Zoom);
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
@@ -274,7 +277,13 @@ public class TimelineLanes : Control
             vm.Zoom = Math.Clamp(vm.Zoom * Math.Pow(1.25, e.Delta.Y), 5, 800);
             _offset = Math.Max(0, t - p.X / vm.Zoom);
         }
-        else _offset = Math.Max(0, _offset - (e.Delta.Y + e.Delta.X) * 80 / Math.Max(vm.Zoom, 1));
+        else if (e.Delta.X != 0)
+        {
+            // The tilt wheel moves the playhead; tilted right (a negative X here) is forwards.
+            vm.StepPlayhead(-e.Delta.X);
+            KeepInView(vm);
+        }
+        else _offset = Math.Max(0, _offset - e.Delta.Y * 80 / Math.Max(vm.Zoom, 1));
         e.Handled = true;
         InvalidateVisual();
     }

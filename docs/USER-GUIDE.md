@@ -331,6 +331,12 @@ and masks. The open show is shared with the Timeline screen.
   of LEDs bent into half a circle; music effects hear a steady made-up beat, and modifiers are shown working on a
   simple effect below them. Type in **Search effects** to narrow the list (name, family or description). Pick one
   and press **Add as layer**, or double-click it.
+- **Click an effect to see it on the lights**: a clicked entry plays alone, looping, on the real lights and in the
+  3D view (whichever is ticked), with its default settings; a preset plays with its saved settings, a modifier on a
+  simple effect below it. The arrow keys move on to the next entry. It plays while the effect list has the focus:
+  click anywhere else (a layer, a slider, a button) and what played before comes back – the scene or the looping
+  layer preview – or the lights go off if nothing was playing. **Play scene**, **Preview**, **Stop (lights off)**
+  and leaving the screen end it too. Without an installation the status line says so and nothing lights up.
 - **Presets**: below the effect list. Select a layer, type a name, press **Save as preset**: the layer's effect is
   saved with all its settings (palette, color, parameters, keyframes, music links, expressions). Presets are listed
   first, under **My presets**, on the Effects and the Timeline screen, for every show, with a live demo. Use them like
@@ -439,10 +445,15 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
   timeline grows to the song's length. **No music** removes it.
 - **Volume** beside the time: how loud the song plays while you work. The same setting as on the Music screen.
 - Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
-  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms.
+  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
+  wheel sideways) moves the playhead: right is forwards, left is back, one beat per notch if the timeline has music
+  and **Snap to beats** is on, else 0.25 s per notch.
 - **Effect list** (below the lanes, the same list as on the Effects screen): **drag** an effect onto a track to
   make a clip where you drop it, 4 s long (start and end snap to beats if snapping is on). Double-click an effect,
   or pick it and press **Add clip**, to place it at the playhead on the selected track, 2 s long.
+  **Click** an effect to see it on the lights first: it plays alone, looping, while the list has the focus (a
+  playing timeline pauses for it). Click the lanes – the playhead or a clip – or anything else and it ends: the
+  lights show the playhead's frame again if the output was on, else they go off. **Play** and **Stop** end it too.
   **Remove clips**, **Add track**, **Remove track**. **Save as preset** under the list saves the selected clip's
   effect (see Effects, Presets).
 - **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to

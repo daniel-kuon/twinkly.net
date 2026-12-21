@@ -220,6 +220,8 @@ public sealed partial class TimelineViewModel : PageViewModel
     private int _operation;        // > 0 inside an operation: it is one undo step
     private bool _restoring;
     private bool _away;            // another screen is showing
+    private EffectInfo? _listed;   // the effect list's preview that plays (or is about to)
+    private bool _listedWasOn;     // the output was on when that began
 
     /// <param name="music">Reads and analyses music files (and loads them into <paramref name="player"/>); without it
     /// timelines play without sound.</param>
@@ -256,7 +258,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddClip();
-        }, workspace.Presets, () => SelectedClip?.Clip.Content);
+        }, workspace.Presets, () => SelectedClip?.Clip.Content, info => _ = PreviewEffect(info));
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();
@@ -456,6 +458,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             Status = engine.StatusText;
             if (engine.Status != OutputStatus.Stopped) return;
             IsOutputOn = false; // it stopped by itself
+            _listed = null;
             Pause();
             DropView();
         };
@@ -1404,6 +1407,11 @@ public sealed partial class TimelineViewModel : PageViewModel
             Pause();
             return;
         }
+        if (_listed != null) // Play ends the effect list's preview
+        {
+            _listed = null;
+            _active.StopPreview();
+        }
         if (Current == null || !await EnsureStarted()) return;
         try
         {
@@ -1429,6 +1437,58 @@ public sealed partial class TimelineViewModel : PageViewModel
         catch (Exception e) { Status = e.Message; }
         IsPlaying = false;
     }
+
+    /// <summary>Plays an effect from the effect list alone, looping, on the lights and in the 3D view (a modifier on a
+    /// simple effect below it); a playing timeline pauses for it. Null ends that: the lights hold the playhead's frame
+    /// again if the output was on before, else they go off. Play and Stop end it too.</summary>
+    public async Task PreviewEffect(EffectInfo? info)
+    {
+        if (info == null)
+        {
+            if (_listed == null) return;
+            _listed = null;
+            if (!_listedWasOn) await Stop();
+            else if (IsOutputOn) _active.StopPreview();
+            return;
+        }
+        if (_listed == null) _listedWasOn = IsOutputOn;
+        _listed = info;
+        if (IsPlaying) Pause(); // the playhead waits; the preview must not run against a playing timeline
+        if (!await EnsureStarted())
+        {
+            _listed = null;
+            return;
+        }
+        // The one clicked last, if several were while connecting; none if the focus left meanwhile.
+        if (_listed is { } now) _active.Preview(Controls.EffectDemoView.DemoScene(now), DroppedClipSeconds, loop: true);
+    }
+
+    /// <summary>Moves the playhead by <paramref name="notches"/> steps of the tilt wheel, forwards if positive: from
+    /// beat to beat (the very start counts as one) when the music has beats and <see cref="SnapToBeats"/> is on, else
+    /// by <see cref="WheelStepSeconds"/> each.</summary>
+    public void StepPlayhead(double notches)
+    {
+        if (notches == 0 || !double.IsFinite(notches)) return;
+        if (!SnapToBeats || Music is not { Beats: { Length: > 0 } beats })
+        {
+            Seek(Position + notches * WheelStepSeconds);
+            return;
+        }
+        const double same = 1e-6; // closer than this the playhead is on the beat
+        int count = Math.Max(1, (int)Math.Round(Math.Abs(notches)));
+        int after = Array.FindIndex(beats, b => b > Position + same); // the first beat past the playhead
+        if (after < 0) after = beats.Length;
+        if (notches > 0) Seek(after + count - 1 < beats.Length ? beats[after + count - 1] : Length);
+        else
+        {
+            int before = after - 1;
+            while (before >= 0 && beats[before] >= Position - same) before--;
+            Seek(before - (count - 1) >= 0 ? beats[before - (count - 1)] : 0);
+        }
+    }
+
+    /// <summary>One notch of the tilt wheel without beats to go by.</summary>
+    public const double WheelStepSeconds = 0.25;
 
     /// <summary>Moves the playhead; the music and the lights follow.</summary>
     [RelayCommand]
@@ -1481,6 +1541,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     [RelayCommand]
     private async Task Stop()
     {
+        _listed = null;
         Pause();
         if (IsOutputOn)
         {

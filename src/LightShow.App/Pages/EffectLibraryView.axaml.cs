@@ -22,6 +22,11 @@ public partial class EffectLibraryView : UserControl
         List.AddHandler(PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
         List.AddHandler(PointerMovedEvent, OnMoved, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
         List.AddHandler(PointerReleasedEvent, (_, _) => _press = null, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+        // While the list has the focus a clicked entry plays on the lights; the view model ends that when the focus leaves.
+        List.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsKeyboardFocusWithinProperty && DataContext is EffectLibraryViewModel vm) vm.HasFocus = List.IsKeyboardFocusWithin;
+        };
         List.DoubleTapped += (_, e) =>
         {
             if (ItemAt(e.Source) is { } item) (DataContext as EffectLibraryViewModel)?.Activate(item);
@@ -32,8 +37,24 @@ public partial class EffectLibraryView : UserControl
 
     private static EffectLibraryItem? ItemAt(object? source) => (source as StyledElement)?.DataContext as EffectLibraryItem;
 
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (DataContext is EffectLibraryViewModel vm) vm.HasFocus = false; // the screen was left
+    }
+
     private void OnPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && ItemAt(e.Source) is { } clicked && DataContext is EffectLibraryViewModel vm)
+        {
+            // On the way down the press has not moved the focus here yet; on the way up it has, or it never will.
+            if (e.Route == RoutingStrategies.Tunnel)
+            {
+                vm.HasFocus = true;
+                vm.Click(clicked);
+            }
+            else vm.HasFocus = List.IsKeyboardFocusWithin;
+        }
         _pressed = AllowDrag && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ? ItemAt(e.Source) : null;
         (_press, _at) = (_pressed == null ? null : e, e.GetPosition(this));
     }

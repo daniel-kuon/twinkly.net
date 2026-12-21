@@ -1,3 +1,6 @@
+using Avalonia.VisualTree;
+using Avalonia;
+using Avalonia.Headless;
 using LightShow.App.Controls;
 using System.Diagnostics;
 using System.Numerics;
@@ -961,5 +964,130 @@ public sealed class EffectEditorTests : IDisposable
         _vm.MoveHandleCommand.Execute(new HandleDrag(0, new Vector3(1, 2, 0.5f), false, true));
         Assert.Equal(0.5f, Stored(_vm.SelectedLayer!, "y"));
         Assert.Equal(saved, _vm.Status);
+    }
+    [Fact]
+    public async Task An_effect_clicked_in_the_list_plays_until_the_list_loses_focus_then_what_played_before_comes_back()
+    {
+        var solid = _vm.Effects.First(e => e.TypeName == "solid");
+        Add("solid", Blue);
+
+        // Nothing playing: the click switches the output on, losing the focus switches the lights off.
+        await _vm.PreviewEffect(solid);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        Assert.Equal(1, (await Step()).R);
+        Assert.True(Sent > 0);
+        await _vm.PreviewEffect(null);
+        Assert.False(_vm.IsPlaying);
+        Assert.True(_device.IsOff);
+
+        // A scene playing: it plays on afterwards.
+        await _vm.PlayCommand.ExecuteAsync(null);
+        Assert.Equal(Blue, await Step());
+        await _vm.PreviewEffect(solid);
+        Assert.Equal(1, (await Step()).R);
+        await _vm.PreviewEffect(null);
+        Assert.True(_vm.IsPlaying);
+        Assert.Equal(Blue, await Step());
+
+        // Play ends it; the focus leaving later changes nothing.
+        await _vm.PreviewEffect(solid);
+        Assert.Equal(1, (await Step()).R);
+        await _vm.PlayCommand.ExecuteAsync(null);
+        Assert.Equal(Blue, await Step());
+        await _vm.PreviewEffect(null);
+        Assert.True(_vm.IsPlaying);
+        Assert.Equal(Blue, await Step());
+
+        // Stop while it previews: off for good.
+        await _vm.PreviewEffect(solid);
+        await _vm.StopCommand.ExecuteAsync(null);
+        Assert.True(_device.IsOff);
+        await _vm.PreviewEffect(null);
+        Assert.False(_vm.IsPlaying);
+
+        // A looping layer preview comes back as well.
+        await _vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(Blue, await Step());
+        await _vm.PreviewEffect(solid);
+        Assert.Equal(1, (await Step()).R);
+        await _vm.PreviewEffect(null);
+        Assert.Equal(Blue, await Step());
+
+        // Leaving the screen ends it.
+        await _vm.PreviewEffect(solid);
+        await _vm.LeaveAsync();
+        Assert.False(_vm.IsPlaying);
+        Assert.True(_device.IsOff);
+
+        // No installation: a reason, no output.
+        _vm.Selected = null;
+        await _vm.PreviewEffect(solid);
+        Assert.False(_vm.IsPlaying);
+        Assert.Contains("installation", _vm.Status);
+    }
+
+    [Fact]
+    public void The_list_previews_what_is_clicked_or_selected_while_it_has_focus_and_ends_that_when_the_focus_leaves()
+    {
+        var calls = new List<EffectInfo?>();
+        var list = new EffectLibraryViewModel(_ => { }, _ => { }, preview: calls.Add);
+        var (a, b) = (list.Items[1], list.Items[2]);
+
+        list.Selected = a; // without focus, e.g. picked by the screen
+        list.HasFocus = false;
+        Assert.Empty(calls);
+
+        list.HasFocus = true;
+        list.Click(a); // an entry that was selected already
+        Assert.Equal([a.Info], calls);
+        list.Click(b); // a click selects
+        list.Selected = b;
+        Assert.Equal([a.Info, b.Info], calls);
+        list.Selected = a; // arrow keys
+        Assert.Equal([a.Info, b.Info, a.Info], calls);
+
+        list.HasFocus = false;
+        list.HasFocus = false;
+        Assert.Equal([a.Info, b.Info, a.Info, null], calls);
+
+        // A modifier is previewed on a simple effect below it.
+        var modifier = EffectRegistry.All.First(i => i.Create() is Modifier);
+        Assert.Equal(2, EffectDemoView.DemoScene(modifier).Layers.Count);
+        Assert.Single(EffectDemoView.DemoScene(EffectRegistry.All.First(i => i.TypeName == "solid")).Layers);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void A_click_on_a_list_entry_previews_it_until_the_focus_goes_elsewhere()
+    {
+        var calls = new List<EffectInfo?>();
+        var list = new EffectLibraryViewModel(_ => { }, _ => { }, preview: calls.Add);
+        var view = new EffectLibraryView { DataContext = list };
+        var other = new Avalonia.Controls.Button { Content = "Other" };
+        var panel = new Avalonia.Controls.DockPanel();
+        Avalonia.Controls.DockPanel.SetDock(other, Avalonia.Controls.Dock.Bottom);
+        panel.Children.Add(other);
+        panel.Children.Add(view);
+        var window = new Avalonia.Controls.Window { Width = 400, Height = 600, Content = panel };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var row = window.GetVisualDescendants().OfType<Avalonia.Controls.ListBoxItem>().ElementAt(1);
+        var at = row.TranslatePoint(new Avalonia.Point(100, 10), window)!.Value;
+        window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+        window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+        Assert.Equal([list.Items[1].Info], calls);
+        window.MouseDown(at, Avalonia.Input.MouseButton.Left); // again: it starts over
+        window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+        Assert.Equal([list.Items[1].Info, list.Items[1].Info], calls);
+
+        other.Focus();
+        Assert.Null(calls[^1]);
+        Assert.Equal(3, calls.Count);
+
+        window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+        window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+        Assert.Equal(4, calls.Count);
+        window.Content = null; // the screen is left
+        Assert.Null(calls[^1]);
     }
 }

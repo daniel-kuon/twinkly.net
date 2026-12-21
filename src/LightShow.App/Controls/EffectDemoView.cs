@@ -64,16 +64,22 @@ public class EffectDemoView : Control
             sinceBeat < 2 / FramesPerSecond, false);
     }
 
+    /// <summary>A fresh copy of the effect alone as a scene, for the demos and the preview from the effect list.</summary>
+    public static Scene DemoScene(EffectInfo info)
+    {
+        var effect = info.Create();
+        // A modifier changes what is below it: particles need something that lights up here and there, the rest something that moves.
+        LightShow.Effects.Effect? below = effect is ParticleModifier ? new Sparkle() : effect is Modifier ? new Chase() : null;
+        return new Scene { Layers = below == null ? [new Layer { Content = effect }] : [new Layer { Content = below }, new Layer { Content = effect }] };
+    }
+
     /// <summary>The colors of the sheet <paramref name="t"/> seconds into the demo, one per LED of <see cref="Geometry"/>.</summary>
     public ReadOnlySpan<Rgb> RenderFrame(double t)
     {
         if (Info is not { } info) return default;
         if (_scene == null)
         {
-            var effect = info.Create();
-            // A modifier changes what is below it: particles need something that lights up here and there, the rest something that moves.
-            LightShow.Effects.Effect? below = effect is ParticleModifier ? new Sparkle() : effect is Modifier ? new Chase() : null;
-            _scene = new Scene { Layers = below == null ? [new Layer { Content = effect }] : [new Layer { Content = below }, new Layer { Content = effect }] };
+            _scene = DemoScene(info);
             // Live: a demo that was out of view carries on at the new time instead of replaying what it missed.
             _renderer = new ShowRenderer(new Show(), Geometry) { LiveMode = true, MusicAt = MusicAt };
         }

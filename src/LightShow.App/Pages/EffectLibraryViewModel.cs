@@ -25,16 +25,20 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     private readonly Action<EffectInfo> _picked, _activated;
     private readonly PresetLibrary? _presets;
     private readonly Func<Effect?>? _current;
-    private EffectInfo? _currentInfo;
+    private readonly Action<EffectInfo?>? _preview;
+    private EffectInfo? _currentInfo, _previewed;
     private string? _armedDelete; // the preset a first press of Delete asked about
 
     /// <param name="picked">Called with the effect that was selected in the list.</param>
     /// <param name="activated">Called with the effect that was double-clicked: add it.</param>
     /// <param name="presets">The workspace's presets, listed first; null lists the built-in effects only.</param>
     /// <param name="current">The effect <see cref="SavePresetCommand"/> saves (the selected layer or clip), or null when none is.</param>
-    public EffectLibraryViewModel(Action<EffectInfo> picked, Action<EffectInfo> activated, PresetLibrary? presets = null, Func<Effect?>? current = null)
+    /// <param name="preview">Called with the effect to play on the lights (clicked or selected while the list has the
+    /// focus), and with null when that ends (the focus left the list).</param>
+    public EffectLibraryViewModel(Action<EffectInfo> picked, Action<EffectInfo> activated, PresetLibrary? presets = null, Func<Effect?>? current = null,
+        Action<EffectInfo?>? preview = null)
     {
-        (_picked, _activated, _presets, _current) = (picked, activated, presets, current);
+        (_picked, _activated, _presets, _current, _preview) = (picked, activated, presets, current, preview);
         Items = [.. Matching("")];
         if (presets != null)
         {
@@ -56,6 +60,29 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     [ObservableProperty] public partial string? PresetStatus { get; private set; }
     /// <summary>Presets can be saved from this screen.</summary>
     public bool CanSavePresets => _presets != null && _current != null;
+
+    /// <summary>The list has the keyboard focus (set by the view). Losing it ends the preview.</summary>
+    public bool HasFocus
+    {
+        get;
+        set
+        {
+            field = value;
+            if (!value && _previewed != null) Preview(null);
+        }
+    }
+
+    /// <summary>The entry was clicked: it plays (again) while the list has the focus.</summary>
+    public void Click(EffectLibraryItem item)
+    {
+        if (HasFocus) Preview(item.Info);
+    }
+
+    private void Preview(EffectInfo? info)
+    {
+        _previewed = info;
+        _preview?.Invoke(info);
+    }
 
     private IEnumerable<EffectLibraryItem> Matching(string search)
     {
@@ -88,6 +115,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     partial void OnSelectedChanged(EffectLibraryItem? value)
     {
         if (_armedDelete != null) (_armedDelete, PresetStatus) = (null, null); // the question was about another entry
+        if (HasFocus && value != null && value.Info != _previewed) Preview(value.Info); // also by the arrow keys; a click got there first
         if (value == null || value.Info == _currentInfo) return;
         _currentInfo = value.Info;
         if (value.IsPreset) PresetName = value.Name; // saving again updates it

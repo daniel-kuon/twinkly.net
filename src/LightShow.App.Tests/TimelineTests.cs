@@ -1213,4 +1213,147 @@ public sealed class TimelineTests : IDisposable
         _vm.SeekCommand.Execute(3.5);
         Assert.Same(handles, _vm.Handles);
     }
+    private EffectInfo Info(string type) => _vm.Effects.First(e => e.TypeName == type);
+
+    [Fact]
+    public async Task An_effect_clicked_in_the_list_plays_on_the_lights_until_the_list_loses_focus()
+    {
+        // Output off: the click switches it on, losing the focus switches the lights off again.
+        await _vm.PreviewEffect(Info("solid"));
+        Assert.True(_vm.IsOutputOn, _vm.Status);
+        Assert.Equal(1, await Step(), 3);
+        Assert.True(_device.SentFrames.Count + _device.SolidColors.Count > 0);
+        await _vm.PreviewEffect(null);
+        Assert.False(_vm.IsOutputOn);
+        Assert.True(_device.IsOff);
+
+        // Output on, holding the playhead's frame: that frame comes back.
+        Solid(0);
+        Brightness.Value = 0.5;
+        await Start();
+        Assert.Equal(0.5, await At(1), 3);
+        await _vm.PreviewEffect(Info("solid"));
+        Assert.Equal(1, await Step(), 3);
+        await _vm.PreviewEffect(null);
+        Assert.True(_vm.IsOutputOn);
+        Assert.Equal(0.5, await Step(), 3);
+        await _vm.StopCommand.ExecuteAsync(null);
+
+        // Stop while it previews: off, and the focus leaving later changes nothing.
+        await _vm.PreviewEffect(Info("solid"));
+        await _vm.StopCommand.ExecuteAsync(null);
+        Assert.True(_device.IsOff);
+        await _vm.PreviewEffect(null);
+        Assert.False(_vm.IsOutputOn);
+
+        // Leaving the screen ends it too.
+        await _vm.PreviewEffect(Info("solid"));
+        await _vm.LeaveAsync();
+        Assert.False(_vm.IsOutputOn);
+        Assert.True(_device.IsOff);
+
+        // No installation: a reason, no output.
+        _vm.Selected = null;
+        await _vm.PreviewEffect(Info("solid"));
+        Assert.False(_vm.IsOutputOn);
+        Assert.Contains("installation", _vm.Status);
+    }
+
+    [Fact]
+    public async Task Play_ends_the_list_preview_and_a_playing_timeline_pauses_for_one()
+    {
+        Solid(0);
+        Brightness.Value = 0.5;
+        await _vm.PreviewEffect(Info("solid"));
+        Assert.Equal(1, await Step(), 3);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null); // Play: the timeline shows, not the preview
+        Assert.True(_vm.IsPlaying);
+        Assert.Equal(0.5, await Step(), 3);
+        await _vm.PreviewEffect(null); // the focus leaves later: nothing to end, it plays on
+        Assert.True(_vm.IsPlaying);
+        Assert.True(_vm.IsOutputOn);
+        Assert.Equal(0.5, await Step(), 3);
+
+        await _vm.PreviewEffect(Info("solid")); // clicked while it plays: the playhead stops for it
+        Assert.False(_vm.IsPlaying);
+        Assert.Equal(1, await Step(), 3);
+        await _vm.PreviewEffect(null);
+        Assert.True(_vm.IsOutputOn);
+        Assert.Equal(0.5, await Step(), 3); // the playhead's frame is held again
+    }
+
+    [Fact]
+    public async Task The_tilt_wheel_steps_the_playhead_by_a_quarter_second_or_by_beats_when_snapping_to_music()
+    {
+        _vm.StepPlayhead(1);
+        Assert.Equal(0.25, _vm.Position);
+        _vm.StepPlayhead(2);
+        Assert.Equal(0.75, _vm.Position);
+        _vm.StepPlayhead(-1);
+        Assert.Equal(0.5, _vm.Position);
+        _vm.StepPlayhead(-9);
+        Assert.Equal(0, _vm.Position);
+        _vm.SeekCommand.Execute(_vm.Length - 0.1);
+        _vm.StepPlayhead(1);
+        Assert.Equal(_vm.Length, _vm.Position);
+
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        double[] beats = [.. _vm.Analysis!.Beats.Where(b => b > 1e-3)];
+        Assert.True(beats.Length > 5, _vm.Status);
+        _vm.SeekCommand.Execute(0.0);
+        _vm.StepPlayhead(1);
+        Assert.Equal(beats[0], _vm.Position);
+        _vm.StepPlayhead(2);
+        Assert.Equal(beats[2], _vm.Position);
+        _vm.StepPlayhead(-1);
+        Assert.Equal(beats[1], _vm.Position);
+        _vm.SeekCommand.Execute((beats[1] + beats[2]) / 2); // between two beats
+        _vm.StepPlayhead(-1);
+        Assert.Equal(beats[1], _vm.Position);
+        _vm.SeekCommand.Execute((beats[1] + beats[2]) / 2);
+        _vm.StepPlayhead(1);
+        Assert.Equal(beats[2], _vm.Position);
+        _vm.StepPlayhead(-99); // the very start counts as a beat
+        Assert.Equal(0, _vm.Position);
+        _vm.StepPlayhead(999);
+        Assert.Equal(_vm.Length, _vm.Position);
+
+        _vm.SnapToBeats = false;
+        _vm.SeekCommand.Execute(1.0);
+        _vm.StepPlayhead(1);
+        Assert.Equal(1.25, _vm.Position);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void In_the_lanes_the_tilt_wheel_moves_the_playhead_and_the_main_wheel_still_scrolls_and_zooms()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Timeline");
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var lanes = window.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        Point In(double x, double y) => lanes.TranslatePoint(new Point(x, y), window)!.Value;
+
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-1, 0)); // tilted right: forwards
+        Assert.Equal(0.25, vm.Position);
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-2, 0));
+        Assert.Equal(0.75, vm.Position);
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(1, 0));
+        Assert.Equal(0.5, vm.Position);
+
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(0, 1), RawInputModifiers.Control); // zooms
+        Assert.Equal(75, vm.Zoom, 3);
+        Assert.Equal(0.5, vm.Position);
+        vm.Zoom = 60;
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(0, -1)); // scrolls 80 pixels on
+        Assert.Equal(0.5, vm.Position);
+        window.MouseDown(In(60, 10), MouseButton.Left); // the top band: the playhead goes where the click is
+        window.MouseUp(In(60, 10), MouseButton.Left);
+        Assert.Equal(200 / 60.0 - 200 / 75.0 + 80 / 60.0 + 1, vm.Position, 3); // where the zoom and the wheel left the view, plus 60 pixels
+    }
 }
