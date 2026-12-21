@@ -568,3 +568,74 @@ Decisions (mine):
 - Wall installations (Mode Wall2D): the view looks straight at the wall, no orbit; it fits the wall on load and
   resize, wheel zoom and right-drag pan stay.
 - Tilt wheel step: one beat when the timeline has beats and snapping is on, else 0.25 s per notch.
+
+## Additions round 7 (2026-12-22): UI restructure
+
+User's words: "features are spread out. Like the correction of the scan being on a different tab. Or the music
+selection. Or the effects tab being separate from the time line, check the whole structure. Add help tooltips to
+explain how fields or features work, do not spread a text description over the whole width like the explanation of
+the timeline. Add formatting to text. Also check how the display of effect properties can be improved."
+After seeing sketches A (merged Show screen) and B (Effects separate) the user chose **A, merged**, and added: "Put the
+play pause button next to the timeline and add controls to step forward backward by frame".
+
+### Approaches
+- A (chosen): one Show screen = effect list + scenes/groups left, 3D/2D view centre-top, music strip + timeline
+  centre-bottom with the transport, property panel right. Music tab removed.
+- B: keep Effects and Timeline as two screens with a shared top bar. Rejected by the user.
+- Full rewrite of both view models into one: rejected (my call) — the two view models are tested and work; the new
+  screen composes them, shared state moves up.
+
+### Decided by the user
+- Merged Show screen (sketch A). Transport (play/pause) sits next to the timeline, not in the top bar.
+- Buttons to step one frame back and forward.
+- Help as "?" tooltips beside fields; no long full-width paragraphs; formatted text.
+- Scan, Correct (and the automatic/slice Check) on one screen (sketch accepted with A).
+
+### Structure
+- Navigation groups: Setup (Devices, Installations), Scan (Scan), Show (Show), Output (Bake, Backup), Settings.
+  Correct, Effects, Timeline and Music disappear as separate entries.
+- One top bar above every page: Installation picker (one shared selection for all pages), Show picker with
+  Save / Open / New (shown on Show, Bake), Undo / Redo (Show), Lights on/off state. Pages lose their own copies.
+- Show screen:
+  - Left: Effects library (presets first, click = preview on lights, drag = onto a track), Scenes (a scene = layer
+    stack; selecting one edits it: its layers list appears above the property panel and the view loops it — the old
+    Effects screen behaviour), Groups.
+  - Centre top: 3D / flat wall view with position handles.
+  - Centre bottom: music strip (song name, waveform, Music… flyout with open / no music, volume, latency calibration,
+    live bass/mid/treble/beat meters), then the transport row directly above the lanes:
+    `|◀` to start, `◀|` one frame back, `▶ / ❚❚` play/pause, `|▶` one frame forward, `■` stop (lights off),
+    time as m:ss.ff plus frame number, snap, loop. Then the lanes.
+  - Right: property panel of the selected clip or layer.
+- Frame step: one frame = 1 / the show's frame rate (the timeline's Fps). Stepping pauses playback, moves the
+  playhead by exactly one frame (clamped 0..Length) and, when output is on, the lights hold that frame. Keyboard:
+  Space play/pause, Left/Right one frame, Shift+Left/Right one beat (or 1 s without beats) — when the lanes or the
+  transport have focus (not inside a text box).
+- Scan screen: step buttons 1 Scan · 2 Correct · 3 Check on one page sharing one point cloud and one installation;
+  the Correct and Check content are today's Correction screen parts; Fill gaps appears once.
+- Output: Bake page keeps baking; Movie backup becomes its own Backup page; Packages (import/export) move to Settings.
+- Music: the Music page is gone; its parts live in the Music… flyout; "Play with lights" is the Show transport.
+
+### Help and text
+- Shared styles in App.axaml: page title, section heading, field label, hint (secondary colour, max width 420),
+  warning box (amber, max width 460), error, value + unit (unit in secondary colour), monospace for formulas.
+  Per-view copies of h/hint/error are removed.
+- A reusable help marker "?" (small circle) with a ToolTip (shows on hover and on tap/press for touch), max width
+  320, supports bold runs. Every non-obvious field gets one; the long paragraphs listed in the UI audit become tooltips
+  (TimelineView lanes explanation becomes a "?" next to the transport with the shortcut list). Only safety warnings
+  stay visible (flicker warning, bake overwrites, camera scan lights LEDs), each short.
+- Copy: sentence case, short labels, units beside values not inside labels.
+
+### Property panel
+- Collapsible sections (Expander): Layer (blend, priority, opacity, white light), Color (color + swatch, palette with
+  preview), Shape/Motion params of the effect, one section per ball, Position (centre params), Expression, Masks.
+  Open/closed state remembered per section name for the session.
+- Each param row: label + "?" | value box with unit | slider below; mode as a compact segmented control
+  (= Fixed, ◆ Keys, ♫ Music, f(x) Formula) instead of a combo row.
+- Keys: a mini key strip showing the keys' times as diamonds over the clip length (click a diamond selects its row),
+  rows two lines (time, value+unit, easing on the first line; Remove as an icon button) so nothing overflows 360 px.
+- Track vs layer: on a timeline clip, Blend/Priority/Opacity are the track's and the section says so ("Track: Base").
+
+### Must keep working
+- Everything the replaced screens could do (each control finds a new home; nothing dropped silently), the existing
+  tests (adapted to the new places), autosave/undo/dirty, lights-off guarantees, de-DE number entry, Android head
+  (narrow window: left/right panels collapse behind buttons — basic, not polished).
