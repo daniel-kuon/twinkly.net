@@ -3,6 +3,7 @@ using System.Numerics;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Controls;
 using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.Core;
@@ -10,49 +11,81 @@ using LightShow.Scanning;
 
 namespace LightShow.App.Pages;
 
-/// <summary>The quick wall (2D) scan: pick or create an installation, point the camera, press Scan.
-/// Nothing lights up before Scan is pressed; no error leaves this class, they end up in <see cref="Status"/>.</summary>
+/// <summary>One camera stop in the list.</summary>
+/// <param name="Placed">Whether the solve found where the camera stood; null = not solved yet.</param>
+public sealed record StopItem(int Number, int Decoded, bool? Placed)
+{
+    public override string ToString() => $"Stop {Number}: {Decoded} LEDs" + (Placed == false ? " — could not be placed" : "");
+}
+
+/// <summary>The scan wizard: pick an installation and a mode (tree in 3D from several camera stops, or wall in 2D from
+/// one), capture stops, look at the result, save. All devices of the installation are scanned together. The stops are
+/// saved with the installation, so one more can be added later. Nothing lights up before a stop is captured; no error
+/// leaves this class, they end up in <see cref="Status"/>.</summary>
 public sealed partial class ScanViewModel : PageViewModel
 {
+    /// <summary>Stops a walk around a tree should have.</summary>
+    public const int SuggestedStops = 8;
+
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly ICameraSource? _camera;
-    private readonly DeviceAccess _access;
+    private readonly DeviceSession _session;
+    private readonly OutputEngine? _output;
     private readonly Action<Action> _post;
+    private readonly List<StopObservations> _stops = [];
+    private List<double?> _angles = [];
+    private ScanSolution? _solution;
     private int _previewPending;
+    private bool _loading;
+    private string? _opened;
 
-    /// <summary>How long the camera gets to adjust: after Scan had to start it, and to the lit string before the first picture.</summary>
+    /// <summary>How long the camera gets to adjust: after a capture had to start it, and to the lit string before the first picture.</summary>
     public TimeSpan SettleTime { get; init; } = TimeSpan.FromSeconds(1.5);
+    /// <summary>Camera movement during a stop (pixels) above which it is to be taken again; see <see cref="StopCaptureService.RetakeDriftPixels"/>.</summary>
+    public float RetakeDriftPixels { get; init; } = new StopCaptureService().RetakeDriftPixels;
+    /// <summary>How long the camera gets to open and to deliver its first picture, each.</summary>
+    public TimeSpan CameraStartTimeout { get; init; } = TimeSpan.FromSeconds(8);
 
-    /// <param name="camera">Null on a platform without a camera service.</param>
+    /// <param name="camera">Null on a platform without a camera service (demo mode still works).</param>
+    /// <param name="session">Where the devices are connected: the same objects the other screens use.</param>
+    /// <param name="output">Stopped before a stop is captured, so nothing else drives the lights meanwhile.</param>
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
-    public ScanViewModel(Workspace workspace, AppSettings settings, ICameraSource? camera, DeviceAccess? access = null, Action<Action>? post = null)
-        : base("Scan")
+    public ScanViewModel(Workspace workspace, AppSettings settings, ICameraSource? camera, DeviceSession session, OutputEngine? output = null,
+        Action<Action>? post = null) : base("Scan")
     {
-        _workspace = workspace;
-        _settings = settings;
-        _camera = camera;
-        _access = access ?? new DeviceAccess();
+        (_workspace, _settings, _camera, _session, _output) = (workspace, settings, camera, session, output);
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
-        if (camera != null)
-            camera.FrameArrived += frame =>
-            {
-                // Drop frames while the UI is still busy with the last one.
-                if (Interlocked.Exchange(ref _previewPending, 1) == 0)
-                    _post(() => { Preview = frame; _previewPending = 0; });
-            };
+        if (camera != null) camera.FrameArrived += OnFrame;
         Refresh();
+    }
+
+    private void OnFrame(GrayImage frame)
+    {
+        // Drop frames while the UI is still busy with the last one.
+        if (Interlocked.Exchange(ref _previewPending, 1) == 0)
+            _post(() => { Preview = frame; _previewPending = 0; });
     }
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
 
-    /// <summary>IP address of a device to make a new installation from.</summary>
-    [ObservableProperty] public partial string Address { get; set; } = "192.168.178.52";
-    public ObservableCollection<string> Found { get; } = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ModeIndex), nameof(IsTree))]
+    public partial ScanMode Mode { get; set; }
+    /// <summary>0 = tree (3D), 1 = wall (2D).</summary>
+    public int ModeIndex { get => (int)Mode; set => Mode = (ScanMode)Math.Clamp(value, 0, 1); }
+    public bool IsTree => Mode == ScanMode.Tree3D;
 
-    /// <summary>Width of the lit area in meters; the scan is scaled to it.</summary>
+    /// <summary>Height of the lit part of the tree in meters; the 3D scan is scaled to it.</summary>
+    [ObservableProperty] public partial double TreeHeight { get; set; } = 2.0;
+    /// <summary>Width of the lit area in meters; the wall scan is scaled to it.</summary>
     [ObservableProperty] public partial double WallWidth { get; set; } = 1.0;
+
+    /// <summary>Try the whole flow without hardware: simulated lights on a simulated tree (or wall), a simulated camera.
+    /// The installation's real devices are not touched.</summary>
+    [ObservableProperty] public partial bool Demo { get; set; }
+
     /// <summary>Take each pattern's picture as soon as the camera shows the change (at most 1.5 s), instead of after the hold.</summary>
     [ObservableProperty] public partial bool WaitForChange { get; set; } = true;
     /// <summary>Milliseconds a pattern is held before its picture is taken: the first two always, the rest if <see cref="WaitForChange"/> is off.</summary>
@@ -87,53 +120,123 @@ public sealed partial class ScanViewModel : PageViewModel
         catch (Exception e) { Status = e.Message; }
     }
 
-    /// <summary>Save the captured frames and decoder statistics of each scan to <c>scan-debug/</c> in the workspace.</summary>
+    /// <summary>Save the captured frames and decoder statistics of each stop to <c>scan-debug/</c> in the workspace.</summary>
     [ObservableProperty] public partial bool SaveDebugFrames { get; set; }
 
     public ObservableCollection<string> Cameras { get; } = [];
     [ObservableProperty] public partial int CameraIndex { get; set; }
     [ObservableProperty] public partial GrayImage? Preview { get; private set; }
 
-    [ObservableProperty] public partial string Status { get; private set; } = "Pick an installation, start the camera, then press Scan.";
+    /// <summary>What happens now, or what went wrong.</summary>
+    [ObservableProperty] public partial string Status { get; private set; } = "";
+    /// <summary>What to do next.</summary>
+    [ObservableProperty] public partial string Guidance { get; private set; } = "";
+    /// <summary>How many LEDs the stops so far have identified.</summary>
+    [ObservableProperty] public partial string DecodedText { get; private set; } = "";
+    /// <summary>Something about the solved result the user should know (<c>ReconstructionResult.Warning</c>), else null.</summary>
+    [ObservableProperty] public partial string? Warning { get; private set; }
+    /// <summary>Set while the saved installation has hand-corrected LEDs, which saving a scan throws away.</summary>
+    [ObservableProperty] public partial string? RescanWarning { get; private set; }
+
+    public ObservableCollection<StopItem> Stops { get; } = [];
+    /// <summary>The circle around the tree in 30° sectors, true where a stop covers it; null until two stops are solved.</summary>
+    [ObservableProperty] public partial IReadOnlyList<bool>? Coverage { get; private set; }
+    /// <summary>Where the placed stops stand around the tree, in degrees.</summary>
+    [ObservableProperty] public partial IReadOnlyList<double>? StopAngles { get; private set; }
+
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
+    /// <summary>The camera stops of the solved result, drawn into the 3D view.</summary>
+    [ObservableProperty] public partial IReadOnlyList<CameraFrustum>? Frustums { get; private set; }
+
+    /// <summary>A solved result is showing that <see cref="SaveCommand"/> would save.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    public partial bool HasResult { get; private set; }
 
     /// <summary>Reads the installation list again, keeping the selection (or taking the one that was open last).</summary>
     [RelayCommand]
     public void Refresh()
     {
         string? keep = Selected?.Id ?? _settings.LastInstallationId;
-        Installations.Clear();
+        _loading = true; // rebuilding the list must not throw away the stops captured so far
         try
         {
+            Installations.Clear();
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
         }
         catch (Exception e) { Status = e.Message; }
+        var before = Selected;
         Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        _loading = false;
+        if (Selected?.Id != before?.Id) Load();
     }
 
     partial void OnSelectedChanged(InstallationChoice? value)
     {
-        if (value == null) return;
-        try { Show(_workspace.LoadInstallation(value.Id)); }
-        catch (Exception e) { Status = e.Message; }
+        if (!_loading) Load();
     }
 
-    public override void Entered() => Refresh();
+    partial void OnModeChanged(ScanMode value)
+    {
+        if (!_loading) StartOver(); // stops of a walk around a tree are no use for a wall, and the other way round
+    }
 
-    /// <summary>Leaving the screen cancels a running scan (which switches the lights off) and frees the camera.</summary>
+    /// <summary>Shows the selected installation as it was saved, with the stops of its scan ready to be added to.</summary>
+    private void Load()
+    {
+        _stops.Clear();
+        _angles = [];
+        SetSolution(null);
+        (Positions, Colors, RescanWarning) = (null, null, null);
+        if (Selected is not { } choice) { UpdateGuidance(); return; }
+        try
+        {
+            var inst = _workspace.LoadInstallation(choice.Id);
+            Show(inst.Leds);
+            int manual = inst.Leds.Count(l => l.Status == LedStatus.Manual);
+            RescanWarning = manual == 0 ? null
+                : $"This installation has {manual} LEDs placed by hand. Saving a scan (also one with just a stop added) computes all positions again: those corrections are lost.";
+            bool scanned = inst.Leds.Any(l => l.Confidence > 0);
+            _loading = true;
+            if (scanned) Mode = inst.Mode;
+            _loading = false;
+            if (scanned && inst.Mode == ScanMode.Tree3D) TreeHeight = inst.Height;
+            if (scanned && !inst.NeedsRescan && inst.Mode == ScanMode.Tree3D && _workspace.LoadStops(choice.Id) is { } saved
+                && saved.Chain.SequenceEqual(ScanSolver.Chain(inst)) && saved.Stops.Count == saved.Angles.Count)
+            {
+                _stops.AddRange(saved.Stops);
+                _angles = saved.Angles;
+            }
+        }
+        catch (Exception e) { Status = e.Message; }
+        finally { _loading = false; }
+        UpdateStops();
+    }
+
+    /// <summary>Shows the installation the Installations screen sent here ("Scan" sets <see cref="AppSettings.LastInstallationId"/>),
+    /// else stays with the one that is selected and the stops captured so far.</summary>
+    public override void Entered()
+    {
+        string? opened = _settings.LastInstallationId;
+        Refresh();
+        if (opened != _opened && Installations.FirstOrDefault(i => i.Id == opened) is { } choice) Selected = choice;
+        _opened = opened;
+    }
+
+    /// <summary>Leaving the screen cancels a running capture (which switches the lights off) and frees the camera.</summary>
     public override async Task LeaveAsync()
     {
-        ScanCancelCommand.Execute(null);
-        await (ScanCommand.ExecutionTask ?? Task.CompletedTask); // never faults; the lights are off when it ends
-        try { if (_camera != null) await _camera.StopAsync(); }
+        Cancel();
+        await (AddStopCommand.ExecutionTask ?? Task.CompletedTask); // never faults; the lights are off when it ends
+        try { if (_camera != null) await _camera.StopAsync().WaitAsync(CameraStartTimeout); }
         catch (Exception e) { _post(() => Status = e.Message); }
     }
 
-    private void Show(Installation inst)
+    private void Show(IReadOnlyList<Led> leds)
     {
-        Positions = [.. inst.Leds.Select(l => l.Position)];
-        Colors = [.. inst.Leds.Select(l => l.Status switch
+        Positions = [.. leds.Select(l => l.Position)];
+        Colors = [.. leds.Select(l => l.Status switch
         {
             LedStatus.Measured or LedStatus.Manual => new Rgb(0.2f, 1f, 0.3f),
             LedStatus.Uncertain => new Rgb(1f, 0.6f, 0f),
@@ -141,47 +244,25 @@ public sealed partial class ScanViewModel : PageViewModel
         })];
     }
 
+    /// <summary>Stops whatever runs: starting the camera, capturing a stop, solving.</summary>
     [RelayCommand]
-    private Task Discover() => Guarded(async () =>
+    private void Cancel()
     {
-        Status = "Searching for devices…";
-        var found = await _access.DiscoverAsync(TimeSpan.FromSeconds(3));
-        Found.Clear();
-        foreach (string a in found) Found.Add(a);
-        Status = found.Count == 0 ? "No device answered. Type its IP address instead." : $"Found {found.Count} device(s).";
-        if (found.Count > 0) Address = found[0];
+        StartCameraCancelCommand.Execute(null);
+        AddStopCancelCommand.Execute(null);
+    }
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private Task StartCamera(CancellationToken ct) => Guarded(async () =>
+    {
+        Status = "Starting the camera…";
+        await EnsureCameraAsync(restart: true, ct);
+        Status = "Camera running.";
     });
 
-    /// <summary>Asks the device at <see cref="Address"/> what it is (without lighting it), adds it to the device list and
-    /// makes an unscanned installation with just this device.</summary>
-    [RelayCommand]
-    private Task AddDevice() => Guarded(async () =>
+    private async Task EnsureCameraAsync(bool restart, CancellationToken ct)
     {
-        Status = $"Asking {Address}…";
-        var info = await _access.ProbeAsync(Address.Trim());
-        var registry = _workspace.LoadRegistry();
-        registry.AddOrUpdate(info);
-        _workspace.SaveRegistry(registry);
-        var inst = Installation.CreateUnscanned([info]);
-        inst.Name = string.IsNullOrWhiteSpace(info.Name) ? info.Address : info.Name;
-        inst.Mode = ScanMode.Wall2D;
-        string id = Guid.NewGuid().ToString("N");
-        _workspace.SaveInstallation(id, inst);
-        Refresh();
-        Selected = Installations.FirstOrDefault(i => i.Id == id);
-        Status = $"Added '{inst.Name}': {info.PixelCount} LEDs ({info.Format}).";
-    });
-
-    [RelayCommand]
-    private Task StartCamera() => Guarded(async () =>
-    {
-        await EnsureCameraAsync(restart: true);
-        Status = "Camera running. Aim it so all lights are in the picture, then keep it still.";
-    });
-
-    private async Task EnsureCameraAsync(bool restart)
-    {
-        if (_camera == null) throw new InvalidOperationException("This build has no camera support.");
+        if (_camera == null) throw new InvalidOperationException("This build has no camera support. Demo mode works without one.");
         if (Cameras.Count == 0)
         {
             foreach (string name in _camera.ListCameras()) Cameras.Add(name);
@@ -189,28 +270,205 @@ public sealed partial class ScanViewModel : PageViewModel
             if (CameraIndex < 0 || CameraIndex >= Cameras.Count) CameraIndex = 0;
         }
         if (!restart && _camera.IsRunning) return;
-        await _camera.StartAsync(Math.Clamp(CameraIndex, 0, Cameras.Count - 1));
+        int index = Math.Clamp(CameraIndex, 0, Cameras.Count - 1);
+        try
+        {
+            // On its own thread and with a time limit: a webcam that hangs while opening must not hang the scan.
+            await Task.Run(() => _camera.StartAsync(index, ct), ct).WaitAsync(CameraStartTimeout, ct);
+            await _camera.NextFrameAsync(ct).WaitAsync(CameraStartTimeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            _ = Task.Run(async () => { try { await _camera.StopAsync(); } catch (Exception) { /* it is stuck; nothing to free */ } }, CancellationToken.None);
+            throw new InvalidOperationException("The camera is not delivering frames. Unplug it and plug it in again (or pick another camera), then start it again.");
+        }
         ApplyExposure();
-        if (!restart) await Task.Delay(SettleTime); // started by Scan itself: let the exposure settle before the first picture
+        if (!restart) await Task.Delay(SettleTime, ct); // started by the capture itself: let the exposure settle before the first picture
     }
 
-    [RelayCommand(IncludeCancelCommand = true)]
-    private Task Scan(CancellationToken ct) => Guarded(async () =>
+    /// <summary>Forgets the stops (the saved ones stay on disk until the next save) to scan from the beginning.</summary>
+    [RelayCommand]
+    private void StartOver()
     {
-        if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first, or add a device to create one.");
+        _stops.Clear();
+        _angles = [];
+        SetSolution(null);
+        UpdateStops();
+        Status = "";
+    }
+
+    /// <summary>Takes the newest stop out again (e.g. one that could not be placed) and solves the rest.</summary>
+    [RelayCommand]
+    private Task RemoveLastStop() => Guarded(async () =>
+    {
+        if (_stops.Count == 0) return;
+        _stops.RemoveAt(_stops.Count - 1);
+        if (Selected is { } choice) await SolveAsync(_workspace.LoadInstallation(choice.Id), CancellationToken.None);
+    });
+
+    /// <summary>Captures one camera stop on all devices of the installation and solves all stops so far. In a tree scan
+    /// this is also how a saved scan is improved later: the saved stops are still there.</summary>
+    [RelayCommand(IncludeCancelCommand = true)]
+    private Task AddStop(CancellationToken ct) => Guarded(async () =>
+    {
+        if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (make one on the Installations screen).");
         var inst = _workspace.LoadInstallation(choice.Id);
-        await EnsureCameraAsync(restart: false);
-        var stop = await QuickScan.ScanWallAsync(inst, _access, _camera!, (float)WallWidth,
-            new StopCaptureService { Warmup = SettleTime, WaitForChange = WaitForChange, Hold = TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)), Brightness = (float)Brightness },
-            s => _post(() => Status = s), ct,
-            SaveDebugFrames ? Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss")) : null);
+        if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs. Add a device to it first.");
+        if (!((IsTree ? TreeHeight : WallWidth) > 0)) throw new InvalidOperationException(IsTree ? "The tree height must be above zero." : "The wall width must be above zero.");
+
+        var capture = new StopCaptureService { Warmup = SettleTime, WaitForChange = WaitForChange, Hold = TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)), Brightness = (float)Brightness, RetakeDriftPixels = RetakeDriftPixels };
+        void Progress(string s) => _post(() => Status = s);
+        StopResult stop;
+        if (Demo)
+        {
+            // Simulated lights and a simulated camera that sees them; no waiting, there is nothing to settle.
+            Progress("Demo: rendering the camera pictures…");
+            var devices = inst.Devices.ToDictionary(d => d.Id, d => new VirtualDevice(d.Id, d.PixelCount));
+            int index = _stops.Count;
+            var camera = await Task.Run(() =>
+            {
+                var codes = CodeBook.Create(inst.Leds.Count);
+                var frames = IsTree ? FakeCameraSource.TreeFrames(codes.Count, codes, index) : FakeCameraSource.WallFrames(codes.Count, codes, shakePx: 2);
+                return new FakeCameraSource([.. inst.Devices.Select(d => devices[d.Id])], frames, codes);
+            }, ct);
+            camera.FrameArrived += OnFrame;
+            (capture.Warmup, capture.Hold, capture.PassGains) = (TimeSpan.Zero, TimeSpan.Zero, [1f]);
+            stop = await capture.CaptureAsync(inst, devices.ToDictionary(d => d.Key, ILightDevice (d) => d.Value), camera, Progress, ct);
+        }
+        else
+        {
+            await EnsureCameraAsync(restart: false, ct);
+            Progress("Connecting…");
+            stop = await capture.CaptureAsync(inst, await ConnectAsync(inst, ct), _camera!, Progress, ct);
+        }
+        if (SaveDebugFrames)
+            await Task.Run(() => QuickScan.DumpStop(stop, Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))), ct);
+
+        var seen = stop.Observations;
+        if (IsTree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
+            throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier stops are {_stops[0].Width} x {_stops[0].Height}: " +
+                                                "hold the camera the same way round as before (or start over).");
+        // A stop during which the camera moved would spoil a 3D solve; a wall has only this one picture, so it is shown.
+        if (IsTree && stop.Retake)
+            throw new InvalidOperationException($"The camera moved during this stop, so it was not used. Hold it still (lean it on something) and capture " +
+                                                $"stop {_stops.Count + 1} again from the same spot.");
+        if (seen.ById.Count == 0)
+            throw new InvalidOperationException("No LED could be identified at this stop. Check that the camera sees the lights and the room is " +
+                                                "not too bright; try a lower brightness or a longer hold time.");
+        if (!IsTree) _stops.Clear();
+        _stops.Add(seen);
+        await SolveAsync(inst, ct);
+        if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
+    });
+
+    /// <summary>The installation's devices, connected through the shared session. All or nothing.</summary>
+    // ponytail: the patterns go out through StopCaptureService's own FrameRouter (it must know when a pattern has been
+    // sent), not through OutputEngine.PlayFrames, which renders on its own clock.
+    private async Task<IReadOnlyDictionary<string, ILightDevice>> ConnectAsync(Installation inst, CancellationToken ct)
+    {
+        if (_output != null) await _output.StopAsync();
+        var devices = new Dictionary<string, ILightDevice>();
+        foreach (var info in inst.Devices)
+        {
+            bool stale = _session.Find(info.Id) != null;
+            var device = await _session.ConnectAsync(info.Driver, info.Address, info.Id, ct: ct);
+            if (stale) await _session.ReconnectAsync(info.Id, 1, ct); // its login may have run out or been taken
+            if (device.PixelCount != info.PixelCount)
+                throw new InvalidOperationException($"'{info.Name}' reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}.");
+            devices[info.Id] = device;
+        }
+        return devices;
+    }
+
+    /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved.</summary>
+    private async Task SolveAsync(Installation inst, CancellationToken ct)
+    {
+        SetSolution(null);
+        _angles = [.. new double?[_stops.Count]];
+        if (_stops.Count >= (IsTree ? 2 : 1))
+        {
+            _post(() => Status = "Computing positions…");
+            var (mode, size, stops) = (Mode, (float)(IsTree ? TreeHeight : WallWidth), _stops.ToArray());
+            var solution = await Task.Run(() => ScanSolver.Solve(inst, mode, stops, size), ct).WaitAsync(ct);
+            if (solution.Result.Success)
+            {
+                if (IsTree) _angles = ScanSolver.Angles(solution.Result);
+                SetSolution(solution);
+                Show(solution.Leds);
+                int Count(LedStatus s) => solution.Leds.Count(l => l.Status == s);
+                _post(() => Status = $"{Count(LedStatus.Measured)} of {solution.Leds.Count} LEDs measured, {Count(LedStatus.Uncertain)} uncertain (orange), " +
+                                     $"{Count(LedStatus.Interpolated)} not seen and placed between their neighbours (red). Not saved yet.");
+            }
+            else _post(() => Status = $"The positions could not be computed yet: {solution.Result.Error} Add another stop.");
+        }
+        else _post(() => Status = "");
+        UpdateStops();
+    }
+
+    private void SetSolution(ScanSolution? solution)
+    {
+        _solution = solution;
+        HasResult = solution != null;
+        Warning = solution?.Result.Warning;
+        Frustums = solution is { Calibration: { } c }
+            ? [.. solution.Result.Cameras.OfType<Scanning.Reconstruction.CameraPose>().Select(p => new CameraFrustum(p.Position,
+                Vector3.Transform(Vector3.UnitZ, p.Rotation), Vector3.Transform(-Vector3.UnitY, p.Rotation),
+                2 * MathF.Atan(c.ImageHeight / 2f / (float)c.FocalPixels), (float)c.ImageWidth / c.ImageHeight))]
+            : null;
+    }
+
+    /// <summary>Stop list, coverage, decoded count and guidance from the stops and their angles.</summary>
+    private void UpdateStops()
+    {
+        Stops.Clear();
+        bool solved = _angles.Any(a => a != null);
+        for (int i = 0; i < _stops.Count; i++)
+            Stops.Add(new StopItem(i + 1, _stops[i].ById.Count, solved && IsTree ? _angles[i] != null : null));
+        Coverage = solved ? ScanSolver.Coverage(_angles) : null;
+        StopAngles = solved ? [.. _angles.OfType<double>()] : null;
+
+        var counts = _stops.SelectMany(s => s.ById.Keys).GroupBy(id => id).Select(g => g.Count()).ToArray();
+        int total = Positions?.Count ?? 0;
+        DecodedText = _stops.Count == 0 ? ""
+            : IsTree ? $"Identified so far: {counts.Length} of {total} LEDs, {counts.Count(c => c >= 2)} of them from two or more stops."
+            : $"Identified: {counts.Length} of {total} LEDs.";
+        UpdateGuidance();
+    }
+
+    private void UpdateGuidance()
+    {
+        int n = _stops.Count;
+        Guidance =
+            Selected == null ? "Make an installation on the Installations screen, then come back to scan it."
+            : !IsTree ? (n == 0
+                ? "Wall: stand straight in front of the lights so all of them are in the picture, hold the camera still and capture."
+                : "Check the picture on the right, then save. Capturing again replaces this stop.")
+            : n == 0 ? $"Stop 1 of about {SuggestedStops}: stand 2–3 m from the tree so all of it is in the picture, hold the camera upright and still, and capture."
+            : Coverage is not { } covered ? $"Stop {n + 1} of about {SuggestedStops}: walk an eighth of the way around the tree, same distance, hold still and capture."
+            : covered.Contains(false) || n < 6
+                ? $"Stop {n + 1} of about {SuggestedStops}: walk on around the tree and capture. The ring shows which sides have a stop ({covered.Count(c => c) * ScanSolver.SectorDegrees}° of 360°)."
+                : "The tree is covered all around. Save — or add a stop facing the LEDs that are still orange or red.";
+    }
+
+    private bool CanSave() => HasResult;
+
+    /// <summary>Saves the solved positions, the camera calibration and the stops to the installation.</summary>
+    [RelayCommand(CanExecute = nameof(CanSave))]
+    private Task Save() => Guarded(() =>
+    {
+        if (Selected is not { } choice || _solution is not { } solution) return Task.CompletedTask;
+        var inst = _workspace.LoadInstallation(choice.Id);
+        if (!inst.Leds.Select(l => l.Ref).SequenceEqual(solution.Leds.Select(l => l.Ref)))
+            throw new InvalidOperationException("The installation's devices changed since these stops were captured. Start over.");
+        ScanSolver.Apply(inst, solution, Mode, (float)(IsTree ? TreeHeight : WallWidth));
+        _workspace.SaveStops(choice.Id, new SavedStops(ScanSolver.Chain(inst), [.. _stops], _angles));
         _workspace.SaveInstallation(choice.Id, inst);
         _settings.LastInstallationId = choice.Id;
-        Show(inst);
+        RescanWarning = null;
         int uncertain = inst.Leds.Count(l => l.Status == LedStatus.Uncertain);
-        // Posted, so it lands after the progress messages still on their way.
-        _post(() => Status = $"Scan saved: {stop.Observations.ById.Count} of {inst.Leds.Count} LEDs identified, {uncertain} uncertain, the rest interpolated."
-                             + (stop.Retake ? " The camera moved during the scan: keep it still and scan again." : ""));
+        Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {uncertain} uncertain."
+                 + (IsTree ? " To improve it later, come back and add a stop." : "");
+        return Task.CompletedTask;
     });
 
     private async Task Guarded(Func<Task> body)

@@ -5,13 +5,19 @@ using LightShow.Effects;
 
 namespace LightShow.App;
 
-/// <summary>The folder everything the app saves lives in: <c>devices.json</c>, <c>installations/&lt;id&gt;.json</c>,
+/// <summary>The folder everything the app saves lives in: <c>devices.json</c>, <c>installations/&lt;id&gt;.json</c> (and <c>&lt;id&gt;.stops.json</c>, the camera stops of its scan),
 /// <c>shows/&lt;name&gt;.show.json</c>, <c>music/</c> (analysis caches), <c>backup/</c> (movie backup root) and
 /// <c>settings.json</c>. Files are read and written by the library stores (atomic, versioned).</summary>
 public sealed class Workspace
 {
     private const string ShowSuffix = ".show.json";
     private static readonly JsonSerializerOptions SettingsJson = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+
+    private static readonly JsonSerializerOptions StopsJson = new()
+    {
+        IncludeFields = true, // Vector2
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, // a drift that could not be measured is NaN
+    };
 
     private Workspace(string root) => Root = root;
 
@@ -48,10 +54,24 @@ public sealed class Workspace
     public void SaveRegistry(DeviceRegistry registry) => DeviceRegistryStore.Save(registry, DevicesPath);
 
     /// <summary>Ids of the saved installations, sorted.</summary>
-    public IReadOnlyList<string> InstallationIds() => Names(InstallationsFolder, ".json");
+    public IReadOnlyList<string> InstallationIds() => [.. Names(InstallationsFolder, ".json").Where(n => !n.EndsWith(".stops", StringComparison.OrdinalIgnoreCase))];
     public Installation LoadInstallation(string id) => InstallationStore.Load(InstallationPath(id));
     public void SaveInstallation(string id, Installation installation) => InstallationStore.Save(installation, InstallationPath(id));
-    public void DeleteInstallation(string id) => File.Delete(InstallationPath(id));
+    public void DeleteInstallation(string id)
+    {
+        File.Delete(InstallationPath(id));
+        File.Delete(StopsPath(id));
+    }
+
+    /// <summary>The camera stops the installation was scanned from, or null if none were saved or the file cannot be
+    /// read (they only help a later scan; without them it starts again).</summary>
+    public Pages.SavedStops? LoadStops(string id)
+    {
+        try { return File.Exists(StopsPath(id)) ? JsonSerializer.Deserialize<Pages.SavedStops>(File.ReadAllText(StopsPath(id)), StopsJson) : null; }
+        catch (Exception e) when (e is JsonException or NotSupportedException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    public void SaveStops(string id, Pages.SavedStops stops) => AtomicFile.WriteAllText(StopsPath(id), JsonSerializer.Serialize(stops, StopsJson));
 
     /// <summary>Names of the saved shows, sorted.</summary>
     public IReadOnlyList<string> ShowNames() => Names(ShowsFolder, ShowSuffix);
@@ -82,6 +102,7 @@ public sealed class Workspace
     public void SaveSettings(AppSettings settings) => AtomicFile.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, SettingsJson));
 
     private string InstallationPath(string id) => Path.Combine(InstallationsFolder, FileName(id) + ".json");
+    private string StopsPath(string id) => Path.Combine(InstallationsFolder, FileName(id) + ".stops.json");
     private string ShowPath(string name) => Path.Combine(ShowsFolder, FileName(name) + ShowSuffix);
 
     private static IReadOnlyList<string> Names(string folder, string suffix) =>

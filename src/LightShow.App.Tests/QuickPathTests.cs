@@ -1,7 +1,6 @@
 using LightShow.App.Pages;
 using LightShow.App.Platform;
 using LightShow.Core;
-using LightShow.Scanning;
 
 namespace LightShow.App.Tests;
 
@@ -16,48 +15,6 @@ public sealed class QuickPathTests : IDisposable
         public override ILightDevice Open(DeviceInfo d) => device;
         public override Task<DeviceInfo> ProbeAsync(string address, CancellationToken ct = default) =>
             Task.FromResult(new DeviceInfo(device.Id, "virtual", address, "Cabinet", device.PixelCount, ColorFormat.Rgb));
-    }
-
-    private static FakeCameraSource FakeCamera(VirtualDevice device)
-    {
-        var codes = CodeBook.Create(Leds);
-        return new FakeCameraSource(device, FakeCameraSource.WallFrames(Leds, codes), codes);
-    }
-
-    [Fact]
-    public async Task Adding_a_device_and_scanning_saves_a_placed_wall_installation_and_leaves_the_lights_off()
-    {
-        var ws = Workspace.Open(_root);
-        var device = new VirtualDevice("dev", Leds);
-        var vm = new ScanViewModel(ws, new AppSettings(), FakeCamera(device), new VirtualAccess(device), a => a()) { HoldMs = 0, WallWidth = 0.7, SettleTime = TimeSpan.Zero };
-
-        await vm.AddDeviceCommand.ExecuteAsync(null);
-        Assert.Empty(device.SentFrames); // adding a device lights nothing
-        await vm.ScanCommand.ExecuteAsync(null);
-
-        Assert.StartsWith("Scan saved: 40 of 40", vm.Status);
-        Assert.True(device.IsOff);
-        var saved = ws.LoadInstallation(vm.Selected!.Id);
-        Assert.Equal(ScanMode.Wall2D, saved.Mode);
-        Assert.All(saved.Leds, l => Assert.Equal(LedStatus.Measured, l.Status));
-        Assert.Equal(0.7f, saved.Leds.Max(l => l.Position.X) - saved.Leds.Min(l => l.Position.X), 3);
-        Assert.True(saved.Leds[39].Position.Y > saved.Leds[0].Position.Y); // the top row is up
-        Assert.Equal(Leds, vm.Positions!.Count);
-        Assert.NotNull(vm.Preview);
-    }
-
-    [Fact]
-    public async Task A_scan_that_fails_reports_it_and_switches_the_lights_off()
-    {
-        var ws = Workspace.Open(_root);
-        var device = new VirtualDevice("dev", Leds);
-        var vm = new ScanViewModel(ws, new AppSettings(), camera: null, new VirtualAccess(device), a => a());
-        await vm.AddDeviceCommand.ExecuteAsync(null);
-
-        await vm.ScanCommand.ExecuteAsync(null);
-
-        Assert.Contains("no camera", vm.Status);
-        Assert.Empty(device.SentFrames);
     }
 
     [Fact]

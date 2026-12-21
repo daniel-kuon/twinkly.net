@@ -1,0 +1,214 @@
+using LightShow.App.Pages;
+using LightShow.App.Platform;
+using LightShow.Core;
+using LightShow.Scanning;
+
+namespace LightShow.App.Tests;
+
+public sealed class ScanWizardTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-scan-" + Guid.NewGuid().ToString("N"));
+    public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
+
+    private static readonly DeviceSession NoDevices = new((_, _) => throw new InvalidOperationException("Demo mode must not touch real devices."));
+
+    private static Installation TwoStrings() => Installation.CreateUnscanned(
+    [
+        new DeviceInfo("a", "virtual", "x", "Lower", 90, ColorFormat.Rgb), new DeviceInfo("b", "virtual", "y", "Upper", 70, ColorFormat.Rgb),
+    ]);
+
+    private static ScanViewModel Wizard(Workspace ws, ICameraSource? camera = null, DeviceSession? session = null) =>
+        new(ws, new AppSettings(), camera, session ?? NoDevices, post: a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero };
+
+    [Fact]
+    public async Task Eight_demo_stops_around_the_tree_save_a_measured_installation_and_a_later_stop_solves_with_them()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("tree", TwoStrings());
+        var vm = Wizard(ws);
+        vm.Demo = true;
+        vm.TreeHeight = 1.8;
+        Assert.True(vm.IsTree);
+        Assert.StartsWith("Stop 1 of about 8", vm.Guidance);
+        Assert.False(vm.SaveCommand.CanExecute(null));
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.Null(vm.Coverage); // one stop: nothing solved yet
+        Assert.StartsWith("Stop 2 of about 8", vm.Guidance);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.HasResult, vm.Status);
+        Assert.Contains(true, vm.Coverage!);
+        Assert.Contains(false, vm.Coverage!); // two stops do not go around
+        Assert.Equal(2, vm.Frustums!.Count);
+        Assert.Contains("of 160 LEDs", vm.DecodedText);
+        for (int i = 2; i < 8; i++) await vm.AddStopCommand.ExecuteAsync(null);
+
+        Assert.Equal(8, vm.Stops.Count);
+        Assert.All(vm.Stops, s => Assert.True(s is { Placed: true, Decoded: > 20 }, s.ToString()));
+        Assert.All(vm.Coverage!, Assert.True);
+        Assert.StartsWith("The tree is covered", vm.Guidance);
+        Assert.NotNull(vm.Preview);
+        Assert.Equal(LedStatus.Uncertain, ws.LoadInstallation("tree").Leds[0].Status); // nothing saved before Save
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        var saved = ws.LoadInstallation("tree");
+        Assert.True(saved.Leds.Count(l => l.Status == LedStatus.Measured) >= 0.8 * 160, vm.Status);
+        Assert.Equal(TwoStrings().Leds.Select(l => l.Ref), saved.Leds.Select(l => l.Ref)); // both strings, ids in chain order
+        Assert.Equal((ScanMode.Tree3D, 1.8f, false), (saved.Mode, saved.Height, saved.NeedsRescan));
+        Assert.Equal(1.8f, saved.Leds.Max(l => l.Position.Y) - saved.Leds.Min(l => l.Position.Y), 1);
+        Assert.Equal((1280, 720, 8), (saved.Calibration!.ImageWidth, saved.Calibration.ImageHeight, saved.Calibration.StopCount));
+        Assert.InRange(saved.Calibration.FocalPixels, 900, 1100); // the simulated camera has 1000
+        Assert.Equal(["tree"], ws.InstallationIds()); // the stops file is not an installation
+        Assert.Equal(8, ws.LoadStops("tree")!.Stops.Count);
+
+        // Later: the saved stops are there again, one more is solved together with them.
+        var later = Wizard(ws);
+        later.Demo = true;
+        Assert.Equal(8, later.Stops.Count);
+        Assert.All(later.Coverage!, Assert.True);
+        Assert.Equal(1.8, later.TreeHeight, 3);
+        await later.AddStopCommand.ExecuteAsync(null);
+        Assert.Equal(9, later.Stops.Count);
+        Assert.True(later.HasResult, later.Status);
+        await later.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(9, ws.LoadInstallation("tree").Calibration!.StopCount);
+        Assert.Equal(9, ws.LoadStops("tree")!.Stops.Count);
+
+        await later.RemoveLastStopCommand.ExecuteAsync(null);
+        Assert.Equal(8, later.Stops.Count);
+        Assert.True(later.HasResult);
+        later.StartOverCommand.Execute(null);
+        Assert.Empty(later.Stops);
+        Assert.False(later.HasResult);
+
+        ws.DeleteInstallation("tree");
+        Assert.Null(ws.LoadStops("tree"));
+    }
+
+    [Fact]
+    public async Task A_wall_stop_through_the_device_session_places_every_led_and_leaves_the_lights_off()
+    {
+        const int leds = 40;
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("wall", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", leds, ColorFormat.Rgb)]));
+        var device = new VirtualDevice("dev", leds);
+        var codes = CodeBook.Create(leds);
+        var vm = Wizard(ws, new FakeCameraSource(device, FakeCameraSource.WallFrames(leds, codes), codes), new DeviceSession((_, _) => device));
+        vm.ModeIndex = 1;
+        vm.WallWidth = 0.7;
+        Assert.Empty(device.SentFrames); // nothing lights up before a stop is captured
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(device.IsOff);
+        Assert.Equal("Identified: 40 of 40 LEDs.", vm.DecodedText);
+        await vm.AddStopCommand.ExecuteAsync(null); // again: replaces the stop
+        Assert.Single(vm.Stops);
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        var saved = ws.LoadInstallation("wall");
+        Assert.Equal(ScanMode.Wall2D, saved.Mode);
+        Assert.Null(saved.Calibration);
+        Assert.All(saved.Leds, l => Assert.Equal(LedStatus.Measured, l.Status));
+        Assert.Equal(0.7f, saved.Leds.Max(l => l.Position.X) - saved.Leds.Min(l => l.Position.X), 3);
+        Assert.True(saved.Leds[39].Position.Y > saved.Leds[0].Position.Y); // the top row is up
+        Assert.Equal(leds, vm.Positions!.Count);
+    }
+
+    [Fact]
+    public async Task A_demo_wall_with_more_leds_than_one_device_holds_is_all_measured()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("wall", TwoStrings());
+        var vm = Wizard(ws);
+        (vm.Demo, vm.ModeIndex) = (true, 1);
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.All(ws.LoadInstallation("wall").Leds, l => Assert.Equal(LedStatus.Measured, l.Status));
+    }
+
+    [Fact]
+    public void An_installation_with_hand_placed_leds_warns_that_a_scan_replaces_them()
+    {
+        var ws = Workspace.Open(_root);
+        var inst = TwoStrings();
+        ws.SaveInstallation("plain", inst);
+        inst.Leds[3].Status = inst.Leds[4].Status = LedStatus.Manual;
+        ws.SaveInstallation("corrected", inst);
+
+        var vm = Wizard(ws);
+        vm.Selected = vm.Installations.Single(i => i.Id == "corrected");
+        Assert.Contains("2 LEDs placed by hand", vm.RescanWarning);
+        vm.Selected = vm.Installations.Single(i => i.Id == "plain");
+        Assert.Null(vm.RescanWarning);
+    }
+
+    [Theory]
+    [InlineData(0, 0, "not used")]                        // tree: the stop is refused
+    [InlineData(1, 1, "camera moved during the capture")] // wall: taken, with a warning
+    public async Task A_stop_during_which_the_camera_moved_is_refused_for_a_tree_and_only_warned_about_for_a_wall(int mode, int stops, string says)
+    {
+        const int leds = 40;
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("i", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", leds, ColorFormat.Rgb)]));
+        var device = new VirtualDevice("dev", leds);
+        var codes = CodeBook.Create(leds);
+        var vm = new ScanViewModel(ws, new AppSettings(), new FakeCameraSource(device, FakeCameraSource.WallFrames(leds, codes, shakePx: 3), codes),
+            new DeviceSession((_, _) => device), post: a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero, RetakeDriftPixels = 0.01f };
+        vm.ModeIndex = mode;
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+
+        Assert.Contains(says, vm.Status);
+        Assert.Equal(stops, vm.Stops.Count);
+        Assert.True(device.IsOff);
+    }
+
+    /// <summary>A webcam that opens and then never delivers, or never even opens.</summary>
+    private sealed class StuckCamera(bool opens) : ICameraSource
+    {
+        public IReadOnlyList<string> ListCameras() => ["Stuck"];
+        public Task StartAsync(int cameraIndex, CancellationToken ct = default) => opens ? Task.CompletedTask : new TaskCompletionSource().Task;
+        public Task StopAsync() => Task.CompletedTask;
+        public bool IsRunning => false;
+        public (int Min, int Max)? ExposureRange => null;
+        public bool SetExposure(int? value) => false;
+        public bool LockExposureAndWhiteBalance() => false;
+        public int Orientation => 0;
+        public Task<GrayImage> NextFrameAsync(CancellationToken ct = default) => new TaskCompletionSource<GrayImage>().Task;
+        public event Action<GrayImage>? FrameArrived { add { } remove { } }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_camera_that_delivers_nothing_ends_the_capture_with_a_message_and_lights_nothing(bool opens)
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("wall", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", 40, ColorFormat.Rgb)]));
+        var device = new VirtualDevice("dev", 40);
+        var vm = new ScanViewModel(ws, new AppSettings(), new StuckCamera(opens), new DeviceSession((_, _) => device), post: a => a())
+            { CameraStartTimeout = TimeSpan.FromMilliseconds(100) };
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+
+        Assert.Contains("not delivering frames", vm.Status);
+        Assert.Empty(device.SentFrames);
+    }
+
+    [Fact]
+    public async Task Cancel_ends_a_camera_start_that_hangs()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("wall", TwoStrings());
+        var vm = new ScanViewModel(ws, new AppSettings(), new StuckCamera(opens: false), NoDevices, post: a => a());
+
+        var start = vm.StartCameraCommand.ExecuteAsync(null);
+        var capture = vm.AddStopCommand.ExecuteAsync(null);
+        vm.CancelCommand.Execute(null);
+        await Task.WhenAll(start, capture).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.StartsWith("Cancelled", vm.Status);
+    }
+}

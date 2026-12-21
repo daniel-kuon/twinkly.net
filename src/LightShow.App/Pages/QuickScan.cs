@@ -98,13 +98,7 @@ public static class QuickScan
             foreach (var d in devices.Values) await d.DisposeAsync();
         }
 
-        if (dumpFolder != null)
-            await Task.Run(() =>
-            {
-                // The first pass in the folder itself (what --decode reads), the others in pass2, pass3, …
-                for (int i = 0; i < stop.Passes.Count; i++)
-                    Dump(i == 0 ? dumpFolder : Path.Combine(dumpFolder, $"pass{i + 1}"), stop.Passes[i].Capture, stop.Passes[i].Diagnostics);
-            }, ct);
+        if (dumpFolder != null) await Task.Run(() => DumpStop(stop, dumpFolder), ct);
         var result = Reconstructor.Solve2D(stop.Observations, wallWidth);
         if (!result.Success)
             throw new InvalidOperationException($"No LED could be identified ({result.Error}) Check that the camera sees the lights, " +
@@ -130,6 +124,14 @@ public static class QuickScan
         if (d.Length == 0) return (0, 0, 0);
         float median = d[d.Length / 2];
         return (d.Length, d.Count(x => x > 3 * median), median);
+    }
+
+    /// <summary>Saves the captured frames (PNG) and the decoder's statistics (stats.json) of a stop: the first pass in
+    /// the folder itself (what --decode reads), the others in pass2, pass3, …</summary>
+    public static void DumpStop(StopResult stop, string folder)
+    {
+        for (int i = 0; i < stop.Passes.Count; i++)
+            Dump(i == 0 ? folder : Path.Combine(folder, $"pass{i + 1}"), stop.Passes[i].Capture, stop.Passes[i].Diagnostics);
     }
 
     private static void Dump(string folder, StopCapture c, DecodeDiagnostics diagnostics)
