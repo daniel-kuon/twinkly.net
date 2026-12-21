@@ -60,6 +60,28 @@ public sealed partial class MusicViewModel : PageViewModel
     /// <summary><see cref="BuiltInShow"/> and the workspace's shows.</summary>
     public ObservableCollection<string> Shows { get; } = [];
     [ObservableProperty] public partial string? SelectedShow { get; set; }
+    /// <summary>The timelines of <see cref="SelectedShow"/> by name; empty for the built-in show.</summary>
+    public ObservableCollection<string> Timelines { get; } = [];
+    /// <summary>The timeline <see cref="PlayWithLightsCommand"/> plays; the show's first one unless another is picked.</summary>
+    [ObservableProperty] public partial string? SelectedTimeline { get; set; }
+    /// <summary>The show has more than one timeline to choose from.</summary>
+    [ObservableProperty] public partial bool HasTimelineChoice { get; private set; }
+
+    partial void OnSelectedShowChanged(string? value) => LoadTimelines();
+
+    private void LoadTimelines()
+    {
+        string? keep = SelectedTimeline;
+        Timelines.Clear();
+        if (SelectedShow is { } name && name != BuiltInShow)
+            try
+            {
+                foreach (var t in _workspace.LoadShow(name).Timelines) Timelines.Add(t.Name);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { Status = e.Message; }
+        SelectedTimeline = keep != null && Timelines.Contains(keep) ? keep : Timelines.FirstOrDefault();
+        HasTimelineChoice = Timelines.Count > 1;
+    }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FileName))] public partial string? FilePath { get; private set; }
     public string? FileName => Path.GetFileName(FilePath);
@@ -105,7 +127,10 @@ public sealed partial class MusicViewModel : PageViewModel
         }
         catch (Exception e) { Status = e.Message; }
         Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
-        SelectedShow = show != null && Shows.Contains(show) ? show : BuiltInShow;
+        string now = show != null && Shows.Contains(show) ? show : BuiltInShow;
+        bool same = SelectedShow == now;
+        SelectedShow = now;
+        if (same) LoadTimelines(); // the show may have been edited on another screen
     }
 
     public override void Entered()
@@ -369,13 +394,15 @@ public sealed partial class MusicViewModel : PageViewModel
         catch (Exception e) { Status = e.Message; }
     }
 
-    // ponytail: a saved show plays its first timeline; the Timeline screen is the place to choose one.
+    /// <summary>The saved show with its <see cref="SelectedTimeline"/> (its first one if that is not in it), or the built-in show.</summary>
     private (Show, Timeline) ShowToPlay(MusicAnalysis analysis)
     {
         if (SelectedShow is { } name && name != BuiltInShow)
         {
             var show = _workspace.LoadShow(name);
-            return show.Timelines.Count > 0 ? (show, show.Timelines[0]) : throw new InvalidOperationException($"The show '{name}' has no timeline.");
+            return show.Timelines.Count > 0
+                ? (show, show.Timelines.Find(t => t.Name == SelectedTimeline) ?? show.Timelines[0])
+                : throw new InvalidOperationException($"The show '{name}' has no timeline.");
         }
         double length = Math.Max(analysis.Duration, 1);
         var builtIn = new Timeline

@@ -66,11 +66,8 @@
 
       <TextBlock Text="Movie backup" FontSize="18" Margin="0,12,0,0" />
       <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                 Text="Every movie baked here is saved on this computer before it is uploaded. Twinkly devices do not give stored movies back, so movies made in other apps cannot be backed up." />
-      <WrapPanel>
-        <Button Content="Back up the devices' movies now" Command="{Binding BackUpCommand}" Margin="0,0,8,8" />
-        <TextBlock Text="{Binding Backup.Summary}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,8" />
-      </WrapPanel>
+                 Text="Every movie baked here is saved on this computer before it is uploaded: that is the backup, and nothing needs to be pressed for it." />
+      <TextBlock Text="{Binding Backup.Summary}" TextWrapping="Wrap" />
       <ItemsControl ItemsSource="{Binding Backup.Entries}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="core:BackupEntry">
@@ -82,6 +79,10 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+
+      <TextBlock TextWrapping="Wrap" Opacity="0.7" Margin="0,8,0,0"
+                 Text="Movies that are only on a device (made in the Twinkly app, or baked before the backup existed) can be copied from it only if its firmware gives stored movies back. Twinkly firmware known so far does not: for those devices the button below lists the movies and reports them as not downloadable." />
+      <Button Content="Copy movies from the devices to the backup" Command="{Binding BackUpCommand}" />
 
       <TextBlock Text="Packages" FontSize="18" Margin="0,12,0,0" />
       <TextBlock TextWrapping="Wrap" Opacity="0.7"

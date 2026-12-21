@@ -101,8 +101,20 @@ public sealed partial class ScanViewModel : PageViewModel
     [ObservableProperty] public partial double Exposure { get; set; } = -8;
     [ObservableProperty] public partial double ExposureMin { get; private set; } = -11;
     [ObservableProperty] public partial double ExposureMax { get; private set; } = -2;
-    /// <summary>False if the running camera's exposure cannot be set.</summary>
-    [ObservableProperty] public partial bool CanSetExposure { get; private set; } = true;
+    /// <summary>False if the camera's exposure cannot be set: on Linux (no control there), or by the running camera.</summary>
+    [ObservableProperty] public partial bool CanSetExposure { get; private set; } = !OperatingSystem.IsLinux();
+
+    /// <summary>What the exposure setting is on this platform: a fixed exposure time (Windows), a correction of the
+    /// camera's automatic exposure (Android), or nothing (Linux).</summary>
+    public static string ExposureLabel =>
+        OperatingSystem.IsAndroid() ? "Darker picture (exposure compensation, darker = left)"
+        : OperatingSystem.IsLinux() ? "Fixed exposure (not available on Linux)"
+        : "Fixed exposure (darker = left)";
+
+    public static string ExposureTip =>
+        OperatingSystem.IsAndroid() ? "The phone's automatic exposure stays on and is shifted darker by this much. Move it left until only the lights stand out."
+        : OperatingSystem.IsLinux() ? "The camera's exposure cannot be set from here on Linux. Darken the room, or set the exposure with the camera's own tool (e.g. v4l2-ctl)."
+        : "Fixes the webcam's exposure time. Move it left until the picture is nearly black and only the lights stand out.";
 
     partial void OnManualExposureChanged(bool value) => ApplyExposure();
     partial void OnExposureChanged(double value) => ApplyExposure();
@@ -341,12 +353,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private void Show(IReadOnlyList<Led> leds)
     {
         Positions = [.. leds.Select(l => l.Position)];
-        Colors = [.. leds.Select(l => l.Status switch
-        {
-            LedStatus.Measured or LedStatus.Manual => new Rgb(0.2f, 1f, 0.3f),
-            LedStatus.Uncertain => new Rgb(1f, 0.6f, 0f),
-            _ => new Rgb(1f, 0.15f, 0.15f),
-        })];
+        Colors = [.. leds.Select(l => LedColors.Of(l.Status))];
     }
 
     /// <summary>Stops whatever runs: starting the camera, capturing a stop, solving.</summary>

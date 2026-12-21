@@ -51,6 +51,8 @@
       <WrapPanel>
         <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" PlaceholderText="Installation" MinWidth="200" Margin="0,0,8,8" />
         <ComboBox ItemsSource="{Binding Shows}" SelectedItem="{Binding SelectedShow}" MinWidth="200" Margin="0,0,8,8" />
+        <ComboBox ItemsSource="{Binding Timelines}" SelectedItem="{Binding SelectedTimeline}" IsVisible="{Binding HasTimelineChoice}"
+                  ToolTip.Tip="The timeline of the show to play" MinWidth="160" Margin="0,0,8,8" />
         <Button Content="Play with lights" Command="{Binding PlayWithLightsCommand}" Margin="0,0,8,8" />
         <Button Content="Lights off" Command="{Binding StopLightsCommand}" IsEnabled="{Binding WithLights}" Margin="0,0,8,8" />
       </WrapPanel>

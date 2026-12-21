@@ -251,6 +251,32 @@ public sealed class MusicTests : IDisposable
     }
 
     [Fact]
+    public async Task A_show_with_several_timelines_plays_the_one_that_is_picked()
+    {
+        Timeline Of(string name, Rgb color) => new()
+        {
+            Name = name, Length = 60, Tracks = [new Track { Clips = [new Clip { Duration = 60, Content = new Solid { Color = color } }] }],
+        };
+        _workspace.SaveShow("Xmas", new Show { Timelines = [Of("Intro", new Rgb(1, 0, 0)), Of("Finale", new Rgb(0, 0, 1))] });
+        var music = Music();
+        Assert.False(music.HasTimelineChoice); // the built-in show has nothing to choose
+        music.SelectedShow = "Xmas";
+        Assert.Equal(["Intro", "Finale"], music.Timelines);
+        Assert.Equal("Intro", music.SelectedTimeline); // the first one unless another is picked
+        Assert.True(music.HasTimelineChoice);
+
+        music.SelectedTimeline = "Finale";
+        music.Refresh(); // coming back to the screen keeps the choice
+        Assert.Equal("Finale", music.SelectedTimeline);
+        await music.LoadAsync(_song);
+        await music.PlayWithLightsCommand.ExecuteAsync(null);
+        Assert.True(music.WithLights, music.Status);
+        await NextFrame();
+        lock (_frames) Assert.Equal(new Rgb(0, 0, 1), _frames[^1][0]);
+        await music.LeaveAsync();
+    }
+
+    [Fact]
     public async Task Lights_do_not_stay_on_when_the_music_cannot_start()
     {
         var music = Music();

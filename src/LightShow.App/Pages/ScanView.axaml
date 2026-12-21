@@ -59,9 +59,17 @@
         <ComboBox ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />
         <Button Content="Start camera" Command="{Binding StartCameraCommand}" />
 
-        <CheckBox Content="Fixed exposure (darker = left)" IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />
+        <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
+                  IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />
         <Slider Minimum="{Binding ExposureMin}" Maximum="{Binding ExposureMax}" Value="{Binding Exposure}" TickFrequency="1"
-                IsSnapToTickEnabled="True" IsEnabled="{Binding ManualExposure}" />
+                IsSnapToTickEnabled="True" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}">
+          <Slider.IsEnabled>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="ManualExposure" />
+              <Binding Path="CanSetExposure" />
+            </MultiBinding>
+          </Slider.IsEnabled>
+        </Slider>
 
         <TextBlock Text="Hold per pattern (ms)" Margin="0,12,0,0" />
         <TextBox Text="{Binding HoldMs}" />

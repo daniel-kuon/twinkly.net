@@ -24,7 +24,7 @@
         <TextBlock Text="Installation" />
         <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
         <TextBlock Classes="hint" Text="{Binding Summary}" />
-        <TextBlock Classes="hint" Text="Green: measured. Orange: uncertain. Yellow: interpolated. Blue: corrected by hand." />
+        <TextBlock Classes="hint" Text="Green: measured. Orange: uncertain. Red: interpolated (not seen). Blue: corrected by hand." />
         <ToggleSwitch IsChecked="{Binding OnLights}" OnContent="On the real lights" OffContent="Real lights off" />
         <TextBlock Classes="hint" Text="On: the selected LED blinks on the real lights and the slice check lights its slice." />
         <StackPanel Orientation="Horizontal" Spacing="6">

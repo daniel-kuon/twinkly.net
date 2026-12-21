@@ -215,8 +215,8 @@ the string).
 Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
 tap selects, double tap re-frames.
 
-Status colors: **green** measured, **orange** uncertain, **yellow** interpolated (not seen, placed between
-neighbours), **blue** corrected by hand.
+Status colors (the same as on the Scan screen): **green** measured, **orange** uncertain, **red** interpolated
+(not seen, placed between neighbours), **blue** corrected by hand.
 
 1. Pick the installation. The list starts filtered to **Needs a look** (uncertain and interpolated).
 2. Switch **On the real lights** on: the selected LED blinks on the string, so you can compare where it really is
@@ -250,7 +250,10 @@ mean the camera position could not be worked out; check from a second spot.
 A **show** holds **scenes**; a scene is a stack of **layers**; a layer is one effect with its parameters, blending
 and masks. The open show is shared with the Timeline screen.
 
-- **Show**: type a name and **Save**; **Open** loads a saved one; **New** starts empty. Shows are not saved by themselves.
+- **Show**: type a name and **Save**; **Open** loads a saved one; **New** starts empty. With unsaved changes,
+  **New**, **Open** and closing the window ask first (the question appears above the screen, with **Yes** and
+  **No**), and so does saving under the name of another saved show. Every change is also kept in an autosave: if
+  the app closes without a save, the next start offers to restore it.
 - **Scenes**: **Add scene**, rename, **Remove**.
 - **Layers (bottom first)**: choose an effect from the list (Chase, Twinkle, Sparkle, Fire, Spiral, Sphere,
   Expression, …) and **Add as layer**. The tick box switches a layer off without removing it. **Up** / **Down** reorder.
@@ -347,7 +350,8 @@ A group cannot contain itself, and clips inside a group are kept within its leng
 
 - **Open music…** loads and analyses a file (beats, tempo, bass/mid/treble). The analysis is kept in the workspace,
   so the same file loads at once next time. Click the waveform to seek; the meters show what effects get as music input.
-- **Lights**: pick an installation and a show, **Play with lights**. "Built-in: beat and spectrum" needs no show.
+- **Lights**: pick an installation and a show (and, if the show has several, which timeline; the first one unless
+  you choose), **Play with lights**. "Built-in: beat and spectrum" needs no show.
   A saved show plays its **first** timeline; use the Timeline screen to play another one. **Lights off** stops the
   lights and lets the music play on.
 
@@ -395,17 +399,19 @@ Things to know:
 
 ### Movie backup
 
-Every movie baked here is saved under `backup/` in the workspace and listed on the screen. **Back up the devices'
-movies now** copies what the devices hand out; Twinkly devices generally do not give stored movies back, so the
-result line usually reads "not downloadable" for movies from other apps.
+Every movie baked here is saved under `backup/` in the workspace before it is uploaded, and listed on the screen:
+that is the backup, nothing needs to be pressed for it. **Copy movies from the devices to the backup** copies what
+the devices hand out; Twinkly firmware known so far does not give stored movies back, so the result line reads
+"not downloadable" for movies from other apps.
 
 ### Packages
 
 A `.lightshow` file (a zip) carries a project to another computer or the phone.
 
 - **Export**: tick installations and shows, **Export package…**. Included: the ticked installations (positions,
-  groups, their devices with addresses), the ticked shows, the music analysis. **Include the music files** adds the
-  music files from the workspace's music folder. Not included: the device list, settings, movie backup, scan stops.
+  groups, their devices with addresses, and the camera stops of their saved scan, so a stop can be added where the
+  package arrives), the ticked shows, the music analysis. **Include the music files** adds the music files from the
+  workspace's music folder. Not included: the device list, settings, movie backup, unsaved scan stops.
 - **Import**: **Import package…**. Nothing is overwritten: what clashes comes in as "name (2)", what is already
   there unchanged is left alone. The report lists everything. If anything in the package is wrong, nothing is imported.
 - **Import: add the package's devices…** also puts the installations' devices, with the addresses written in the

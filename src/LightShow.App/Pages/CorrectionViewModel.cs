@@ -13,6 +13,19 @@ using LightShow.Scanning;
 
 namespace LightShow.App.Pages;
 
+/// <summary>The color an LED is drawn in for its status, on every screen that shows a scan.</summary>
+public static class LedColors
+{
+    /// <summary>Green measured, orange uncertain, red interpolated (not seen), blue placed by hand.</summary>
+    public static Rgb Of(LedStatus status) => status switch
+    {
+        LedStatus.Measured => new Rgb(0.25f, 0.8f, 0.35f),
+        LedStatus.Uncertain => new Rgb(1f, 0.6f, 0f),
+        LedStatus.Manual => new Rgb(0.3f, 0.6f, 1f),
+        _ => new Rgb(1f, 0.15f, 0.15f),
+    };
+}
+
 /// <summary>One line of an LED list.</summary>
 /// <param name="Index">The LED's place in <see cref="Installation.Leds"/>.</param>
 public sealed record LedRow(int Index, string Text)
@@ -283,7 +296,6 @@ public sealed partial class CorrectionViewModel : PageViewModel
 {
     private const double BlinkHz = 2, OutputFps = 10;
     private static readonly Show NoShow = new();
-    private static readonly Rgb[] StatusColors = [new(0.25f, 0.8f, 0.35f), new(1f, 0.4f, 0.1f), new(1f, 0.85f, 0.2f), new(0.3f, 0.6f, 1f)];
 
     private readonly record struct Snapshot(int Index, Vector3 Position, LedStatus Status, float Confidence);
 
@@ -351,7 +363,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     [ObservableProperty] public partial string Summary { get; private set; } = "";
     [ObservableProperty] public partial string Status { get; private set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
-    /// <summary>One color per LED by status: green measured, orange uncertain, yellow interpolated, blue manual.</summary>
+    /// <summary>One color per LED by status (<see cref="LedColors"/>).</summary>
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
     public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
 
@@ -439,7 +451,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
         Slice.SetGeometry(_geometry);
         if (rows)
         {
-            Colors = [.. leds.Select(l => StatusColors[(int)l.Status])];
+            Colors = [.. leds.Select(l => LedColors.Of(l.Status))];
             Summary = leds.Count == 0 ? "" : $"{leds.Count} LEDs: " + string.Join(", ", leds.GroupBy(l => l.Status).OrderBy(g => g.Key).Select(g => $"{g.Count()} {g.Key.ToString().ToLowerInvariant()}"));
             _syncingRows = true; // the list control clears its selection while its items are replaced
             Rows = [.. leds.Select((l, i) => (l, i)).Where(t => Filter switch
