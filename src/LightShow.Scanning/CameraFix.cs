@@ -118,21 +118,40 @@ public sealed class CameraFix
 /// <summary>Puts an LED where the lines of sight to it say.</summary>
 public static class LedPlacer
 {
+    /// <summary>Lines of sight to one LED agree when the place where they cross is within this many meters of each.</summary>
+    // ponytail: a fixed 2.5 cm (a click a few pixels off at a few meters); make it grow with the camera's distance if
+    // installations seen from far away get honest clicks refused.
+    public const float AgreeMeters = 0.025f;
+
+    private static V3 D(Vector3 v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>Where the lines cross, if two of them are at least <see cref="LedAssessor.MinTriangulationAngleDeg"/> apart.</summary>
+    private static Vector3? Crossing(IReadOnlyList<LedRay> rays) =>
+        rays.Count >= 2 && Triangulation.TryTriangulate([.. rays.Select(r => (D(r.Origin), D(r.Direction).Normalized))], out var point, out double angle)
+                        && angle >= LedAssessor.MinTriangulationAngleDeg ? point.ToVector3() : null;
+
+    /// <summary>The lines are from different sides but do not meet in one place (farther than <see cref="AgreeMeters"/>
+    /// from one of them): they are not all lines of sight to the same LED.</summary>
+    public static bool Disagree(IReadOnlyList<LedRay> rays) => Crossing(rays) is { } point && rays.Any(r =>
+    {
+        var d = Vector3.Normalize(r.Direction);
+        var to = point - r.Origin;
+        return !((to - d * Vector3.Dot(to, d)).Length() <= AgreeMeters);
+    });
+
     /// <summary>The place of LED <paramref name="index"/> from its lines of sight. Wall: where the newest one meets the
     /// wall. Tree: where they cross, if two of them are at least <see cref="LedAssessor.MinTriangulationAngleDeg"/>
     /// apart; else on the newest one, as far out as the nearest placed LEDs before and after it on its string
     /// (interpolated by index), which is a guess: <c>Certain</c> is false.</summary>
-    /// <returns>Null without a line of sight, or (tree, one line) without a placed LED on its string.</returns>
+    /// <returns>Null without a line of sight, (tree) for lines that <see cref="Disagree"/>, or (tree, one line)
+    /// without a placed LED on its string.</returns>
     public static (Vector3 Position, bool Certain)? Place(IReadOnlyList<Led> leds, int index, IReadOnlyList<LedRay> rays, bool wall)
     {
         if (rays.Count == 0) return null;
         var ray = rays[^1];
         if (wall) return (ray.Origin, true);
 
-        static V3 D(Vector3 v) => new(v.X, v.Y, v.Z);
-        if (rays.Count >= 2 && Triangulation.TryTriangulate([.. rays.Select(r => (D(r.Origin), D(r.Direction).Normalized))], out var point, out double angle)
-                            && angle >= LedAssessor.MinTriangulationAngleDeg)
-            return (point.ToVector3(), true);
+        if (Crossing(rays) is { } point) return Disagree(rays) ? null : (point, true);
 
         var led = leds[index];
         (float Depth, int At)? Nearest(int step)

@@ -349,6 +349,84 @@ public sealed class GapFillTests : IDisposable
     }
 
     [Fact]
+    public async Task Finding_the_camera_again_forgets_the_old_place_also_when_it_fails()
+    {
+        var rig = Rig.Wall();
+        var camera = rig.Camera();
+        var (vm, _) = Correct(rig, camera);
+        int led = rig.Gaps[7];
+        vm.SelectedIndex = led;
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        Assert.True(vm.IsPlacing, vm.Status);
+        await camera.NextFrameAsync(Ct);
+        Assert.NotNull(vm.CameraImage);
+
+        for (int i = 0; i < rig.Inst.Leds.Count; i++)
+            if (!rig.Gaps.Contains(i)) rig.Odd[i] = []; // the camera was moved and looks elsewhere
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+
+        Assert.Contains("Only 0 LEDs with a known position were seen", vm.Status);
+        Assert.False(vm.IsPlacing); // a click must not be placed by where the camera stood before
+        Assert.Null(vm.CameraImage);
+        Assert.False(vm.PlaceClickCommand.CanExecute(rig.Pixels[0][led]!.Value));
+        Assert.False(camera.IsRunning);
+        await vm.LeaveAsync();
+    }
+
+    [Fact]
+    public void Lines_of_sight_that_miss_each_other_place_nothing()
+    {
+        var leds = Rig.Tree().Inst.Leds;
+        var target = new Vector3(0.1f, 1, 0.2f);
+        LedRay From(Vector3 origin, Vector3 to) => new(origin, Vector3.Normalize(to - origin));
+        LedRay a = From(new Vector3(3, 1, 0), target), b = From(new Vector3(0, 1, 3), target), off = From(new Vector3(0, 1, 3), target + new Vector3(0, 0.1f, 0));
+
+        Assert.False(LedPlacer.Disagree([a, b]));
+        Assert.True(LedPlacer.Place(leds, 5, [a, b], wall: false) is (var p, true) && Vector3.Distance(p, target) < 0.001f);
+        Assert.True(LedPlacer.Disagree([a, off])); // 5 cm from each line
+        Assert.Null(LedPlacer.Place(leds, 5, [a, off], wall: false));
+        Assert.False(LedPlacer.Disagree([a])); // one line, or lines from the same side: nothing to disagree about
+        Assert.False(LedPlacer.Disagree([a, a]));
+    }
+
+    [Fact]
+    public async Task Tree_clicks_that_do_not_agree_are_not_placed_and_a_click_far_from_the_string_is_warned_about()
+    {
+        var rig = Rig.Tree();
+        var (vm, _) = Correct(rig, rig.Camera());
+        int led = rig.Gaps[3];
+        vm.SelectedIndex = led;
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        vm.PlaceClickCommand.Execute(rig.Pixels[0][led]!.Value);
+        Assert.StartsWith("Noted.", vm.Status);
+
+        rig.Position = 1; // the camera was carried on around the tree
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        vm.SelectedIndex = led;
+        vm.PlaceClickCommand.Execute(rig.Pixels[1][led]!.Value + new Vector2(0, 60)); // another light, below the LED
+        Assert.StartsWith("The clicks do not agree", vm.Status);
+        Assert.False(vm.IsDirty);
+
+        // The earlier click was dropped with it: this click alone is one line of sight again.
+        vm.PlaceClickCommand.Execute(rig.Pixels[1][led]!.Value);
+        Assert.StartsWith("Noted.", vm.Status);
+
+        // Both clicks on another LED far away on the tree: they agree, but not with where this LED's string runs.
+        int far = Enumerable.Range(0, 300).Where(i => rig.Pixels[0][i] != null && rig.Pixels[1][i] != null)
+            .MaxBy(i => Vector3.Distance(rig.Truth[i], rig.Truth[led]));
+        vm.PlaceClickCommand.Execute(rig.Pixels[1][far]!.Value);
+        Assert.StartsWith("Noted.", vm.Status);
+        rig.Position = 0;
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        vm.SelectedIndex = led;
+        vm.PlaceClickCommand.Execute(rig.Pixels[0][far]!.Value);
+        Assert.StartsWith("Placed, but far from its neighbours", vm.Status);
+        Assert.True(vm.IsDirty);
+        Assert.Equal(led, vm.SelectedIndex); // stays selected, to be looked at
+        await vm.LeaveAsync();
+    }
+
+    [Fact]
     public async Task Scan_screen_fills_the_gaps_of_the_saved_scan_and_saves_it()
     {
         var rig = Rig.Wall();

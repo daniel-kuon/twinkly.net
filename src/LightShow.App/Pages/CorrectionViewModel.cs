@@ -310,7 +310,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     private readonly ICameraSource? _camera;
     private readonly Action<Action> _post;
     private readonly Dictionary<int, List<LedRay>> _rays = []; // lines of sight to LEDs, from gap passes and clicks
-    private readonly HashSet<int> _clickedHere = [];            // LEDs clicked from where the camera stands now
+    private readonly Dictionary<int, LedRay> _clickedHere = []; // the line of sight of each LED clicked from where the camera stands now
     private CameraFix? _fix;
     private bool _startedCamera;
     private volatile bool _steady, _frozen;
@@ -693,6 +693,10 @@ public sealed partial class CorrectionViewModel : PageViewModel
     private async Task LocateCamera(CancellationToken ct)
     {
         if (_inst is not { } inst) return;
+        // Where the camera stood is not where it stands now: until it is found again no click is placed, also if
+        // finding it fails. The camera keeps running.
+        (IsPlacing, _fix, CameraImage) = (false, null, null);
+        _clickedHere.Clear();
         try
         {
             CameraFix fix;
@@ -703,11 +707,11 @@ public sealed partial class CorrectionViewModel : PageViewModel
                 fix = await GapFill.LocateAsync(inst, devices, _camera!, s => _post(() => Status = s), ct);
             }
             if (_inst != inst) return;
-            _clickedHere.Clear();
             (_fix, IsPlacing) = (fix, true);
             if (!HasSelection) SelectNextGap(-1);
             OnLights = true; // the selected LED blinks
             await SyncOutputAsync();
+            _ = RefreezeAsync(); // a picture frozen before shows where the camera stood then
             if (OnLights) Status = "Click the blinking LED in the camera picture. Keep the camera where it is.";
         }
         catch (OperationCanceledException) { Status = "Cancelled. The lights are off."; }
@@ -755,13 +759,28 @@ public sealed partial class CorrectionViewModel : PageViewModel
         if (_fix is not { } fix || _inst is not { } inst) return;
         int index = SelectedIndex;
         if (!_rays.TryGetValue(index, out var lines)) _rays[index] = lines = [];
-        if (_clickedHere.Add(index)) lines.Add(fix.Ray(pixel));
-        else lines[^1] = fix.Ray(pixel); // clicked again from the same place: the new click counts
+        var line = fix.Ray(pixel);
+        // Clicked again from the same place: the new click counts instead of that one (not of a gap pass's line).
+        if (_clickedHere.TryGetValue(index, out var before) && lines.IndexOf(before) is >= 0 and var at) lines[at] = line;
+        else lines.Add(line);
+        _clickedHere[index] = line;
         if (LedPlacer.Place(inst.Leds, index, lines, fix.IsWall) is (var position, true))
         {
             Correct(_ => position);
-            Status = "Placed.";
-            SelectNextGap(index);
+            if (!fix.IsWall && GapFillService.AwayFromNeighbours(inst.Leds, [index], GapFill.NeighbourFitFactor).Count > 0)
+                Status = "Placed, but far from its neighbours on the string: was it this LED that was clicked, from both sides? Undo takes it back.";
+            else
+            {
+                Status = "Placed.";
+                SelectNextGap(index);
+            }
+        }
+        else if (LedPlacer.Disagree(lines))
+        {
+            // Which of them was off is not known: only this click is kept, so that the next one from another side starts afresh.
+            lines.RemoveAll(l => l != line);
+            Status = $"The clicks do not agree: the lines of sight miss each other by more than {LedPlacer.AgreeMeters * 200:0} cm, so they were not all on this LED. " +
+                     "The earlier ones are forgotten. Move the camera to another side, find the camera again and click the LED once more.";
         }
         else
             Status = (lines.Count > 1 ? "The clicks are from nearly the same side. " : "Noted. ") +
@@ -775,7 +794,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     {
         if (!_rays.TryGetValue(SelectedIndex, out var lines) || lines.Count == 0)
             Status = "Click the LED in the camera picture first.";
-        else if (LedPlacer.Place(_inst!.Leds, SelectedIndex, [lines[^1]], wall: false) is not var (position, _))
+        else if (LedPlacer.Place(_inst!.Leds, SelectedIndex, [_clickedHere.TryGetValue(SelectedIndex, out var click) ? click : lines[^1]], wall: false) is not var (position, _))
             Status = "There is no measured LED on this one's string to take the distance from.";
         else
         {
