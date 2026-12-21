@@ -945,4 +945,21 @@ public sealed class EffectEditorTests : IDisposable
         _vm.Selected = _vm.Installations.First(i => i.Id == "a");
         Assert.False(_vm.IsFlat);
     }
+
+    [Fact]
+    public void A_refused_drag_says_so_once_when_it_starts()
+    {
+        Add("ripples");
+        Param("x").Kind = ParamKind.Formula;
+        _vm.MoveHandleCommand.Execute(new HandleDrag(0, new Vector3(1, 1, 0.5f), true, false));
+        Assert.StartsWith("This position follows a formula", _vm.Status);
+        _vm.ShowName = "placed";
+        _vm.SaveShowCommand.Execute(null); // says something else meanwhile
+        string saved = _vm.Status;
+        Assert.StartsWith("Saved", saved);
+        _vm.MoveHandleCommand.Execute(new HandleDrag(0, new Vector3(1, 2, 0.5f), false, false));
+        _vm.MoveHandleCommand.Execute(new HandleDrag(0, new Vector3(1, 2, 0.5f), false, true));
+        Assert.Equal(0.5f, Stored(_vm.SelectedLayer!, "y"));
+        Assert.Equal(saved, _vm.Status);
+    }
 }

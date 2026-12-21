@@ -219,7 +219,7 @@ public class PointCloudView : Control
         for (int i = 0; i < handles.Count; i++)
         {
             var handle = handles[i];
-            if (!OnScreen(projection, handle.Position, out var s)) continue;
+            if (!OnScreen(projection, Shown(handle.Position), out var s)) continue;
             var center = new Point(s.X, s.Y);
             int key = ColorKey(handle.Color);
             if (!_handlePens.TryGetValue(key, out var pen))
@@ -235,6 +235,10 @@ public class PointCloudView : Control
         }
     }
 
+    /// <summary>Where a handle is drawn and hit: on a flat view on the wall itself, so one saved in front of or behind
+    /// the wall is not pushed aside by perspective.</summary>
+    private Vector3 Shown(Vector3 handle) => Flat && _hasBounds ? handle with { Z = (_min.Z + _max.Z) / 2f } : handle;
+
     /// <summary>False for a place behind the camera or one that is not a number.</summary>
     private static bool OnScreen(in ViewProjection projection, Vector3 world, out Vector2 screen) =>
         projection.Project(world, out screen, out _) && float.IsFinite(screen.X) && float.IsFinite(screen.Y);
@@ -248,7 +252,7 @@ public class PointCloudView : Control
         int best = -1;
         for (int i = 0; i < handles.Count; i++)
         {
-            if (!OnScreen(projection, handles[i].Position, out var s)) continue;
+            if (!OnScreen(projection, Shown(handles[i].Position), out var s)) continue;
             double distance = Vector2.Distance(s, new Vector2((float)at.X, (float)at.Y));
             if (distance > maxPixels) continue;
             (best, maxPixels, middle) = (i, distance, s);
@@ -256,15 +260,15 @@ public class PointCloudView : Control
         return best;
     }
 
-    /// <summary>Where the dragged handle goes when its middle is put at that pixel: flat, on the plane z = its z;
-    /// otherwise in the screen plane at its depth.</summary>
+    /// <summary>Where the dragged handle goes when its middle is put at that pixel: flat, the place on the wall under
+    /// the pixel, with the handle's own z; otherwise in the screen plane at its depth.</summary>
     private Vector3 HandleTarget(Point screen)
     {
         var projection = Camera.Projection((float)Bounds.Width, (float)Bounds.Height);
         var (origin, direction) = projection.ScreenToRay(new Vector2((float)screen.X, (float)screen.Y));
         if (Flat)
             return MathF.Abs(direction.Z) < 1e-6f ? _handleAt
-                : (origin + direction * ((_handleAt.Z - origin.Z) / direction.Z)) with { Z = _handleAt.Z };
+                : (origin + direction * ((Shown(_handleAt).Z - origin.Z) / direction.Z)) with { Z = _handleAt.Z };
         return origin + direction * (Vector3.Dot(_handleAt - origin, projection.Forward) / Vector3.Dot(direction, projection.Forward));
     }
 
@@ -507,6 +511,7 @@ public class PointCloudView : Control
         if (!_pointers.Remove(e.Pointer.Id)) return;
         bool onHandle = _handle >= 0; // read first: letting go of the capture ends the drag too
         if (onHandle) EndHandleDrag();
+        if (_pointers.Count == 0) _dragging = false; // or a wall opened later would not be framed
         e.Pointer.Capture(null);
         e.Handled = true;
         if (onHandle) return; // a click on a handle leaves it where it is, and selects nothing
@@ -532,6 +537,7 @@ public class PointCloudView : Control
         base.OnPointerCaptureLost(e);
         _pointers.Remove(e.Pointer.Id);
         if (_handle >= 0) EndHandleDrag();
+        if (_pointers.Count == 0) _dragging = false;
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

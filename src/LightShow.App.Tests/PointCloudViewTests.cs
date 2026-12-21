@@ -337,4 +337,37 @@ public sealed class PointCloudViewTests(ITestOutputHelper output)
         view.InvalidateVisual();
         RenderFrame(); // must not throw, also for a handle that is nowhere
     }
+
+    [AvaloniaFact]
+    public void Another_wall_is_framed_also_after_the_selected_point_was_pressed()
+    {
+        var (window, view) = Show(new PointCloudView
+        {
+            Flat = true, Positions = Wall(), SelectedIndex = 5, DragCommand = new CommunityToolkit.Mvvm.Input.RelayCommand<PointDrag>(_ => { }),
+        });
+        var at = ScreenOf(view, window, 5);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        window.MouseWheel(new Point(400, 300), new Avalonia.Vector(0, 3));
+        view.Positions = [.. Wall().Select(p => p * 3f + new Vector3(5, 0, 0))];
+        AssertFramed(view);
+    }
+
+    [AvaloniaFact]
+    public void On_the_flat_view_a_handle_in_front_of_the_wall_is_shown_and_dragged_on_the_wall()
+    {
+        var (window, view) = Show(new PointCloudView
+        {
+            Flat = true, Positions = Wall(), Handles = [new ViewHandle(new Vector3(0.5f, 0.5f, 0.5f), "Ball 1", Rgb.White)],
+        });
+        var drags = Drags(view);
+        var start = ScreenOf(view, window, new Vector3(0.5f, 0.5f, 0f)); // where the wall is, not where perspective puts z = 0.5
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start + new Avalonia.Vector(100, 0));
+        window.MouseUp(start + new Avalonia.Vector(100, 0), MouseButton.Left);
+        Assert.Equal(2, drags.Count);
+        float metersPerPixel = view.Camera.Distance / view.Camera.Projection(800, 600).FocalLength;
+        Assert.Equal(0.5f + 100 * metersPerPixel, drags[0].Position.X, 3);
+        Assert.Equal((0.5f, 0.5f), (drags[0].Position.Y, drags[0].Position.Z));
+    }
 }

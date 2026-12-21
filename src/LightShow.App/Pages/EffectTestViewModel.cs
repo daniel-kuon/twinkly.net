@@ -139,7 +139,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private void MoveHandle(HandleDrag drag)
     {
-        if (SelectedLayer is { } layer && _ctx.Geometry is { } geometry && !PositionHandles.Move(layer, geometry, drag.Index, drag.Position, 0, IsFlat))
+        if (SelectedLayer is { } layer && _ctx.Geometry is { } geometry && !PositionHandles.Move(layer, geometry, drag.Index, drag.Position, 0, IsFlat)
+            && drag.Start) // said once per drag
             Status = PositionHandles.Refused;
     }
 

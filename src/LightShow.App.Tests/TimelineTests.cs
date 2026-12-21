@@ -1196,4 +1196,21 @@ public sealed class TimelineTests : IDisposable
         Assert.Null(_vm.Handles);
         Assert.False(_vm.IsFlat);
     }
+
+    [Fact]
+    public void Handles_are_not_handed_out_again_while_they_stay_where_they_are()
+    {
+        Ripples(2);
+        _vm.SeekCommand.Execute(2.5);
+        var handles = _vm.Handles;
+        _vm.SeekCommand.Execute(3.0);
+        Assert.Same(handles, _vm.Handles);
+
+        TheClip.Params["x"] = new ConstantParam(float.NaN); // nowhere
+        _vm.SeekCommand.Execute(3.25);
+        handles = _vm.Handles;
+        Assert.NotNull(handles);
+        _vm.SeekCommand.Execute(3.5);
+        Assert.Same(handles, _vm.Handles);
+    }
 }

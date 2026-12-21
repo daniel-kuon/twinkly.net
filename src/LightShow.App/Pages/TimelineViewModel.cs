@@ -379,7 +379,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (SelectedClip == null || Editor is not { } layer || _ctx.Geometry is not { } geometry) return;
         if (drag.Start) (_lastStep, _handleTime) = (null, ClipTime); // a step of its own, not one with the slider moved before
-        if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat)) Status = PositionHandles.Refused;
+        if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat) && drag.Start) Status = PositionHandles.Refused; // once per drag
         if (drag.End) _lastStep = null;
     }
 
