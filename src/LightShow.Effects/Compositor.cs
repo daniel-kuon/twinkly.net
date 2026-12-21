@@ -56,6 +56,12 @@ public static class Compositor
                 float a = px.A * layer.Opacity * (layer.Mask?.Weight(g, i) ?? 1f);
                 if (!(a > 0f)) continue;
                 var rgb = new Rgb(px.R, px.G, px.B);
+                if (layer.WhiteLight)
+                {
+                    // Neutral gray of the same luminance: the encoder then puts it on the white LEDs where there are any.
+                    float y = 0.2126f * rgb.R + 0.7152f * rgb.G + 0.0722f * rgb.B;
+                    rgb = new Rgb(y, y, y);
+                }
                 bool add = layer.Blend == BlendMode.Add;
                 a = add ? a : MathF.Min(a, 1f);
                 light[i] = add ? light[i] + rgb * a : Rgb.Lerp(light[i], rgb, a);

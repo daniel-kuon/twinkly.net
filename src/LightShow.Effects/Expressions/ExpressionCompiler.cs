@@ -21,6 +21,8 @@ public struct ExprVars
     public float i;
     /// <summary>Music analysis, 0..1.</summary>
     public float bass, mid, treble, level, beat;
+    /// <summary>Value of the effect's base expression for this LED (<see cref="ExpressionEffect.Base"/>); 0 without one.</summary>
+    public float b;
 }
 
 /// <summary>Compiles math expressions over <see cref="ExprVars"/> to delegates.

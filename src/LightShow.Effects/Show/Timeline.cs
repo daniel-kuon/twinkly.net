@@ -9,6 +9,8 @@ public sealed class Track
     /// <summary>Higher draws on top; list order on ties.</summary>
     public int Priority { get; set; }
     public Mask? Mask { get; set; }
+    /// <summary>Show the track's clips as white light (see <see cref="Layer.WhiteLight"/>).</summary>
+    public bool WhiteLight { get; set; }
     public List<Clip> Clips { get; set; } = [];
 }
 

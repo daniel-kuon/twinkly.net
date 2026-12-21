@@ -133,6 +133,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
                 Opacity = track.Opacity * clip.FadeAt(local),
                 Mask = track.Mask,
                 Priority = track.Priority,
+                WhiteLight = track.WhiteLight,
             }, local);
 
         static Effect Placed(Clip clip)

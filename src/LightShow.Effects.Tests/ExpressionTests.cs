@@ -152,6 +152,49 @@ public class ExpressionTests
     }
 
     [Fact]
+    public void Base_IsEvaluatedPerLedAndReadByTheChannelsAsB()
+    {
+        var o = Render(new ExpressionEffect { Mode = ExpressionMode.Rgb, Base = "h * 0.5", Channel1 = "b", Channel2 = "b", Channel3 = "frac(b + 0.25)" });
+        Assert.Equal(new Rgba(0f, 0f, 0.25f, 1f), o[0]);
+        Assert.Equal(new Rgba(0.5f, 0.5f, 0.75f, 1f), o[^1]);
+
+        // Without a base, and inside the base itself, b is 0.
+        Assert.All(Render(new ExpressionEffect { Mode = ExpressionMode.Rgb, Channel1 = "b + 0.5", Channel2 = "b", Channel3 = "b" }),
+            px => Assert.Equal(new Rgba(0.5f, 0f, 0f, 1f), px));
+        Assert.All(Render(new ExpressionEffect { Mode = ExpressionMode.Rgb, Base = "b + 0.25", Channel1 = "b", Channel2 = "0", Channel3 = "0" }),
+            px => Assert.Equal(0.25f, px.R));
+    }
+
+    [Fact]
+    public void Base_BadOrMissing_IsReportedLikeAChannelAndSurvivesSaving()
+    {
+        EffectRegistry.EnsureRegistered();
+        var options = EffectJson.Options;
+        // A show saved before there was a base expression.
+        string old = """{"$type":"expression","Mode":"Rgb","Channel1":"b + 0.5","Channel2":"0","Channel3":"0","Params":{}}""";
+        var e = Assert.IsType<ExpressionEffect>(System.Text.Json.JsonSerializer.Deserialize<Effect>(old, options));
+        Assert.Null(e.Base);
+        Assert.Null(e.BaseError);
+        Assert.Equal(0.5f, Render(e)[0].R);
+
+        e.Base = "(1 +";
+        Assert.EndsWith("at position 4.", e.BaseError);
+        Assert.Equal(0.5f, Render(e)[0].R); // a broken base counts as 0
+        var again = Assert.IsType<ExpressionEffect>(System.Text.Json.JsonSerializer.Deserialize<Effect>(System.Text.Json.JsonSerializer.Serialize<Effect>(e, options), options));
+        Assert.Equal("(1 +", again.Base);
+        Assert.NotNull(again.BaseError);
+
+        e.Base = new string('(', 100) + "1" + new string(')', 100); // the limits of a channel apply
+        Assert.Contains("nested too deeply", e.BaseError);
+        e.Base = "0.25";
+        Assert.Null(e.BaseError);
+        Assert.Equal(0.75f, Render(e)[0].R);
+        e.Base = "  ";
+        Assert.Null(e.Base);
+        Assert.Null(e.BaseError);
+    }
+
+    [Fact]
     public void TryCompile_ReportsInsteadOfThrowing()
     {
         Assert.True(ExpressionCompiler.TryCompile("1 + 1", out var fn, out string? error));

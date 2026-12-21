@@ -12,4 +12,7 @@ public sealed class Layer
     /// <summary>Higher draws on top.</summary>
     public int Priority { get; set; }
     public bool Enabled { get; set; } = true;
+    /// <summary>Show the effect as white light: every LED keeps its brightness (Rec. 709 luminance) but loses its color,
+    /// so devices with white LEDs light those instead of mixing red, green and blue.</summary>
+    public bool WhiteLight { get; set; }
 }
