@@ -94,6 +94,8 @@ public sealed partial class DevicesViewModel : PageViewModel
     private readonly TimeProvider _time;
     private DeviceRegistry _registry = new();
     private CancellationTokenSource? _identify;
+    private Task _identifying = Task.CompletedTask;
+    private IDisposable? _testLease; // the session's hardware lease, held while the frame-rate test is open
 
     public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices")
     {
@@ -160,10 +162,11 @@ public sealed partial class DevicesViewModel : PageViewModel
     }
 
     /// <summary>Leaving the screen ends a running test or Identify: output stops and the device goes off.</summary>
-    public override Task LeaveAsync()
+    public override async Task LeaveAsync()
     {
         _identify?.Cancel();
-        return CloseTestAsync();
+        await _identifying; // never faults; when it ends the device is off (or does not answer)
+        await CloseTestAsync();
     }
 
     [RelayCommand]
@@ -172,6 +175,8 @@ public sealed partial class DevicesViewModel : PageViewModel
         if (Test is not { } test) return;
         await test.StopAsync(); // never throws
         Test = null;
+        _testLease?.Dispose();
+        _testLease = null;
     }
 
     /// <summary>Searches the network, then reads every device that answered: new ones are added, a known one gets its
@@ -297,7 +302,7 @@ public sealed partial class DevicesViewModel : PageViewModel
     internal Task ConnectAsync(DeviceItemViewModel item) => WithDeviceAsync(item, _ => Task.CompletedTask);
 
     /// <summary>Blinks the device white a few times so the user sees which one it is, then switches it off.</summary>
-    internal Task IdentifyAsync(DeviceItemViewModel item) => WithDeviceAsync(item, async device =>
+    internal Task IdentifyAsync(DeviceItemViewModel item) => _identifying = WithDeviceAsync(item, async device =>
     {
         var frame = new Rgb[device.PixelCount];
         using var stop = _identify = new CancellationTokenSource(); // cancelled when the screen is left
@@ -316,23 +321,33 @@ public sealed partial class DevicesViewModel : PageViewModel
             _identify = null;
             await device.SetOffAsync();
         }
-    });
+    }, owner: "Identify");
 
     internal Task OpenTestAsync(DeviceItemViewModel item) => WithDeviceAsync(item, device =>
     {
         Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time,
             () => _session.ReconnectAsync(item.Info.Id, ReconnectTries));
         return Task.CompletedTask;
-    });
+    }, owner: "the frame-rate test", keepLease: true); // held while the test is open: nothing else lights the device meanwhile
 
     /// <summary>Connects and runs <paramref name="action"/>; failures end up in the item's status. A device that was
     /// connected before is connected again first: its login may have run out or been taken by the Twinkly phone app,
     /// and the device interface has no cheaper question to ask than logging in.</summary>
-    private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action)
+    /// <param name="owner">For an action that lights the device: the name it holds the session's hardware lease under.</param>
+    /// <param name="keepLease">The lease is not given back when the action is done but kept in <see cref="_testLease"/>.</param>
+    private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action, string? owner = null, bool keepLease = false)
     {
         item.IsBusy = true;
+        IDisposable? lease = null;
         try
         {
+            if (owner != null)
+                try { lease = await _session.AcquireAsync(owner); }
+                catch (InvalidOperationException e)
+                {
+                    item.Status = e.Message; // something else is using the lights
+                    return;
+                }
             bool stale = _session.Find(item.Info.Id) != null;
             item.Status = "Connecting…";
             var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id);
@@ -341,6 +356,7 @@ public sealed partial class DevicesViewModel : PageViewModel
             if (device.PixelCount != item.Info.PixelCount || device.ColorFormat != item.Info.Format) // e.g. changed in the Twinkly app
                 Put(item.Info with { PixelCount = device.PixelCount, Format = device.ColorFormat });
             await action(device);
+            if (keepLease) (_testLease, lease) = (lease, null);
             if (!IsReadOnly) Notice = null;
         }
         catch (Exception e)
@@ -349,6 +365,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         }
         finally
         {
+            lease?.Dispose();
             item.IsBusy = false;
         }
     }

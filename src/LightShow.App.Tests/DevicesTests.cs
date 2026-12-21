@@ -254,7 +254,8 @@ public sealed class DevicesTests : IDisposable
         var flaky = new FlakyDevice(new VirtualDevice("ff", 5));
         _net["10.0.0.9"] = flaky;
         Register(new DeviceInfo("ff", "virtual", "10.0.0.9", "Flaky", 5, ColorFormat.Rgb));
-        var item = Vm().Items[0];
+        var vm = Vm();
+        var item = vm.Items[0];
         await item.ConnectCommand.ExecuteAsync(null);
         Assert.Equal(1, flaky.Connects);
 
@@ -268,6 +269,7 @@ public sealed class DevicesTests : IDisposable
         }
         Assert.Equal(3, flaky.Connects);
         Assert.Equal("Connected", item.Status);
+        await vm.CloseTestCommand.ExecuteAsync(null); // back to the list; the open test had the lights to itself
 
         // Gone for good: three tries, then the status says so and nothing is lit.
         flaky.FailConnects = int.MaxValue;
@@ -296,6 +298,40 @@ public sealed class DevicesTests : IDisposable
         Assert.Single(_tree.SentFrames);
         Assert.True(_tree.IsOff);
         Assert.Equal("Connected", vm.Items[0].Status);
+    }
+
+    [Fact]
+    public async Task Identify_and_the_open_frame_rate_test_hold_the_hardware_lease_and_leaving_gives_it_back_with_the_device_off()
+    {
+        Register(Tree);
+        _session.HandOverWait = TimeSpan.FromMilliseconds(30);
+        var vm = Vm();
+        var item = vm.Items[0];
+
+        // Something else has the lights: Identify says so and lights nothing.
+        using (await _session.AcquireAsync("Bake", Ct))
+        {
+            await item.IdentifyCommand.ExecuteAsync(null);
+            Assert.Contains("in use by Bake", item.Status);
+            Assert.Empty(_tree.SentFrames);
+            await item.TestCommand.ExecuteAsync(null);
+            Assert.Null(vm.Test);
+        }
+
+        var identify = item.IdentifyCommand.ExecuteAsync(null);
+        await Until(() => _tree.SentFrames.Count == 1, "the first blink");
+        Assert.Equal("Identify", _session.HardwareOwner);
+        await vm.LeaveAsync(); // waits for the device to be switched off
+        Assert.True(identify.IsCompleted);
+        Assert.True(_tree.IsOff);
+        Assert.Null(_session.HardwareOwner);
+
+        await item.TestCommand.ExecuteAsync(null);
+        Assert.NotNull(vm.Test);
+        Assert.Equal("the frame-rate test", _session.HardwareOwner);
+        await vm.LeaveAsync();
+        Assert.Null(vm.Test);
+        Assert.Null(_session.HardwareOwner);
     }
 
     // ---- Frame-rate test
