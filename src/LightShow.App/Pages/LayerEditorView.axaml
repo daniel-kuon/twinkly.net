@@ -51,31 +51,19 @@
       <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding PaletteName}" HorizontalAlignment="Stretch" />
     </DockPanel>
 
-    <StackPanel IsVisible="{Binding IsSphere}" Spacing="6">
+    <StackPanel IsVisible="{Binding HasUnit}" Spacing="6">
       <StackPanel Orientation="Horizontal" Spacing="6">
         <TextBlock Text="Saved in" VerticalAlignment="Center" />
         <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding StoredUnit}" Width="110" />
-        <CheckBox Content="Shell only" IsChecked="{Binding Shell}" Margin="8,0,0,0" />
+        <CheckBox Content="Shell only" IsChecked="{Binding Shell}" Margin="8,0,0,0" IsVisible="{Binding IsSphere}" />
       </StackPanel>
-      <TextBlock Classes="hint" Text="Percent carries over to other installations. The sphere is round in the room in either unit; a shell is as thick as the softness." />
+      <TextBlock Classes="hint" Text="Percent carries over to other installations. Spheres and balls are round in the room in either unit; a sphere's shell is as thick as the softness." />
     </StackPanel>
 
     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasAxis}">
       <TextBlock Text="Moves along" VerticalAlignment="Center" />
       <ComboBox ItemsSource="{Binding Axes}" SelectedItem="{Binding Axis}" Width="70" />
     </StackPanel>
-
-    <ItemsControl ItemsSource="{Binding CenterFields}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="p:NumberField">
-          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
-            <TextBlock Text="{Binding Label}" Width="90" VerticalAlignment="Center" />
-            <TextBox Text="{Binding Value}" Width="90" />
-            <TextBlock Text="{Binding Unit}" VerticalAlignment="Center" />
-          </StackPanel>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
 
     <StackPanel IsVisible="{Binding IsExpression}" Spacing="4">
       <StackPanel Orientation="Horizontal" Spacing="6">
@@ -101,6 +89,39 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+
+    <ItemsControl ItemsSource="{Binding Balls}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="p:BallViewModel">
+          <Border BorderBrush="Gray" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,6">
+            <StackPanel Spacing="2">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Remove ball"
+                        Command="{Binding $parent[ItemsControl].((p:LayerViewModel)DataContext).RemoveBallCommand}"
+                        CommandParameter="{Binding}" />
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+              <DockPanel>
+                <TextBox DockPanel.Dock="Right" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+                <TextBlock Text="Color (red, green, blue)" VerticalAlignment="Center" />
+              </DockPanel>
+              <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
+              <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
+              <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+              <ItemsControl ItemsSource="{Binding Params}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="p:ParamViewModel">
+                    <p:ParamEditorView />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <Button Content="Add ball" Command="{Binding AddBallCommand}" IsVisible="{Binding IsBalls}"
+            ToolTip.Tip="Up to 64 balls." />
 
     <TextBlock Classes="h" Text="Masks (the layer shows where all of them apply)" />
     <ItemsControl ItemsSource="{Binding Masks}">

@@ -896,6 +896,44 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_clip_takes_a_formula_keys_with_easing_and_balls_and_undo_takes_them_back()
+    {
+        var clip = Solid(0);
+        Brightness.Kind = ParamKind.Formula;
+        Brightness.Formula = "0.25 + 0.25 * t";
+        await Start();
+        Assert.Equal(0.5f, await At(1));
+        Brightness.Formula = "0.25 +"; // broken: dark, and it says why
+        Assert.NotNull(Brightness.FormulaError);
+        Assert.Equal(0f, await At(1));
+
+        Brightness.Kind = ParamKind.Keyframes;
+        Brightness.Keys[0].Value = 0.25;
+        Brightness.Keys[0].Easing = Easing.Hold;
+        Assert.True(Brightness.SetAt(1, 0.75f));
+        Assert.Equal([new Keyframe(0, 0.25f, Easing.Hold), new Keyframe(1, 0.75f)], ((KeyframeParam)clip.Clip.Content.Params["brightness"]).Keys);
+        Assert.Equal(0.25f, await At(0.5)); // a hard cut
+        Assert.Equal(0.75f, await At(1));
+        _vm.UndoCommand.Execute(null); // the edits since the lights were started are one step
+        Assert.Equal(new ExpressionParam("0.25 + 0.25 * t"), _vm.Clips.Single().Clip.Content.Params["brightness"]);
+        _vm.Select(_vm.Clips.Single());
+        Assert.Equal((ParamKind.Formula, "0.25 + 0.25 * t", null), (Brightness.Kind, Brightness.Formula, Brightness.FormulaError));
+
+        _vm.SelectedEffect = _vm.Effects.First(e => e.TypeName == "balls");
+        _vm.SeekCommand.Execute(4.0);
+        _vm.AddClipCommand.Execute(null);
+        Balls Content() => (Balls)_vm.Clips.Single(c => c.Clip.Start == 4).Clip.Content;
+        _vm.Editor!.AddBallCommand.Execute(null);
+        Assert.Equal((2, 2), (Content().Colors.Count, _vm.Editor.Balls.Count));
+        _vm.Editor.Balls[1].ColorHex = "#FF0000";
+        Assert.Equal(new Rgb(1, 0, 0), Content().Colors[1]);
+        _vm.UndoCommand.Execute(null);
+        Assert.Single(Content().Colors);
+        _vm.Select(_vm.Clips.Single(c => c.Clip.Start == 4));
+        Assert.Single(_vm.Editor!.Balls);
+    }
+
+    [Fact]
     public async Task A_track_shown_as_white_light_loses_its_colors_and_undo_brings_them_back()
     {
         Solid(0);

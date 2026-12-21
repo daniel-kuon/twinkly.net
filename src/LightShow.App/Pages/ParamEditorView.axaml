@@ -5,12 +5,12 @@
              xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.Pages.ParamEditorView"
              x:DataType="p:ParamViewModel">
-  <!-- One effect parameter: constant, keyframe list or music input. -->
+  <!-- One effect parameter: constant, keyframe list, music input or formula. -->
   <StackPanel Margin="0,8,0,0" Spacing="2">
     <DockPanel>
       <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" Width="120" />
       <TextBlock VerticalAlignment="Center">
-        <Run Text="{Binding Name, Mode=OneTime}" /><Run Text="  " /><Run Text="{Binding Unit, Mode=OneTime}" />
+        <Run Text="{Binding Label, Mode=OneTime}" /><Run Text="  " /><Run Text="{Binding Unit, Mode=OneTime}" />
       </TextBlock>
     </DockPanel>
     <DockPanel IsVisible="{Binding IsConstant}">
@@ -26,6 +26,14 @@
               <TextBox Text="{Binding Time}" Width="70" />
               <TextBlock Text="s:" VerticalAlignment="Center" />
               <TextBox Text="{Binding Value}" Width="90" />
+              <ComboBox ItemsSource="{x:Static p:KeyframeViewModel.Easings}" SelectedItem="{Binding Easing}" Width="120"
+                        ToolTip.Tip="How the value gets from this key to the next one. Hard cut stays, then jumps.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="fx:Easing">
+                    <TextBlock Text="{Binding Converter={x:Static p:KeyframeViewModel.EasingLabel}}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
               <Button Content="Remove"
                       Command="{Binding $parent[ItemsControl].((p:ParamViewModel)DataContext).RemoveKeyCommand}"
                       CommandParameter="{Binding}" />
@@ -40,6 +48,12 @@
       <TextBox Text="{Binding MusicMin}" Width="70" />
       <TextBlock Text="to" VerticalAlignment="Center" />
       <TextBox Text="{Binding MusicMax}" Width="70" />
+    </StackPanel>
+    <StackPanel IsVisible="{Binding IsFormula}" Spacing="2">
+      <TextBox Text="{Binding Formula}" FontFamily="Consolas,monospace" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
+      <TextBlock TextWrapping="Wrap" Foreground="OrangeRed" Text="{Binding FormulaError}"
+                 IsVisible="{Binding FormulaError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock TextWrapping="Wrap" Opacity="0.7" Text="{Binding FormulaHint, Mode=OneTime}" />
     </StackPanel>
   </StackPanel>
 </UserControl>

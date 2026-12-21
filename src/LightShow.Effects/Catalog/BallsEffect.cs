@@ -28,6 +28,9 @@ public sealed class Balls : CatalogEffect, IJsonOnDeserialized
     /// <summary>The parameters every ball has; ball k stores them as "k.name".</summary>
     public static IReadOnlyList<string> ParamNames { get; } = ["x", "y", "z", "radius", "inner", "softness", "brightness"];
 
+    /// <summary>The most balls one effect holds: every ball is worked out for every LED in every frame.</summary>
+    public const int MaxBalls = 64;
+
     public Balls() => AddBall(Rgb.White);
 
     public CoordinateUnit Unit { get; set; } = CoordinateUnit.Percent;
@@ -36,9 +39,11 @@ public sealed class Balls : CatalogEffect, IJsonOnDeserialized
     public List<Rgb> Colors { get; set => field = value ?? []; } = [];
 
     /// <summary>A loaded file decides how many balls there are: parameters of balls beyond <see cref="Colors"/> are dropped,
-    /// among them those of the ball every new instance starts with.</summary>
+    /// among them those of the ball every new instance starts with. Balls beyond <see cref="MaxBalls"/> are dropped too:
+    /// shows come in packages from elsewhere.</summary>
     void IJsonOnDeserialized.OnDeserialized()
     {
+        if (Colors.Count > MaxBalls) Colors.RemoveRange(MaxBalls, Colors.Count - MaxBalls);
         foreach (string key in Params.Keys.ToArray())
             if (key.IndexOf('.') is > 0 and var dot && int.TryParse(key.AsSpan(0, dot), out int k) && k > Colors.Count
                 && ParamNames.Contains(key[(dot + 1)..]))
@@ -46,9 +51,10 @@ public sealed class Balls : CatalogEffect, IJsonOnDeserialized
     }
 
     /// <summary>Adds a ball with default parameters, a little beside the previous one so it can be seen.</summary>
-    /// <returns>The number of the new ball (counted from 1).</returns>
+    /// <returns>The number of the new ball (counted from 1), or -1 if there are <see cref="MaxBalls"/> already: then nothing is added.</returns>
     public int AddBall(Rgb color)
     {
+        if (Colors.Count >= MaxBalls) return -1;
         Colors.Add(color);
         int k = Colors.Count;
         Defaults(($"{k}.x", 0.3f + 0.2f * (k % 3)), ($"{k}.y", 0.5f), ($"{k}.z", 0.5f), ($"{k}.radius", 0.2f),

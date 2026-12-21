@@ -344,15 +344,26 @@ and masks. The open show is shared with the Timeline screen.
 - **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
 - Each parameter is one of:
   - **Constant**: slider and number box (the box takes values outside the slider's range).
-  - **Keyframes**: "at N s: value" entries, **Add key**.
+  - **Keyframes**: "at N s: value" entries, **Add key**. Each key also says how the value gets from it to the next
+    key: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or
+    **Ease in-out**. The choice on the last key does nothing.
   - **Music**: an input (Bass, Mid, Treble, Level, BeatPulse) mapped from a value at silence to a value at full input.
+  - **Formula**: one formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`,
+    with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Constant starts
+    with the constant as the formula. A broken formula is kept, says what is wrong in red and gives 0. For
+    positions and sizes the result is the value as it is saved, not as it is shown: 0 to 1 across the
+    installation (0.5 is the middle), or meters if the effect is saved in meters.
 - **Sphere**: center and radius are **Saved in** percent or meters. Percent carries over to other installations;
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
-- **Balls** (family Shape): like Sphere, but each ball has its own parameters, named `1.x`, `1.y`, `1.z`, `1.radius`,
-  `1.inner` (radius of a hole in the middle, 0 = solid), `1.softness` and `1.brightness`. Where balls overlap, the
-  brightest wins per color channel.
-- **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is saved as the parameters `x`, `y`, `z`. Older shows keep
-  their center.
+- **Balls** (family Shape): one or more balls of light (up to 64). Each ball has its own box, **Ball 1**, **Ball 2**, …,
+  with a color (sliders or `#RRGGBB`) and the parameters `x`, `y`, `z` (center), `radius`, `inner` (radius of a hole
+  in the middle, 0 = solid), `softness` and `brightness`. Every one of them can be a constant, keyframes, music or
+  a formula, so a ball can move, grow and pulse. **Add ball** adds one a little beside the last; **Remove ball**
+  removes that ball (one always stays). **Saved in** percent or meters works as for Sphere. Where balls overlap,
+  the brightest wins per color channel.
+- **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is the parameters `x`, `y`, `z`, shown in the unit from
+  Settings like a sphere's and saved in percent. Like any parameter they can be keyframed or follow the music or a
+  formula, so the center can move. Older shows keep their center.
 - **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
   `t` (seconds), `bass mid treble level beat`. A broken formula is shown in red and renders as 0.
   Functions: `sin cos tan abs min max pow sqrt floor frac clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x)
@@ -382,8 +393,8 @@ red at the top; those layers light nothing there.
 
 ### Units
 
-Positions and sizes are shown in the unit chosen under **Settings**. Changing "Saved in" on a sphere or mask keeps
-it where it is and only changes what is stored. Before an installation is scanned nothing can be converted and
+Positions and sizes are shown in the unit chosen under **Settings**. Changing "Saved in" on a sphere, balls or a mask keeps
+it where it is and only changes what is stored (a formula is not a number: it stays as written). Before an installation is scanned nothing can be converted and
 numbers are shown as stored.
 
 ### Play and preview

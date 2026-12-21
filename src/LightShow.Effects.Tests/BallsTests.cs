@@ -200,6 +200,25 @@ public class BallsTests
     }
 
     [Fact]
+    public void NoMoreThanMaxBalls_AddedOrLoaded()
+    {
+        var b = new Balls();
+        for (int k = 2; k <= Balls.MaxBalls; k++) Assert.Equal(k, b.AddBall(Red));
+        Assert.Equal(-1, b.AddBall(Blue));
+        Assert.Equal(Balls.MaxBalls, b.Colors.Count);
+        Assert.Equal(Balls.MaxBalls * Balls.ParamNames.Count, b.Params.Count);
+
+        // A file from somewhere else with more: the balls beyond the limit go, colors and parameters.
+        var many = new Balls { Colors = [.. Enumerable.Repeat(Blue, Balls.MaxBalls + 6)] };
+        many.Params[$"{Balls.MaxBalls + 1}.radius"] = new ConstantParam(0.5f);
+        many.Params[$"{Balls.MaxBalls}.radius"] = new ConstantParam(0.07f);
+        var loaded = Assert.IsType<Balls>(JsonSerializer.Deserialize<Effect>(JsonSerializer.Serialize<Effect>(many, EffectJson.Options), EffectJson.Options));
+        Assert.Equal(Balls.MaxBalls, loaded.Colors.Count);
+        Assert.Equal(new ConstantParam(0.07f), loaded.Params[$"{Balls.MaxBalls}.radius"]);
+        Assert.DoesNotContain($"{Balls.MaxBalls + 1}.radius", loaded.Params.Keys);
+    }
+
+    [Fact]
     public void ManyBalls_RenderFromSeveralThreads()
     {
         var b = new Balls();

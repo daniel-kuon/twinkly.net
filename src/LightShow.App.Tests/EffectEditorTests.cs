@@ -318,26 +318,167 @@ public sealed class EffectEditorTests : IDisposable
     {
         var sweep = Add("planeSweep");
         Assert.True(sweep.HasAxis);
-        Assert.Null(sweep.CenterFields);
         sweep.Axis = Axis.X;
         Assert.Equal(Axis.X, ((PlaneSweep)sweep.Layer.Content).Axis);
+
+        Add("sphere");
+        var sphereX = (Param("x").Value, Param("x").Unit, Param("x").Min, Param("x").Max);
+        Assert.Equal((1.0, "m", 0.0, 2.0), sphereX); // 50 % of 2 m
 
         foreach (string effect in new[] { "spherePulse", "ripples", "beatBurst" })
         {
             var layer = Add(effect);
             Assert.False(layer.HasAxis);
-            var fields = layer.CenterFields!;
-            Assert.Equal((1.0, "m", "Center X"), (fields[0].Value, fields[0].Unit, fields[0].Label)); // 50 % of 2 m
-            fields[0].Value = 0.5;
-            fields[2].Value = 1;
-            var p = layer.Layer.Content.Params;
-            var center = new Vector3(((ConstantParam)p["x"]).Value, ((ConstantParam)p["y"]).Value, ((ConstantParam)p["z"]).Value);
-            Assert.Equal((0.25f, 1f), (center.X, center.Z));
-            Assert.Equal(effect == "ripples" ? 1f : 0.5f, center.Y); // untouched
+            Assert.False(layer.HasUnit); // always saved in percent
+            Assert.Equal(sphereX, (Param("x").Value, Param("x").Unit, Param("x").Min, Param("x").Max));
+            Assert.All(_vm.Params, p => Assert.Equal(p.Name is "x" or "y" or "z" ? "m" : "", p.Unit));
+            Param("x").Value = 0.5;
+            Param("z").Value = 1;
+            Assert.Equal((0.25f, 1f), (Stored(layer, "x"), Stored(layer, "z")));
+            Assert.Equal(effect == "ripples" ? 1f : 0.5f, Stored(layer, "y")); // untouched
         }
 
+        // A center that moves stays as it is and can be edited.
+        var moving = _vm.SelectedLayer!;
+        moving.Layer.Content.Params["y"] = new KeyframeParam([new Keyframe(0, 0f), new Keyframe(2, 1f, Easing.EaseOut)]);
+        moving = new LayerViewModel(moving.Layer, new EditorContext(_settings, a => a()) { Geometry = LedGeometry.From(_ws.LoadInstallation("a")) });
+        var y = moving.Params.First(p => p.Name == "y");
+        Assert.Equal((ParamKind.Keyframes, 0.0, 4.0, Easing.EaseOut), (y.Kind, y.Keys[0].Value, y.Keys[1].Value, y.Keys[1].Easing));
+
         _settings.DisplayUnit = CoordinateUnit.Percent;
-        Assert.Equal((25.0, "%"), (_vm.SelectedLayer!.CenterFields![0].Value, _vm.SelectedLayer.CenterFields[0].Unit));
+        Assert.Equal((25.0, "%"), (Param("x").Value, Param("x").Unit));
+    }
+
+    [Fact]
+    public void A_formula_is_a_kind_of_parameter_and_says_what_is_wrong_with_it()
+    {
+        var layer = Add("sparkle");
+        var density = Param("density");
+        Assert.Contains(ParamKind.Formula, density.Kinds);
+        density.Value = 0.25;
+        density.Kind = ParamKind.Formula;
+        Assert.True(density.IsFormula);
+        Assert.Equal("0.25", density.Formula); // starts as the constant
+        Assert.Equal(new ExpressionParam("0.25"), layer.Layer.Content.Params["density"]);
+
+        density.Formula = "0.5 + 0.5 * sin(t)";
+        Assert.Null(density.FormulaError);
+        Assert.Equal(new ExpressionParam("0.5 + 0.5 * sin(t)"), layer.Layer.Content.Params["density"]);
+
+        density.Formula = "1 +";
+        Assert.NotNull(density.FormulaError);
+        Assert.Equal(new ExpressionParam("1 +"), layer.Layer.Content.Params["density"]); // kept as written
+        density.Formula = "nothing * 2";
+        Assert.NotNull(density.FormulaError);
+
+        var again = new LayerViewModel(layer.Layer, new EditorContext(_settings, a => a())).Params.First(p => p.Name == "density");
+        Assert.Equal((ParamKind.Formula, "nothing * 2"), (again.Kind, again.Formula));
+        Assert.Equal(density.FormulaError, again.FormulaError);
+        again.Formula = "bass";
+        Assert.Null(again.FormulaError);
+
+        // A position's formula gives the saved value, so it starts as that: 1 m is half of the 2 m.
+        Add("ripples");
+        Param("x").Kind = ParamKind.Formula;
+        Assert.Equal("0.5", Param("x").Formula);
+    }
+
+    [Fact]
+    public void A_key_carries_how_the_value_gets_to_the_next_one()
+    {
+        Assert.Equal(["Hard cut", "Linear", "Ease in", "Ease out", "Ease in-out"], KeyframeViewModel.Easings.Select(KeyframeViewModel.Label));
+
+        var layer = Add("sparkle");
+        var density = Param("density");
+        density.Kind = ParamKind.Keyframes;
+        density.AddKeyCommand.Execute(null);
+        Assert.Equal(Easing.Linear, density.Keys[0].Easing);
+        density.Keys[0].Easing = Easing.Hold;
+        density.Keys[1].Easing = Easing.EaseInOut;
+        Assert.Equal([new Keyframe(0, 0.1f, Easing.Hold), new Keyframe(1, 0.1f, Easing.EaseInOut)], ((KeyframeParam)layer.Layer.Content.Params["density"]).Keys);
+
+        var again = new LayerViewModel(layer.Layer, new EditorContext(_settings, a => a())).Params.First(p => p.Name == "density");
+        Assert.Equal([Easing.Hold, Easing.EaseInOut], again.Keys.Select(k => k.Easing));
+    }
+
+    [Fact]
+    public void Balls_are_added_and_removed_each_with_its_color_and_parameters()
+    {
+        var layer = Add("balls");
+        var balls = (Balls)layer.Layer.Content;
+        Assert.True(layer.IsBalls);
+        Assert.True(layer.HasUnit);
+        Assert.Empty(layer.Params); // all of them belong to a ball
+        var first = Assert.Single(layer.Balls);
+        Assert.Equal("Ball 1", first.Title);
+        Assert.Equal(Balls.ParamNames, first.Params.Select(p => p.Label));
+        Assert.Equal(Balls.ParamNames.Select(n => "1." + n), first.Params.Select(p => p.Name));
+        Assert.False(layer.RemoveBallCommand.CanExecute(first)); // one stays
+
+        // Shown in the display unit like a sphere: 50 % of 2 m, 20 % of the longest side (4 m).
+        ParamViewModel Of(int k, string name) => layer.Balls[k - 1].Params.First(p => p.Label == name);
+        Assert.Equal((1.0, "m", 0.8, "m", 0.0, "m", ""), (Of(1, "x").Value, Of(1, "x").Unit, Of(1, "radius").Value, Of(1, "radius").Unit, Of(1, "inner").Value, Of(1, "inner").Unit, Of(1, "softness").Unit));
+        Of(1, "x").Value = 0.5;
+        Assert.Equal(0.25f, Stored(layer, "1.x"));
+        layer.StoredUnit = CoordinateUnit.Meters; // stays where it is
+        Assert.Equal(CoordinateUnit.Meters, balls.Unit);
+        Assert.Equal((0.5f, 0.8f, 0.2f), (Stored(layer, "1.x"), Stored(layer, "1.radius"), Stored(layer, "1.softness")));
+        Assert.Equal(0.5, Of(1, "x").Value);
+
+        layer.AddBallCommand.Execute(null);
+        Assert.Equal(2, balls.Colors.Count);
+        Assert.Equal(2, layer.Balls.Count);
+        Assert.Equal(14, balls.Params.Count);
+        Assert.NotEqual(balls.Colors[0], balls.Colors[1]);
+        Assert.Equal("#FFFFFF", layer.Balls[0].ColorHex);
+        layer.Balls[1].ColorHex = "#0000FF";
+        Assert.Equal(Blue, balls.Colors[1]);
+        layer.Balls[1].Green = 1;
+        Assert.Equal(new Rgb(0, 1, 1), balls.Colors[1]);
+        Of(2, "radius").Value = 2;
+        Assert.Equal(2f, Stored(layer, "2.radius"));
+
+        Assert.True(layer.RemoveBallCommand.CanExecute(layer.Balls[0]));
+        layer.RemoveBallCommand.Execute(layer.Balls[0]); // the second becomes the first
+        Assert.Equal([new Rgb(0, 1, 1)], balls.Colors);
+        Assert.Equal(7, balls.Params.Count);
+        Assert.Equal((2f, 2.0, "Ball 1"), (Stored(layer, "1.radius"), Of(1, "radius").Value, layer.Balls.Single().Title));
+        Assert.False(layer.RemoveBallCommand.CanExecute(layer.Balls[0]));
+
+        while (layer.AddBallCommand.CanExecute(null)) layer.AddBallCommand.Execute(null);
+        Assert.Equal((Balls.MaxBalls, Balls.MaxBalls), (balls.Colors.Count, layer.Balls.Count));
+        layer.RemoveBallCommand.Execute(null); // without a ball: the last one
+        Assert.Equal(Balls.MaxBalls - 1, balls.Colors.Count);
+        Assert.True(layer.AddBallCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void SetAt_sets_a_constant_or_a_key_and_leaves_formulas_and_music_alone()
+    {
+        var layer = Add("ripples");
+        var x = Param("x");
+        Assert.True(x.SetAt(3, 0.25f)); // the saved value: a quarter of the 2 m
+        Assert.Equal((0.5, 0.25f), (x.Value, Stored(layer, "x")));
+
+        x.Kind = ParamKind.Keyframes; // one key at 0
+        Assert.True(x.SetAt(2, 1f));
+        Assert.True(x.SetAt(1, 0.5f)); // goes between
+        Assert.Equal([new Keyframe(0, 0.25f), new Keyframe(1, 0.5f), new Keyframe(2, 1f)], ((KeyframeParam)layer.Layer.Content.Params["x"]).Keys);
+        Assert.Equal([0.0, 1.0, 2.0], x.Keys.Select(k => k.Time));
+        x.Keys[1].Easing = Easing.EaseIn;
+        Assert.True(x.SetAt(1.0005, 0.75f)); // that key, not a new one
+        Assert.True(x.SetAt(0, 0f));
+        Assert.Equal([new Keyframe(0, 0f), new Keyframe(1, 0.75f, Easing.EaseIn), new Keyframe(2, 1f)], ((KeyframeParam)layer.Layer.Content.Params["x"]).Keys);
+
+        x.Kind = ParamKind.Formula;
+        x.Formula = "0.5 + 0.2 * sin(t)";
+        Assert.False(x.SetAt(1, 0.1f));
+        Assert.Equal(new ExpressionParam("0.5 + 0.2 * sin(t)"), layer.Layer.Content.Params["x"]);
+
+        x.Kind = ParamKind.Music;
+        var music = layer.Layer.Content.Params["x"];
+        Assert.False(x.SetAt(1, 0.1f));
+        Assert.Equal(music, layer.Layer.Content.Params["x"]);
     }
 
     [Fact]
@@ -549,5 +690,40 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(vm.SelectedLayer!.Layer.Content.Params));
         Assert.Equal(new BoxMask(Vector3.Zero, Vector3.One), vm.SelectedLayer.Layer.Mask);
         Assert.Equal(CoordinateUnit.Percent, ((SphereEffect)vm.SelectedLayer.Layer.Content).Unit);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void The_editor_shows_balls_keys_with_easing_and_a_formula()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var vm = shell.Pages.OfType<EffectTestViewModel>().Single();
+        vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "balls");
+        vm.AddLayerCommand.Execute(null);
+        var layer = vm.SelectedLayer!;
+        layer.AddBallCommand.Execute(null);
+        var x = layer.Balls[0].Params[0];
+        x.Kind = ParamKind.Keyframes;
+        x.AddKeyCommand.Execute(null);
+        x.Keys[0].Easing = Easing.EaseOut;
+        layer.Balls[1].Params[1].Kind = ParamKind.Formula;
+        layer.Balls[1].Params[1].Formula = "1 +";
+        string before = System.Text.Json.JsonSerializer.Serialize(layer.Layer.Content, EffectJson.Options);
+        var window = new Avalonia.Controls.Window { Width = 1300, Height = 2000, Content = new Views.MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Effects");
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<EffectTestView>());
+        var all = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).ToList();
+        Assert.Equal(14, all.OfType<ParamEditorView>().Count());
+        var texts = all.OfType<Avalonia.Controls.TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
+        Assert.Contains("Ball 2", texts);
+        Assert.Contains("Ease out", texts); // the first key's choice
+        Assert.Contains(layer.Balls[1].Params[1].FormulaError, texts);
+        var buttons = all.OfType<Avalonia.Controls.Button>().Where(b => b.IsEffectivelyVisible).Select(b => b.Content as string).ToList();
+        Assert.Contains("Add ball", buttons);
+        Assert.Equal(2, buttons.Count(b => b == "Remove ball"));
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(vm.SelectedLayer!.Layer.Content, EffectJson.Options)); // showing it stores nothing
+        Assert.Equal(Easing.EaseOut, x.Keys[0].Easing);
     }
 }

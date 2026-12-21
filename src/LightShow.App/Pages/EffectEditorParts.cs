@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Numerics;
+using Avalonia.Data.Converters;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightShow.Core;
@@ -97,19 +98,36 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     }
 }
 
-public enum ParamKind { Constant, Keyframes, Music }
+public enum ParamKind { Constant, Keyframes, Music, Formula }
 
-public sealed partial class KeyframeViewModel(double time, double value, Action changed) : ObservableObject
+public sealed partial class KeyframeViewModel(double time, double value, Action changed, Easing easing = Easing.Linear) : ObservableObject
 {
+    /// <summary>The choices in the order they are offered.</summary>
+    public static IReadOnlyList<Easing> Easings { get; } = [Easing.Hold, Easing.Linear, Easing.EaseIn, Easing.EaseOut, Easing.EaseInOut];
+    public static FuncValueConverter<Easing, string> EasingLabel { get; } = new(Label);
+
+    public static string Label(Easing easing) => easing switch
+    {
+        Easing.Hold => "Hard cut",
+        Easing.EaseIn => "Ease in",
+        Easing.EaseOut => "Ease out",
+        Easing.EaseInOut => "Ease in-out",
+        _ => "Linear",
+    };
+
     /// <summary>Seconds since the effect started.</summary>
     [ObservableProperty] public partial double Time { get; set; } = time;
     [ObservableProperty] public partial double Value { get; set; } = value;
+    /// <summary>How the value gets from this key to the next one.</summary>
+    [ObservableProperty] public partial Easing Easing { get; set; } = easing;
     partial void OnTimeChanged(double value) => changed();
     partial void OnValueChanged(double value) => changed();
+    partial void OnEasingChanged(Easing value) => changed();
 }
 
-/// <summary>One effect parameter: a constant (slider), keyframes, or a music input mapped to a range. All numbers are
-/// in the displayed unit; every edit is converted and handed to <c>store</c>.</summary>
+/// <summary>One effect parameter: a constant (slider), keyframes, a music input mapped to a range, or a formula. All numbers
+/// are in the displayed unit; every edit is converted and handed to <c>store</c>. A formula is not converted: its result is
+/// the stored value.</summary>
 public sealed partial class ParamViewModel : ObservableObject
 {
     private readonly Action<ParamValue> _store;
@@ -118,10 +136,12 @@ public sealed partial class ParamViewModel : ObservableObject
     private readonly bool _loading = true;
 
     /// <param name="range">Slider range in the displayed unit; null guesses one from the value.</param>
+    /// <param name="label">The name to show, if it is not <paramref name="name"/>.</param>
     public ParamViewModel(string name, ParamValue? value, Action<ParamValue> store, Func<float, double>? toDisplay = null,
-        Func<double, float>? fromDisplay = null, (double Min, double Max)? range = null, string unit = "")
+        Func<double, float>? fromDisplay = null, (double Min, double Max)? range = null, string unit = "", string? label = null)
     {
         Name = name;
+        Label = label ?? name;
         Unit = unit;
         _store = store;
         _toDisplay = toDisplay ?? (v => Math.Round(v, 5));
@@ -130,7 +150,7 @@ public sealed partial class ParamViewModel : ObservableObject
         {
             case KeyframeParam k:
                 Kind = ParamKind.Keyframes;
-                foreach (var key in k.Keys) Keys.Add(new KeyframeViewModel(key.Time, _toDisplay(key.Value), Store));
+                foreach (var key in k.Keys) Keys.Add(new KeyframeViewModel(key.Time, _toDisplay(key.Value), Store, key.Easing));
                 Value = Keys.FirstOrDefault()?.Value ?? 0;
                 break;
             case MusicParam m:
@@ -139,6 +159,11 @@ public sealed partial class ParamViewModel : ObservableObject
                 MusicMin = _toDisplay(m.Min);
                 MusicMax = _toDisplay(m.Max);
                 Value = MusicMax;
+                break;
+            case ExpressionParam e:
+                Kind = ParamKind.Formula;
+                Formula = e.Expression;
+                FormulaError = e.Error;
                 break;
             default:
                 Value = _toDisplay((value as ConstantParam)?.Value ?? 0);
@@ -151,7 +176,10 @@ public sealed partial class ParamViewModel : ObservableObject
         _loading = false;
     }
 
+    /// <summary>The key in the effect's parameters.</summary>
     public string Name { get; }
+    /// <summary>The name as shown: a ball's "2.x" is "x" under "Ball 2".</summary>
+    public string Label { get; }
     /// <summary>"m", "%" or empty.</summary>
     public string Unit { get; }
     public double Min { get; }
@@ -159,16 +187,17 @@ public sealed partial class ParamViewModel : ObservableObject
     public IReadOnlyList<ParamKind> Kinds => Enum.GetValues<ParamKind>();
     public IReadOnlyList<MusicInput> Inputs => Enum.GetValues<MusicInput>();
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsConstant), nameof(IsKeyframes), nameof(IsMusic))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsConstant), nameof(IsKeyframes), nameof(IsMusic), nameof(IsFormula))]
     public partial ParamKind Kind { get; set; }
     public bool IsConstant => Kind == ParamKind.Constant;
     public bool IsKeyframes => Kind == ParamKind.Keyframes;
     public bool IsMusic => Kind == ParamKind.Music;
+    public bool IsFormula => Kind == ParamKind.Formula;
 
     /// <summary>The constant value.</summary>
     [ObservableProperty] public partial double Value { get; set; }
     /// <summary>The lowest value allowed (constant, keyframes and both ends of the music range); anything below is
-    /// raised to it when it is stored.</summary>
+    /// raised to it when it is stored. A formula's result is not checked.</summary>
     public double Floor { get; set; } = double.NegativeInfinity;
 
     public ObservableCollection<KeyframeViewModel> Keys { get; } = [];
@@ -179,6 +208,13 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>The value at full music input.</summary>
     [ObservableProperty] public partial double MusicMax { get; set; }
 
+    /// <summary>The formula as written; it is stored even when it is broken (it then gives 0).</summary>
+    [ObservableProperty] public partial string Formula { get; set; } = "";
+    /// <summary>What is wrong with <see cref="Formula"/>, or null.</summary>
+    [ObservableProperty] public partial string? FormulaError { get; private set; }
+    public string FormulaHint => "Use t (seconds since the start), bass, mid, treble, level, beat."
+        + (Unit.Length > 0 ? " The result is the value as it is saved: 0 to 1 across the installation, or meters if the effect is saved in meters." : "");
+
     partial void OnValueChanged(double value) => Store();
 
     partial void OnKindChanged(ParamKind value)
@@ -186,12 +222,15 @@ public sealed partial class ParamViewModel : ObservableObject
         if (_loading) return;
         if (value == ParamKind.Keyframes && Keys.Count == 0) Keys.Add(new KeyframeViewModel(0, Value, Store));
         if (value == ParamKind.Music && MusicMin == MusicMax) (MusicMin, MusicMax) = (Min, Value);
+        if (value == ParamKind.Formula && string.IsNullOrWhiteSpace(Formula))
+            Formula = _fromDisplay(Value).ToString("0.######", CultureInfo.InvariantCulture); // the constant, so nothing jumps
         Store();
     }
 
     partial void OnInputChanged(MusicInput value) => Store();
     partial void OnMusicMinChanged(double value) => Store();
     partial void OnMusicMaxChanged(double value) => Store();
+    partial void OnFormulaChanged(string value) => Store();
 
     [RelayCommand]
     private void AddKey()
@@ -207,6 +246,34 @@ public sealed partial class ParamViewModel : ObservableObject
         if (Keys.Remove(key)) Store();
     }
 
+    /// <summary>Gives the parameter <paramref name="value"/> (as it is stored, not as it is shown) at
+    /// <paramref name="localTime"/> seconds since the effect started: a constant becomes that value; keyframes get it in the
+    /// key at that time (within a millisecond) or in a new linear key there.</summary>
+    /// <returns>False for a formula or a music input: those are left alone.</returns>
+    public bool SetAt(double localTime, float value)
+    {
+        if (!float.IsFinite(value) || !double.IsFinite(localTime)) return false;
+        double shown = _toDisplay(value);
+        switch (Kind)
+        {
+            case ParamKind.Constant:
+                Value = shown;
+                return true;
+            case ParamKind.Keyframes:
+                if (Keys.FirstOrDefault(k => Math.Abs(k.Time - localTime) <= 0.001) is { } key) key.Value = shown;
+                else
+                {
+                    int at = 0;
+                    while (at < Keys.Count && Keys[at].Time <= localTime) at++;
+                    Keys.Insert(at, new KeyframeViewModel(localTime, shown, Store));
+                    Store();
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Writes the value as shown to the effect, e.g. after the unit it is stored in changed.</summary>
     public void Store()
     {
@@ -217,13 +284,62 @@ public sealed partial class ParamViewModel : ObservableObject
             if (key.Value < Floor) key.Value = Floor;
         if (MusicMin < Floor) MusicMin = Floor;
         if (MusicMax < Floor) MusicMax = Floor;
+        var formula = Kind == ParamKind.Formula ? new ExpressionParam(Formula ?? "") : null;
+        FormulaError = formula?.Error;
         _store(Kind switch
         {
-            ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value)))]),
+            ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value), k.Easing))]),
             ParamKind.Music => new MusicParam(Input, _fromDisplay(MusicMin), _fromDisplay(MusicMax)),
+            ParamKind.Formula => formula!,
             _ => new ConstantParam(_fromDisplay(Value)),
         });
     }
+}
+
+/// <summary>#RRGGBB text for a color of three 0..1 channels.</summary>
+internal static class ColorText
+{
+    public static string Hex(double r, double g, double b) => $"#{Byte(r):X2}{Byte(g):X2}{Byte(b):X2}";
+
+    /// <summary>False for text that is not such a color.</summary>
+    public static bool TryParse(string? text, out (double R, double G, double B) color)
+    {
+        color = default;
+        if (text?.TrimStart('#') is not { Length: 6 } hex || !int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb)) return false;
+        color = ((rgb >> 16) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0);
+        return true;
+    }
+
+    private static int Byte(double channel) => (int)Math.Round(Math.Clamp(channel, 0, 1) * 255);
+}
+
+/// <summary>One ball of a <see cref="Balls"/> effect: its color and its parameters.</summary>
+public sealed partial class BallViewModel(int number, Rgb color, Action<Rgb> store) : ObservableObject
+{
+    /// <summary>Counted from 1, as in the parameter names.</summary>
+    public int Number => number;
+    public string Title => $"Ball {number}";
+    /// <summary>x, y, z, radius, inner, softness, brightness.</summary>
+    public List<ParamViewModel> Params { get; } = [];
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Red { get; set; } = Math.Round(color.R, 3);
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Green { get; set; } = Math.Round(color.G, 3);
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Blue { get; set; } = Math.Round(color.B, 3);
+    partial void OnRedChanged(double value) => StoreColor();
+    partial void OnGreenChanged(double value) => StoreColor();
+    partial void OnBlueChanged(double value) => StoreColor();
+
+    /// <summary>The color as #RRGGBB; text that is not such a color is ignored.</summary>
+    public string ColorHex
+    {
+        get => ColorText.Hex(Red, Green, Blue);
+        set
+        {
+            if (ColorText.TryParse(value, out var c)) (Red, Green, Blue) = c;
+        }
+    }
+
+    private void StoreColor() => store(new Rgb((float)Red, (float)Green, (float)Blue));
 }
 
 public enum MaskKind { Slice, Box, Sphere, HeightBand, AngleSector, ChainRange, DeviceSet, Capability, DeviceGroup }
@@ -461,14 +577,8 @@ public sealed partial class LayerViewModel : ObservableObject
             PaletteName = palette.PaletteName;
         }
         if (effect is SphereEffect sphere) (Shell, StoredUnit) = (sphere.Shell, sphere.Unit);
+        if (effect is Balls balls) StoredUnit = balls.Unit;
         if (effect is PlaneSweep sweep) Axis = sweep.Axis;
-        if (CenterOf(effect) is { } center)
-        {
-            _center = [center.X, center.Y, center.Z];
-            CenterFields = [.. "XYZ".Select(axis => new NumberField($"Center {axis}", CenterChanged))];
-            for (int i = 0; i < 3; i++)
-                (CenterFields[i].Value, CenterFields[i].Unit) = (ctx.ToDisplay(_center[i], CoordinateUnit.Percent, Dim.X + i), ctx.UnitLabel(CoordinateUnit.Percent, Dim.X + i));
-        }
         if (effect is ExpressionEffect expression)
             (Mode, Base, Channel1, Channel2, Channel3) = (expression.Mode, expression.Base ?? "", expression.Channel1, expression.Channel2, expression.Channel3);
         foreach (var mask in Flatten(layer.Mask)) Masks.Add(new MaskItemViewModel(mask, ctx, MasksChanged));
@@ -512,15 +622,12 @@ public sealed partial class LayerViewModel : ObservableObject
     /// <summary>The color as #RRGGBB; text that is not such a color is ignored.</summary>
     public string ColorHex
     {
-        get => $"#{Byte(Red):X2}{Byte(Green):X2}{Byte(Blue):X2}";
+        get => ColorText.Hex(Red, Green, Blue);
         set
         {
-            if (value?.TrimStart('#') is { Length: 6 } hex && int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
-                (Red, Green, Blue) = ((rgb >> 16) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0);
+            if (ColorText.TryParse(value, out var c)) (Red, Green, Blue) = c;
         }
     }
-
-    private static int Byte(double channel) => (int)Math.Round(Math.Clamp(channel, 0, 1) * 255);
 
     private void StoreColor() => Set(() => ((ColorEffect)Layer.Content).Color = new Rgb((float)Red, (float)Green, (float)Blue));
 
@@ -535,6 +642,8 @@ public sealed partial class LayerViewModel : ObservableObject
     public bool IsSphere => Layer.Content is SphereEffect;
     /// <summary>Light only a shell around the surface. Its thickness is the softness, so that is kept above zero.</summary>
     [ObservableProperty] public partial bool Shell { get; set; }
+    /// <summary>A sphere and balls choose the unit their centers and radii are saved in.</summary>
+    public bool HasUnit => Layer.Content is SphereEffect or Effects.Balls;
     /// <summary>The unit center and radius are saved in (percent carries over to other installations).</summary>
     [ObservableProperty] public partial CoordinateUnit StoredUnit { get; set; }
 
@@ -545,14 +654,48 @@ public sealed partial class LayerViewModel : ObservableObject
         FloorSoftness();
     }
 
-    /// <summary>The numbers stay as shown, so the sphere stays where it is: they are stored in the new unit.</summary>
+    /// <summary>The numbers stay as shown, so the sphere or ball stays where it is: they are stored in the new unit.
+    /// A formula is not a number to convert: it stays as written.</summary>
     partial void OnStoredUnitChanged(CoordinateUnit value)
     {
         if (_loading) return;
-        _ctx.Edit(() => ((SphereEffect)Layer.Content).Unit = value);
-        foreach (var p in Params) p.Store();
+        _ctx.Edit(() =>
+        {
+            if (Layer.Content is SphereEffect sphere) sphere.Unit = value;
+            else ((Balls)Layer.Content).Unit = value;
+        });
+        foreach (var p in Params.Concat(Balls.SelectMany(b => b.Params))) p.Store();
         BuildParams(); // unit labels
     }
+
+    public bool IsBalls => Layer.Content is Balls;
+    /// <summary>The balls of a <see cref="Effects.Balls"/> effect; their parameters are here, not in <see cref="Params"/>.</summary>
+    public ObservableCollection<BallViewModel> Balls { get; } = [];
+
+    // What a new ball starts as, so it can be told from the ones before it.
+    private static readonly Rgb[] BallColors = [new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(1, 1, 0), new(0, 1, 1), new(1, 0, 1)];
+
+    [RelayCommand(CanExecute = nameof(CanAddBall))]
+    private void AddBall()
+    {
+        var balls = (Balls)Layer.Content;
+        _ctx.Edit(() => balls.AddBall(BallColors[(balls.Colors.Count - 1) % BallColors.Length]));
+        BuildParams();
+    }
+
+    private bool CanAddBall() => Layer.Content is Balls { Colors.Count: < Effects.Balls.MaxBalls };
+
+    /// <summary>Removes that ball, or the last one without a ball; the balls after it move up a number. One always stays.</summary>
+    [RelayCommand(CanExecute = nameof(CanRemoveBall))]
+    private void RemoveBall(BallViewModel? ball)
+    {
+        var balls = (Balls)Layer.Content;
+        int k = ball?.Number ?? balls.Colors.Count;
+        _ctx.Edit(() => balls.RemoveBall(k));
+        BuildParams();
+    }
+
+    private bool CanRemoveBall(BallViewModel? ball) => Layer.Content is Balls { Colors.Count: > 1 };
 
     private void FloorSoftness()
     {
@@ -566,27 +709,6 @@ public sealed partial class LayerViewModel : ObservableObject
     public IReadOnlyList<Axis> Axes => Enum.GetValues<Axis>();
     [ObservableProperty] public partial Axis Axis { get; set; }
     partial void OnAxisChanged(Axis value) => Set(() => ((PlaneSweep)Layer.Content).Axis = value);
-
-    /// <summary>Where Sphere Pulse, Ripples and Beat Burst start from, in the display unit; null for other effects.
-    /// It is saved in percent, so only the number that was edited is converted.</summary>
-    public List<NumberField>? CenterFields { get; }
-    private readonly float[] _center = [];
-
-    // The center is the effect's parameters x, y, z; shown here as plain numbers until they get their own editor.
-    private static Vector3? CenterOf(Effect effect)
-    {
-        if (effect is not (SpherePulse or Ripples or BeatBurst)) return null;
-        float At(string name) => (effect.Params.GetValueOrDefault(name) as ConstantParam)?.Value ?? 0.5f;
-        return new Vector3(At("x"), At("y"), At("z"));
-    }
-
-    private void CenterChanged(NumberField field)
-    {
-        if (_loading) return;
-        int i = CenterFields!.IndexOf(field);
-        _center[i] = _ctx.FromDisplay(field.Value, CoordinateUnit.Percent, Dim.X + i);
-        _ctx.Edit(() => Layer.Content.Params["xyz"[i].ToString()] = new ConstantParam(_center[i]));
-    }
 
     public bool IsExpression => Layer.Content is ExpressionEffect;
     [ObservableProperty] public partial ExpressionMode Mode { get; set; }
@@ -646,15 +768,30 @@ public sealed partial class LayerViewModel : ObservableObject
     {
         var effect = Layer.Content;
         Params.Clear();
-        foreach (var (name, value) in effect.Params.OrderBy(p => p.Key))
-        {
-            if (CenterFields != null && name is "x" or "y" or "z") continue; // edited as the center
-            // A sphere's center and radius are coordinates, stored in the sphere's own unit.
-            var dim = effect is not SphereEffect ? Dim.None : name switch { "x" => Dim.X, "y" => Dim.Y, "z" => Dim.Z, "radius" => Dim.Length, _ => Dim.None };
-            CoordinateUnit Stored() => (effect as SphereEffect)?.Unit ?? CoordinateUnit.Percent;
-            Params.Add(new ParamViewModel(name, value, v => _ctx.Edit(() => effect.Params[name] = v),
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim)));
-        }
+        Balls.Clear();
+        if (effect is Balls balls)
+            for (int k = 1; k <= balls.Colors.Count; k++)
+            {
+                int index = k - 1;
+                var ball = new BallViewModel(k, balls.Colors[index], color => _ctx.Edit(() => balls.Colors[index] = color));
+                foreach (string name in Effects.Balls.ParamNames) ball.Params.Add(Param($"{k}.{name}", name));
+                Balls.Add(ball);
+            }
+        var ofBalls = Balls.SelectMany(b => b.Params).Select(p => p.Name).ToHashSet();
+        foreach (string name in effect.Params.Keys.Where(n => !ofBalls.Contains(n)).Order()) Params.Add(Param(name, name));
         FloorSoftness();
+        AddBallCommand.NotifyCanExecuteChanged();
+        RemoveBallCommand.NotifyCanExecuteChanged();
+
+        ParamViewModel Param(string name, string label)
+        {
+            // Centers and radii are coordinates: a sphere's and a ball's in the effect's own unit, the center of a pulse,
+            // ripples or burst always in percent.
+            var dim = label switch { "x" => Dim.X, "y" => Dim.Y, "z" => Dim.Z, "radius" or "inner" => Dim.Length, _ => Dim.None };
+            if (effect is not (SphereEffect or Effects.Balls) && (dim == Dim.Length || effect is not (SpherePulse or Ripples or BeatBurst))) dim = Dim.None;
+            CoordinateUnit Stored() => (effect as SphereEffect)?.Unit ?? (effect as Balls)?.Unit ?? CoordinateUnit.Percent;
+            return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), v => _ctx.Edit(() => effect.Params[name] = v),
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label);
+        }
     }
 }
