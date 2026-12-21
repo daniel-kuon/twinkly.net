@@ -72,6 +72,45 @@ public sealed class OutputEngineTests
         Tracks = [new Track { Clips = [new Clip { Start = 0, Duration = each, Content = Color(first) }, new Clip { Start = each, Duration = each, Content = Color(second) }] }],
     };
 
+    /// <summary>A device that tells when it had to log in again, as the Twinkly driver does.</summary>
+    private sealed class RecoveringDevice(VirtualDevice inner) : ILightDevice, ILoginRecovery
+    {
+        public event Action? LoginRenewed;
+        public void Renew() => LoginRenewed?.Invoke();
+        public bool Watched => LoginRenewed != null;
+        public string Id => inner.Id;
+        public string Name => inner.Name;
+        public int PixelCount => inner.PixelCount;
+        public ColorFormat ColorFormat => inner.ColorFormat;
+        public DeviceCapabilities Capabilities => inner.Capabilities;
+        public Task ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => inner.SendFrameAsync(frame, ct);
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
+        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
+        public Task SetOffAsync(CancellationToken ct = default) => inner.SetOffAsync(ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_device_that_logged_in_again_by_itself_shows_as_reconnected_in_the_status()
+    {
+        var device = new RecoveringDevice(_device);
+        _net["dev"] = device;
+        await Start();
+        _engine.Play(SceneOf(Red));
+        await Step();
+        Assert.DoesNotContain("reconnected", _engine.StatusText);
+
+        device.Renew(); // the Twinkly app had taken the login; the driver got a new one
+        Assert.Equal(OutputStatus.Connected, _engine.Status);
+        Assert.Contains("'dev' was logged out by another app and reconnected", _engine.StatusText);
+        await Step(); // and it plays on
+        Assert.Equal(Red, Last);
+
+        await _engine.StopAsync();
+        Assert.False(device.Watched); // the run let go of the device
+    }
+
     private sealed class Clock : IPlaybackClock
     {
         public double PositionSeconds { get; set; }

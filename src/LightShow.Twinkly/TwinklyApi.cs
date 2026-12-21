@@ -112,6 +112,10 @@ internal sealed class TwinklyApi(string address, HttpClient http)
     private static ByteArrayContent JsonBody(object body) =>
         new(JsonSerializer.SerializeToUtf8Bytes(body, body.GetType(), Json)) { Headers = { ContentType = new MediaTypeHeaderValue("application/json") } };
 
+    /// <summary>Raised after a call was refused (401: another client logged in and took the token) and a new login
+    /// succeeded.</summary>
+    public event Action? LoginRenewed;
+
     /// <summary>Authenticated call. On 401 logs in again and retries once.</summary>
     private async Task<T> SendAsync<T>(HttpMethod method, string path, Func<HttpContent>? content, CancellationToken ct) where T : Reply
     {
@@ -124,6 +128,7 @@ internal sealed class TwinklyApi(string address, HttpClient http)
         catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Unauthorized)
         {
             await LoginAsync(ct);
+            LoginRenewed?.Invoke();
             return await SendOnceAsync<T>(method, path, content?.Invoke(), _token, ct);
         }
     }

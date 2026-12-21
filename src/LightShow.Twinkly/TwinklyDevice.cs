@@ -13,7 +13,7 @@ namespace LightShow.Twinkly;
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>
-public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, IMovieLibrary, ISolidColorOutput
+public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, IMovieLibrary, ISolidColorOutput, ILoginRecovery
 {
     // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
     // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
@@ -28,6 +28,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     private bool _connected;
     private string? _mode; // the led/mode this driver set last; null = unknown, set it again
     private long _lastFrameAt;
+    private long _modeAt; // when led/mode was last set
 
     public string Id { get; private set; } = address;
     public string Name { get; private set; } = address;
@@ -42,6 +43,21 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     /// Raise it if the device flickers or drops frames.
     /// </summary>
     public TimeSpan MinFrameInterval { get; set; }
+
+    /// <summary>
+    /// While frames flow, <c>led/mode rt</c> is set again over HTTP this often. Real-time frames travel by UDP, which
+    /// gives no error: when another client (the Twinkly phone app) logs in, the token in the packets is dead and the
+    /// frames are dropped silently. The HTTP call notices (401), logs in again and raises <see cref="LoginRenewed"/>,
+    /// so the lights come back within this time. Each call costs one round trip; raise it if that shows as a stutter.
+    /// </summary>
+    public TimeSpan RealtimeRefresh { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>The login had been taken by another client and was renewed.</summary>
+    public event Action? LoginRenewed
+    {
+        add => _api.LoginRenewed += value;
+        remove => _api.LoginRenewed -= value;
+    }
 
     public async Task ConnectAsync(CancellationToken ct = default)
     {
@@ -100,12 +116,11 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         if (wait > TimeSpan.Zero)
             await Task.Delay(wait, ct);
 
-        // ponytail: a login by another client (e.g. the Twinkly app) invalidates our token and UDP gives no error,
-        // so frames are then dropped silently until the token is renewed. Poll led/mode over HTTP if that bites.
         bool renew = DateTime.UtcNow >= _api.TokenExpiresUtc - TokenRenewMargin;
         if (renew)
             await _api.LoginAsync(ct);
-        if (renew || _mode != "rt" || Stopwatch.GetElapsedTime(_lastFrameAt) > RealtimeIdleLimit)
+        // Also every RealtimeRefresh: that is how a login taken by another client is noticed and renewed.
+        if (renew || _mode != "rt" || Stopwatch.GetElapsedTime(_lastFrameAt) > RealtimeIdleLimit || Stopwatch.GetElapsedTime(_modeAt) > RealtimeRefresh)
             await SetModeAsync("rt", ct);
 
         foreach (var packet in TwinklyUdp.BuildPackets(_profile.RealtimeUdpVersion, _api.TokenBytes, frameBytes.Span, PixelCount))
@@ -140,6 +155,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         _mode = null; // unknown if the call fails half-way
         await _api.SetModeAsync(mode, ct);
         _mode = mode;
+        _modeAt = Stopwatch.GetTimestamp();
     }
 
     /// <summary>Stores the movie on the device and selects it; <see cref="PlayMovieAsync"/> starts it.</summary>

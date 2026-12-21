@@ -17,6 +17,8 @@ public class TwinklyDeviceTests
         public List<(string Path, string? Token, byte[] Body)> Requests { get; } = [];
         public int Logins => Requests.Count(r => r.Path == "/xled/v1/login");
         public int GestaltUnauthorized { get; set; }
+        /// <summary>Reject the next N led/mode calls with 401, as after another client logged in.</summary>
+        public int ModeUnauthorized { get; set; }
         public string Firmware { get; set; } = "2.11.0";
         public string LedProfile { get; set; } = "AWW";
 
@@ -29,6 +31,8 @@ public class TwinklyDeviceTests
             Requests.Add((path, token, request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(ct)));
 
             if (path == "/xled/v1/gestalt" && GestaltUnauthorized-- > 0)
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            if (path == "/xled/v1/led/mode" && ModeUnauthorized-- > 0)
                 return new HttpResponseMessage(HttpStatusCode.Unauthorized);
 
             string json = path switch
@@ -49,6 +53,33 @@ public class TwinklyDeviceTests
         var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
         await device.ConnectAsync(TestContext.Current.CancellationToken);
         return (device, fake);
+    }
+
+    [Fact]
+    public async Task While_frames_flow_rt_mode_is_set_again_and_a_login_taken_by_another_client_is_renewed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (device, fake) = await ConnectAsync();
+        int renewed = 0;
+        device.LoginRenewed += () => renewed++;
+        var frame = new Rgb[400];
+        List<string?> ModeTokens() => [.. fake.Requests.Where(r => r.Path == "/xled/v1/led/mode").Select(r => r.Token)];
+
+        device.RealtimeRefresh = TimeSpan.FromHours(1);
+        await device.SendFrameAsync(frame, ct);
+        await device.SendFrameAsync(frame, ct);
+        Assert.Equal(["AAAAAAAAAAE="], ModeTokens()); // within the refresh time: frames only
+
+        device.RealtimeRefresh = TimeSpan.Zero; // the refresh is due
+        await device.SendFrameAsync(frame, ct);
+        Assert.Equal(2, ModeTokens().Count);
+        Assert.Equal((1, 0), (fake.Logins, renewed));
+
+        // The Twinkly app logs in: our token is dead. The next refresh is refused, logs in again and goes through.
+        fake.ModeUnauthorized = 1;
+        await device.SendFrameAsync(frame, ct);
+        Assert.Equal((2, 1), (fake.Logins, renewed));
+        Assert.Equal(["AAAAAAAAAAE=", "AAAAAAAAAAE=", "AAAAAAAAAAE=", "AAAAAAAAAAI="], ModeTokens());
     }
 
     [Fact]
