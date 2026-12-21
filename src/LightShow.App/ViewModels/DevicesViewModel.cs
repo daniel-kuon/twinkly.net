@@ -86,13 +86,14 @@ public sealed partial class DeviceItemViewModel : ObservableObject
 public sealed partial class DevicesViewModel : PageViewModel
 {
     private static readonly TimeSpan DiscoveryTime = TimeSpan.FromSeconds(3), Blink = TimeSpan.FromMilliseconds(300);
-    private const int Blinks = 3;
+    private const int Blinks = 3, ReconnectTries = 3;
 
     private readonly Workspace _workspace;
     private readonly DeviceSession _session;
     private readonly IDeviceDiscovery _discovery;
     private readonly TimeProvider _time;
     private DeviceRegistry _registry = new();
+    private CancellationTokenSource? _identify;
 
     public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices")
     {
@@ -117,6 +118,14 @@ public sealed partial class DevicesViewModel : PageViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsListShown))] public partial FrameRateTestViewModel? Test { get; private set; }
     public bool IsListShown => Test == null;
 
+    /// <summary>The saved device list could not be read and is still there: nothing may be saved over it, so devices
+    /// cannot be added or changed until <see cref="RetryCommand"/> reads it.</summary>
+    [ObservableProperty] public partial bool IsReadOnly { get; private set; }
+
+    /// <summary>Reads the device list again after it could not be read.</summary>
+    [RelayCommand]
+    private void Retry() => Entered();
+
     /// <summary>Reads the registry again (another screen may have changed it).</summary>
     public override void Entered()
     {
@@ -124,19 +133,24 @@ public sealed partial class DevicesViewModel : PageViewModel
         try
         {
             _registry = _workspace.LoadRegistry();
+            if (IsReadOnly) Notice = null;
+            IsReadOnly = false;
         }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             _registry = new DeviceRegistry();
+            IsReadOnly = true;
             Notice = $"The device list could not be read. {e.Message}";
-            // The next change saves devices.json, so a damaged file is moved aside instead of being lost.
+            // A damaged file is moved aside, so the next change can save a new devices.json without losing it.
             if (e is InvalidDataException)
                 try
                 {
                     File.Move(_workspace.DevicesPath, _workspace.DevicesPath + ".bad", overwrite: true);
                     Notice += " The unreadable file was kept as devices.json.bad.";
+                    IsReadOnly = false;
                 }
-                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* then it is overwritten */ }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { /* stays read-only */ }
+            if (IsReadOnly) Notice += " Devices cannot be added or changed until it can be read; press Retry.";
         }
 
         Items.Clear();
@@ -145,8 +159,12 @@ public sealed partial class DevicesViewModel : PageViewModel
         Selected = Items.FirstOrDefault(i => i.Info.Id == selected);
     }
 
-    /// <summary>Leaving the screen ends a running test: output stops and the device goes off.</summary>
-    public override Task LeaveAsync() => CloseTestAsync();
+    /// <summary>Leaving the screen ends a running test or Identify: output stops and the device goes off.</summary>
+    public override Task LeaveAsync()
+    {
+        _identify?.Cancel();
+        return CloseTestAsync();
+    }
 
     [RelayCommand]
     private async Task CloseTestAsync()
@@ -161,6 +179,7 @@ public sealed partial class DevicesViewModel : PageViewModel
     [RelayCommand(IncludeCancelCommand = true)]
     private async Task DiscoverAsync(CancellationToken ct)
     {
+        if (IsReadOnly) return; // the notice says why
         Notice = null;
         Status = "Searching the network…";
         var problems = new List<string>();
@@ -203,7 +222,7 @@ public sealed partial class DevicesViewModel : PageViewModel
     private async Task AddAsync()
     {
         string address = NewAddress.Trim();
-        if (address.Length == 0) return;
+        if (address.Length == 0 || IsReadOnly) return; // read-only: the notice says why
         if (!IsAddress(address))
         {
             Notice = $"'{address}' is not an IP address or host name.";
@@ -250,7 +269,12 @@ public sealed partial class DevicesViewModel : PageViewModel
 
     private void Save()
     {
-        try { _workspace.SaveRegistry(_registry); }
+        if (IsReadOnly) return; // never over a list that could not be read
+        try
+        {
+            _workspace.SaveRegistry(_registry);
+            Notice = null;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notice = $"The device list could not be saved. {e.Message}"; }
     }
 
@@ -276,39 +300,48 @@ public sealed partial class DevicesViewModel : PageViewModel
     internal Task IdentifyAsync(DeviceItemViewModel item) => WithDeviceAsync(item, async device =>
     {
         var frame = new Rgb[device.PixelCount];
+        using var stop = _identify = new CancellationTokenSource(); // cancelled when the screen is left
         try
         {
             for (int i = 0; i < Blinks * 2; i++)
             {
                 Array.Fill(frame, i % 2 == 0 ? Rgb.White : Rgb.Black);
                 await device.SendFrameAsync(frame);
-                await Task.Delay(Blink, _time);
+                await Task.Delay(Blink, _time, stop.Token);
             }
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         finally
         {
+            _identify = null;
             await device.SetOffAsync();
         }
     });
 
     internal Task OpenTestAsync(DeviceItemViewModel item) => WithDeviceAsync(item, device =>
     {
-        Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time);
+        Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time,
+            () => _session.ReconnectAsync(item.Info.Id, ReconnectTries));
         return Task.CompletedTask;
     });
 
-    /// <summary>Connects (if not yet) and runs <paramref name="action"/>; failures end up in the item's status.</summary>
+    /// <summary>Connects and runs <paramref name="action"/>; failures end up in the item's status. A device that was
+    /// connected before is connected again first: its login may have run out or been taken by the Twinkly phone app,
+    /// and the device interface has no cheaper question to ask than logging in.</summary>
     private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action)
     {
         item.IsBusy = true;
         try
         {
-            if (_session.Find(item.Info.Id) == null) item.Status = "Connecting…";
+            bool stale = _session.Find(item.Info.Id) != null;
+            item.Status = "Connecting…";
             var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id);
+            if (stale) await _session.ReconnectAsync(item.Info.Id, ReconnectTries);
             item.Status = "Connected";
             if (device.PixelCount != item.Info.PixelCount || device.ColorFormat != item.Info.Format) // e.g. changed in the Twinkly app
                 Put(item.Info with { PixelCount = device.PixelCount, Format = device.ColorFormat });
             await action(device);
+            if (!IsReadOnly) Notice = null;
         }
         catch (Exception e)
         {

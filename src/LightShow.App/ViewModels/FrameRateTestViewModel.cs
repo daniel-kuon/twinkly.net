@@ -46,6 +46,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     private readonly ILightDevice _device;
     private readonly OutputMode _mode;
     private readonly Action<FrameCostModel> _save;
+    private readonly Func<Task>? _revive;
     private readonly TimeProvider _time;
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private FrameCostModel? _timing;
@@ -54,11 +55,17 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     private int _index;      // of Current in Levels
     private int _good, _bad; // highest rate known good, lowest known bad
     private bool _answering; // an answer is being taken; a second click meanwhile is dropped
+    private bool _starting, _stopping;
+    private Task _stop = Task.CompletedTask;
+    private int _stops;             // counts StopAsync calls, so a Start that was waiting notices it was stopped
+    private volatile bool _failed;  // a send failed (set on the output's thread): answers no longer count
 
     /// <param name="device">Connected.</param>
     /// <param name="save">Stores the fitted model with the device.</param>
-    public FrameRateTestViewModel(ILightDevice device, DeviceInfo info, Action<FrameCostModel> save, TimeProvider? time = null)
+    /// <param name="revive">Connects the device again; run by Start after a run that ended with a send failure.</param>
+    public FrameRateTestViewModel(ILightDevice device, DeviceInfo info, Action<FrameCostModel> save, TimeProvider? time = null, Func<Task>? revive = null)
     {
+        _revive = revive;
         _device = device;
         _mode = info.Output;
         _timing = info.Timing;
@@ -95,17 +102,58 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     public string? Hint => Current == null ? null : Current.Fraction == null ? SolidHint : FramesHint;
 
     [RelayCommand(CanExecute = nameof(IsStopped))]
-    private Task StartAsync()
+    private async Task StartAsync()
     {
-        Notice = null;
-        Model = null;
-        foreach (var level in Levels) level.MaxGoodFps = null;
-        _output = new DeviceOutput(_device, FrameCostModel.Unlimited, _mode, _time); // unlimited: the test sets the rate
-        _output.Error += (_, e) => OnUi(() => Notice = $"Sending to the device failed: {e.Message}");
-        return BeginLevelAsync(0);
+        if (!IsStopped) return; // also when called past the disabled button
+        _starting = true;
+        StartCommand.NotifyCanExecuteChanged();
+        try
+        {
+            Notice = null;
+            Model = null;
+            foreach (var level in Levels) level.MaxGoodFps = null;
+            if (_failed && _revive != null)
+            {
+                int stops = _stops;
+                try
+                {
+                    await _revive();
+                }
+                catch (Exception e)
+                {
+                    Notice = $"The device cannot be reached: {e.Message}";
+                    return;
+                }
+                if (stops != _stops) return; // the screen was left meanwhile
+            }
+
+            _failed = false;
+            var output = _output = new DeviceOutput(_device, FrameCostModel.Unlimited, _mode, _time); // unlimited: the test sets the rate
+            output.Error += (id, e) =>
+            {
+                _failed = true;
+                OnUi(() => { _ = FailAsync(output, e); });
+            };
+            await BeginLevelAsync(0);
+        }
+        finally
+        {
+            _starting = false;
+            StartCommand.NotifyCanExecuteChanged();
+        }
     }
 
-    private bool IsStopped => !IsRunning;
+    /// <summary>Nothing of an earlier run is left: its output is closed and the device was switched off.</summary>
+    private bool IsStopped => Current == null && _output == null && !_starting && !_stopping;
+
+    /// <summary>A send failed: what the user saw is not what was asked for, so the run ends without a result.</summary>
+    private async Task FailAsync(DeviceOutput output, Exception error)
+    {
+        if (output != _output) return; // that run is over already
+        await StopAsync();
+        Notice = $"Sending to the device failed ({error.Message}). The test was stopped and nothing was saved. Press Start to try again." +
+                 (Notice is { } off ? " " + off : "");
+    }
 
     [RelayCommand(CanExecute = nameof(IsRunning))]
     private Task LooksCorrectAsync() => AnswerAsync(true);
@@ -125,7 +173,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         try
         {
             await StopPlayAsync();
-            if (Current is not { } level) return; // stopped meanwhile
+            if (Current is not { } level || _stopping || _failed) return; // stopped or failed meanwhile
             if (good == true) _good = Fps;
             else if (good == false) _bad = Fps;
 
@@ -220,22 +268,38 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     }
 
     /// <summary>Ends the test without a result: stops sending and, if the test had lit the device, switches it off.
-    /// Safe to call at any time and more than once; never throws.</summary>
-    public async Task StopAsync()
+    /// Safe to call at any time and more than once (calls during a stop wait for that stop); never throws.
+    /// Start stays disabled until the stop is complete.</summary>
+    public Task StopAsync()
     {
-        await StopPlayAsync();
-        Current = null;
-        if (_output is not { } output) return;
-        _output = null;
-        await output.DisposeAsync();
+        _stops++;
+        return _stop.IsCompleted ? _stop = StopCoreAsync() : _stop;
+    }
+
+    private async Task StopCoreAsync()
+    {
+        _stopping = true;
         try
         {
-            using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
-            await _device.SetOffAsync(timeout.Token);
+            await StopPlayAsync();
+            if (_output is not { } output) return;
+            await output.DisposeAsync();
+            try
+            {
+                using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
+                await _device.SetOffAsync(timeout.Token);
+            }
+            catch (Exception e)
+            {
+                Notice = $"The device could not be switched off: {e.Message}";
+            }
         }
-        catch (Exception e)
+        finally
         {
-            Notice = $"The device could not be switched off: {e.Message}";
+            _output = null;
+            _stopping = false;
+            Current = null; // last: this is what enables Start again
+            StartCommand.NotifyCanExecuteChanged(); // also when Current was null already
         }
     }
 

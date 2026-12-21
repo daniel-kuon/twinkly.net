@@ -216,7 +216,136 @@ public sealed class DevicesTests : IDisposable
         Assert.Equal("{ nope", File.ReadAllText(_ws.DevicesPath + ".bad"));
     }
 
+    [Fact]
+    public async Task A_device_list_that_cannot_be_read_right_now_is_never_overwritten()
+    {
+        Register(Tree with { Name = "My tree" });
+        string before = File.ReadAllText(_ws.DevicesPath);
+        DevicesViewModel vm;
+        using (new FileStream(_ws.DevicesPath, FileMode.Open, FileAccess.Read, FileShare.None)) // e.g. a sync tool has it open
+            vm = Vm();
+        Assert.True(vm.IsReadOnly);
+        Assert.Empty(vm.Items);
+
+        vm.NewAddress = "10.0.0.1";
+        await vm.AddCommand.ExecuteAsync(null);
+        _found.Add(new("virtual", "10.0.0.1", "Twinkly_AA"));
+        await vm.DiscoverCommand.ExecuteAsync(null);
+
+        Assert.Empty(vm.Items);
+        Assert.Contains("Retry", vm.Notice);
+        Assert.Equal(before, File.ReadAllText(_ws.DevicesPath));
+        Assert.False(File.Exists(_ws.DevicesPath + ".bad"));
+
+        vm.RetryCommand.Execute(null);
+        Assert.False(vm.IsReadOnly);
+        Assert.Null(vm.Notice);
+        Assert.Equal("My tree", Assert.Single(vm.Items).Name);
+        vm.Items[0].Name = "Renamed";
+        Assert.Equal("Renamed", _ws.LoadRegistry().Find("aa")!.Name);
+    }
+
+    [Fact]
+    public async Task A_device_connected_earlier_is_logged_in_again_before_it_is_used()
+    {
+        var flaky = new FlakyDevice(new VirtualDevice("ff", 5));
+        _net["10.0.0.9"] = flaky;
+        Register(new DeviceInfo("ff", "virtual", "10.0.0.9", "Flaky", 5, ColorFormat.Rgb));
+        var item = Vm().Items[0];
+        await item.ConnectCommand.ExecuteAsync(null);
+        Assert.Equal(1, flaky.Connects);
+
+        // The login ran out meanwhile, and the first new login fails too.
+        flaky.FailConnects = 1;
+        var open = item.TestCommand.ExecuteAsync(null);
+        while (!open.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1, Ct);
+        }
+        Assert.Equal(3, flaky.Connects);
+        Assert.Equal("Connected", item.Status);
+
+        // Gone for good: three tries, then the status says so and nothing is lit.
+        flaky.FailConnects = int.MaxValue;
+        var identify = item.IdentifyCommand.ExecuteAsync(null);
+        while (!identify.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1, Ct);
+        }
+        Assert.Equal(6, flaky.Connects);
+        Assert.StartsWith("Not reachable", item.Status);
+        Assert.Empty(flaky.Inner.SentFrames);
+    }
+
+    [Fact]
+    public async Task Leaving_the_screen_ends_a_running_identify()
+    {
+        Register(Tree);
+        var vm = Vm();
+        var identify = vm.Items[0].IdentifyCommand.ExecuteAsync(null);
+        await Until(() => _tree.SentFrames.Count == 1, "the first blink");
+
+        await vm.LeaveAsync();
+        await identify; // without the clock moving on
+
+        Assert.Single(_tree.SentFrames);
+        Assert.True(_tree.IsOff);
+        Assert.Equal("Connected", vm.Items[0].Status);
+    }
+
     // ---- Frame-rate test
+
+    [Fact]
+    public async Task A_failed_send_stops_the_test_without_a_result_and_start_connects_again()
+    {
+        var flaky = new FlakyDevice(new VirtualDevice("ff", Leds)) { FailSends = true };
+        var saved = new List<FrameCostModel>();
+        int revived = 0;
+        var test = new FrameRateTestViewModel(flaky, Tree, saved.Add, _time, () => { revived++; flaky.FailSends = false; return Task.CompletedTask; });
+
+        await test.StartCommand.ExecuteAsync(null);
+        await Until(() => !test.IsRunning && test.Notice != null, "the test to stop");
+        await test.LooksCorrectCommand.ExecuteAsync(null); // too late: not counted
+
+        Assert.Contains("stopped", test.Notice);
+        Assert.All(test.Levels, l => Assert.Null(l.MaxGoodFps));
+        Assert.Empty(saved);
+        Assert.True(flaky.Inner.IsOff);
+        await Until(() => test.StartCommand.CanExecute(null), "Start to be enabled again");
+
+        await Answer(test, 10, 10, 10, 10);
+        Assert.Equal(1, revived);
+        Assert.Single(saved);
+    }
+
+    [Fact]
+    public async Task Start_is_refused_until_a_stop_has_switched_the_device_off()
+    {
+        var gate = new TaskCompletionSource();
+        var flaky = new FlakyDevice(new VirtualDevice("ff", Leds)) { OffGate = gate.Task };
+        var test = new FrameRateTestViewModel(flaky, Tree, _ => { }, _time);
+        await test.StartCommand.ExecuteAsync(null);
+        await Until(() => flaky.Inner.SentFrames.Count == 1, "the first frame");
+
+        var stop = test.StopAsync();
+        await Until(() => flaky.OffCalls == 1, "the stop to reach the device");
+        Assert.False(test.StartCommand.CanExecute(null));
+        await test.StartCommand.ExecuteAsync(null); // past the disabled button
+        await test.LooksCorrectCommand.ExecuteAsync(null);
+        Assert.Same(stop, test.StopAsync()); // a second stop joins the first
+
+        gate.SetResult();
+        await stop;
+        Assert.False(test.IsRunning);
+        Assert.True(test.StartCommand.CanExecute(null));
+        Assert.True(flaky.Inner.IsOff);
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await Task.Delay(50, Ct);
+        Assert.Single(flaky.Inner.SentFrames); // no second output was started
+        Assert.All(test.Levels, l => Assert.Null(l.MaxGoodFps));
+    }
 
     [Theory]
     [InlineData(47, 30, 18, 9, 55)]
@@ -354,7 +483,11 @@ public sealed class DevicesTests : IDisposable
     /// <summary>A device whose next <see cref="FailConnects"/> connects fail.</summary>
     private sealed class FlakyDevice(VirtualDevice inner) : ILightDevice
     {
-        public int FailConnects, Connects;
+        public int FailConnects, Connects, OffCalls;
+        public bool FailSends;
+        /// <summary>Switching off does not return before this completes.</summary>
+        public Task OffGate = Task.CompletedTask;
+        public VirtualDevice Inner => inner;
         public string Id => inner.Id;
         public string Name => inner.Name;
         public int PixelCount => inner.PixelCount;
@@ -367,10 +500,17 @@ public sealed class DevicesTests : IDisposable
             return FailConnects-- > 0 ? Task.FromException(new IOException("no answer")) : Task.CompletedTask;
         }
 
-        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => inner.SendFrameAsync(frame, ct);
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>
+            FailSends ? Task.FromException(new IOException("login ran out")) : inner.SendFrameAsync(frame, ct);
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
         public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
-        public Task SetOffAsync(CancellationToken ct = default) => inner.SetOffAsync(ct);
+        public async Task SetOffAsync(CancellationToken ct = default)
+        {
+            OffCalls++;
+            await OffGate;
+            await inner.SetOffAsync(ct);
+        }
+
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }
