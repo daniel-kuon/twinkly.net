@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using LightShow.Effects;
 
 namespace LightShow.App.Pages;
@@ -11,30 +12,55 @@ public sealed record EffectLibraryItem(EffectInfo Info, string? FamilyHeader)
 {
     public string Name => Info.DisplayName;
     public string Description => Info.Description;
+    public bool IsPreset => PresetLibrary.IsPreset(Info);
 }
 
-/// <summary>The effect list of the Effects and Timeline screens: every built-in effect by family, with its description
-/// and a live demo, narrowed by a search text.</summary>
-/// <param name="picked">Called with the effect that was selected in the list.</param>
-/// <param name="activated">Called with the effect that was double-clicked: add it.</param>
-public sealed partial class EffectLibraryViewModel(Action<EffectInfo> picked, Action<EffectInfo> activated) : ObservableObject
+/// <summary>The effect list of the Effects and Timeline screens: the saved presets, then every built-in effect by
+/// family, with its description and a live demo, narrowed by a search text.</summary>
+public sealed partial class EffectLibraryViewModel : ObservableObject
 {
     /// <summary>What a dragged list entry carries to the timeline lanes.</summary>
     public static readonly DataFormat<EffectInfo> DragFormat = DataFormat.CreateInProcessFormat<EffectInfo>("lightshow-effect");
 
-    private EffectInfo? _current;
+    private readonly Action<EffectInfo> _picked, _activated;
+    private readonly PresetLibrary? _presets;
+    private readonly Func<Effect?>? _current;
+    private EffectInfo? _currentInfo;
+    private string? _armedDelete; // the preset a first press of Delete asked about
+
+    /// <param name="picked">Called with the effect that was selected in the list.</param>
+    /// <param name="activated">Called with the effect that was double-clicked: add it.</param>
+    /// <param name="presets">The workspace's presets, listed first; null lists the built-in effects only.</param>
+    /// <param name="current">The effect <see cref="SavePresetCommand"/> saves (the selected layer or clip), or null when none is.</param>
+    public EffectLibraryViewModel(Action<EffectInfo> picked, Action<EffectInfo> activated, PresetLibrary? presets = null, Func<Effect?>? current = null)
+    {
+        (_picked, _activated, _presets, _current) = (picked, activated, presets, current);
+        Items = [.. Matching("")];
+        if (presets != null)
+        {
+            presets.Changed += Refilter;
+            if (presets.LoadError != null) PresetStatus = $"Presets could not be read: {presets.LoadError}";
+        }
+    }
 
     /// <summary>The effects that match <see cref="Search"/>, family by family.</summary>
-    public ObservableCollection<EffectLibraryItem> Items { get; } = [.. Matching("")];
+    public ObservableCollection<EffectLibraryItem> Items { get; }
 
     /// <summary>Shows only effects whose name, family or description contains this text.</summary>
     [ObservableProperty] public partial string Search { get; set; } = "";
-    [ObservableProperty] public partial EffectLibraryItem? Selected { get; set; }
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(DeletePresetCommand))] public partial EffectLibraryItem? Selected { get; set; }
 
-    private static IEnumerable<EffectLibraryItem> Matching(string search)
+    /// <summary>The name <see cref="SavePresetCommand"/> saves under.</summary>
+    [ObservableProperty] public partial string PresetName { get; set; } = "";
+    /// <summary>What the last preset command did, or why it did not.</summary>
+    [ObservableProperty] public partial string? PresetStatus { get; private set; }
+    /// <summary>Presets can be saved from this screen.</summary>
+    public bool CanSavePresets => _presets != null && _current != null;
+
+    private IEnumerable<EffectLibraryItem> Matching(string search)
     {
         string? family = null;
-        foreach (var info in EffectRegistry.All)
+        foreach (var info in (_presets?.All ?? []).Concat(EffectRegistry.All))
         {
             if (!new[] { info.DisplayName, info.Family, info.Description }.Any(text => text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
             yield return new EffectLibraryItem(info, info.Family == family ? null : info.Family);
@@ -42,27 +68,89 @@ public sealed partial class EffectLibraryViewModel(Action<EffectInfo> picked, Ac
         }
     }
 
-    partial void OnSearchChanged(string value)
+    partial void OnSearchChanged(string value) => Refilter();
+
+    private void Refilter()
     {
+        // A picked preset that was updated or deleted (on either screen): pick its new settings, or the built-in effect it was based on.
+        if (_presets != null && _currentInfo is { } old && PresetLibrary.IsPreset(old) && !_presets.All.Contains(old))
+        {
+            var now = _presets.All.FirstOrDefault(i => i.TypeName.Equals(old.TypeName, StringComparison.OrdinalIgnoreCase))
+                      ?? EffectRegistry.All.First(i => i.Create().GetType() == old.Create().GetType());
+            _currentInfo = now;
+            _picked(now);
+        }
         Items.Clear(); // the list drops its selection; the effect picked last stays picked
-        foreach (var item in Matching(value ?? "")) Items.Add(item);
-        Selected = Items.FirstOrDefault(i => i.Info == _current);
+        foreach (var item in Matching(Search ?? "")) Items.Add(item);
+        Selected = Items.FirstOrDefault(i => i.Info == _currentInfo);
     }
 
     partial void OnSelectedChanged(EffectLibraryItem? value)
     {
-        if (value == null || value.Info == _current) return;
-        _current = value.Info;
-        picked(value.Info);
+        if (_armedDelete != null) (_armedDelete, PresetStatus) = (null, null); // the question was about another entry
+        if (value == null || value.Info == _currentInfo) return;
+        _currentInfo = value.Info;
+        if (value.IsPreset) PresetName = value.Name; // saving again updates it
+        _picked(value.Info);
     }
 
     /// <summary>Marks that effect as the selected one (if the search shows it).</summary>
     public void Show(EffectInfo info)
     {
-        _current = info;
+        _currentInfo = info;
         Selected = Items.FirstOrDefault(i => i.Info == info);
     }
 
     /// <summary>The entry was double-clicked.</summary>
-    public void Activate(EffectLibraryItem item) => activated(item.Info);
+    public void Activate(EffectLibraryItem item) => _activated(item.Info);
+
+    /// <summary>Saves the selected layer's or clip's effect, with all its settings, as <see cref="PresetName"/>
+    /// (replacing a preset of that name).</summary>
+    [RelayCommand]
+    private void SavePreset()
+    {
+        if (_presets == null || _current == null) return;
+        if (_current() is not { } effect)
+        {
+            PresetStatus = "Select the layer or clip to save first.";
+            return;
+        }
+        try
+        {
+            bool replaced = _presets.All.Any(i => i.DisplayName.Equals(PresetName.Trim(), StringComparison.OrdinalIgnoreCase));
+            var info = _presets.Save(PresetName, effect);
+            Show(info);
+            _picked(info); // the screen adds the new settings, not the ones of a preset this replaced
+            PresetStatus = replaced ? $"Preset '{info.DisplayName}' updated." : $"Saved as preset '{info.DisplayName}'.";
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            PresetStatus = e.Message;
+        }
+    }
+
+    /// <summary>Deletes the selected preset; the first press only asks.</summary>
+    [RelayCommand(CanExecute = nameof(CanDeletePreset))]
+    private void DeletePreset()
+    {
+        if (_presets == null || Selected is not { IsPreset: true } item) return;
+        if (_armedDelete != item.Name)
+        {
+            _armedDelete = item.Name;
+            PresetStatus = $"Press Delete again to remove the preset '{item.Name}' for good. Clips made from it stay.";
+            return;
+        }
+        _armedDelete = null;
+        try
+        {
+            _presets.Delete(item.Name);
+            PresetStatus = $"Preset '{item.Name}' deleted.";
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            PresetStatus = e.Message;
+        }
+    }
+
+    private bool CanDeletePreset() => Selected is { IsPreset: true };
 }

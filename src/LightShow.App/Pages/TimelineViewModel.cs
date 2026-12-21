@@ -255,7 +255,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddClip();
-        });
+        }, workspace.Presets, () => SelectedClip?.Clip.Content);
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();

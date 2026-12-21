@@ -6,7 +6,7 @@ using LightShow.Effects;
 namespace LightShow.App;
 
 /// <summary>The folder everything the app saves lives in: <c>devices.json</c>, <c>installations/&lt;id&gt;.json</c> (and <c>&lt;id&gt;.stops.json</c>, the camera stops of its scan),
-/// <c>shows/&lt;name&gt;.show.json</c>, <c>music/</c> (analysis caches), <c>backup/</c> (movie backup root) and
+/// <c>shows/&lt;name&gt;.show.json</c>, <c>presets.json</c> (effect presets), <c>music/</c> (analysis caches), <c>backup/</c> (movie backup root) and
 /// <c>settings.json</c>. Files are read and written by the library stores (atomic, versioned).</summary>
 public sealed class Workspace
 {
@@ -42,6 +42,9 @@ public sealed class Workspace
     public string Root { get; }
     public string DevicesPath => Path.Combine(Root, "devices.json");
     public string SettingsPath => Path.Combine(Root, "settings.json");
+    public string PresetsPath => Path.Combine(Root, "presets.json");
+    /// <summary>The effect presets, shared by every screen of this workspace. Read on first use.</summary>
+    public PresetLibrary Presets => field ??= new PresetLibrary(PresetsPath);
     public string InstallationsFolder => Path.Combine(Root, "installations");
     public string ShowsFolder => Path.Combine(Root, "shows");
     /// <summary>Music analysis caches.</summary>

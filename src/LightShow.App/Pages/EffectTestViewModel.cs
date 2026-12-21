@@ -68,7 +68,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddLayer();
-        });
+        }, workspace.Presets, () => SelectedLayer?.Layer.Content);
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += SetShow;
         SetShow();

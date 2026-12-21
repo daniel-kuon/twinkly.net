@@ -76,13 +76,15 @@ shows the path.
 | `installations/<id>.stops.json` | The camera stops of its saved scan (so a stop can be added later). |
 | `installations/<id>.stops.draft.json` | Stops captured but not saved yet. |
 | `shows/<name>.show.json` | A show: scenes, timelines, groups, palettes. |
+| `presets.json` | Your effect presets, for every show. |
 | `music/` | Music analysis (by content hash); on Android also copies of the picked music files. |
 | `cache/decoded/` | WAV copies of m4a/aac/mp4 songs (`<hash>.wav` and a note beside each). Safe to delete. |
 | `backup/` | Backup of every movie baked to a device. |
 | `settings.json` | Display unit, audio latency per output, last installation. |
 | `scan-debug/<time>/` | Pictures and `stats.json` of a stop, when **Save debug frames** is ticked. |
 
-A `devices.json` that cannot be read is moved aside as `devices.json.bad`, never overwritten.
+A `devices.json` that cannot be read is moved aside as `devices.json.bad`, never overwritten. A `presets.json` that
+cannot be read is left as it is: the effect list says so and no preset can be saved until it is fixed or removed.
 
 **Settings** has one switch: coordinates shown in **Meters** or **Percent** (of the installation's bounding box).
 It changes how numbers are shown and entered everywhere; stored values keep their own unit.
@@ -324,6 +326,13 @@ and masks. The open show is shared with the Timeline screen.
   of LEDs bent into half a circle; music effects hear a steady made-up beat, and modifiers are shown working on a
   simple effect below them. Type in **Search effects** to narrow the list (name, family or description). Pick one
   and press **Add as layer**, or double-click it.
+- **Presets**: below the effect list. Select a layer, type a name, press **Save as preset**: the layer's effect is
+  saved with all its settings (palette, color, parameters, keyframes, music links, expressions). Presets are listed
+  first, under **My presets**, on the Effects and the Timeline screen, for every show, with a live demo. Use them like
+  any effect: pick and add, double-click, or drag onto the timeline. Each use is a copy; changing it does not change
+  the preset. Saving under a name that is taken updates that preset (picking a preset fills in its name). **Delete**
+  removes the selected preset after a second press; layers and clips made from it stay. Blend, opacity and masks
+  belong to the layer or track and are not part of a preset. A group copy cannot be a preset.
 
 ### The selected layer
 
@@ -399,7 +408,8 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
 - **Effect list** (below the lanes, the same list as on the Effects screen): **drag** an effect onto a track to
   make a clip where you drop it, 4 s long (start and end snap to beats if snapping is on). Double-click an effect,
   or pick it and press **Add clip**, to place it at the playhead on the selected track, 2 s long.
-  **Remove clips**, **Add track**, **Remove track**.
+  **Remove clips**, **Add track**, **Remove track**. **Save as preset** under the list saves the selected clip's
+  effect (see Effects, Presets).
 - **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to
   beats like clips do). While **Loop selection** is ticked, **Play** repeats only that stretch, on the lights, in
   the 3D view and in the music. A right click without dragging, or **Esc** (not while typing in a text box), clears it.

@@ -757,6 +757,26 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public void A_clip_saved_as_preset_is_dropped_again_with_its_settings()
+    {
+        var chase = _vm.Effects.First(e => e.TypeName == "chase");
+        _vm.DropEffect(chase, 0, 0);
+        var first = (Chase)_vm.SelectedClip!.Clip.Content;
+        first.PaletteName = "Fire";
+        first.Params["speed"] = new ConstantParam(33);
+
+        _vm.Library.PresetName = "Hot chase";
+        _vm.Library.SavePresetCommand.Execute(null);
+        var preset = _ws.Presets.All.Single();
+        Assert.Same(preset, _vm.SelectedEffect);
+        _vm.DropEffect(preset, 10, 0);
+
+        var copy = Assert.IsType<Chase>(_vm.SelectedClip!.Clip.Content);
+        Assert.NotSame(first, copy);
+        Assert.Equal(("Fire", new ConstantParam(33)), (copy.PaletteName, (ConstantParam)copy.Params["speed"]));
+    }
+
+    [Fact]
     public async Task A_dropped_clip_snaps_to_the_beat_and_the_effect_list_filters_picks_and_adds()
     {
         string song = Path.Combine(_root, "song.wav");
