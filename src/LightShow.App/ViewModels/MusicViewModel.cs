@@ -158,6 +158,9 @@ public sealed partial class MusicViewModel : PageViewModel
         Report("Reading…");
         try
         {
+            // The path may come from a show made elsewhere: a share is not opened (Windows would log in there).
+            if (ProjectPackage.IsNetworkPath(path))
+                throw new InvalidOperationException("music on a network share is not opened. Copy the file to this device and pick it again.");
             var analysis = await Task.Run(() =>
             {
                 string cache = Path.Combine(_workspace.MusicFolder, Hash(path) + ".analysis.json");

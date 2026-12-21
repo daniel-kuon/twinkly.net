@@ -50,8 +50,15 @@ public sealed class BakeTests : IDisposable
 
         public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Task.CompletedTask;
+        /// <summary>The device refuses the frames after it made the movie's entry.</summary>
+        public bool RefusesUpload;
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
         {
+            if (RefusesUpload)
+            {
+                Space = Space with { MovieCount = Space.MovieCount + 1 };
+                throw new InvalidOperationException("device error 1104");
+            }
             Log.Add("upload " + UploadName);
             BackupAtUpload = [.. new MovieBackup(ws.BackupFolder).Index];
             (Uploaded, UploadedFps) = (frames, fps);
@@ -125,7 +132,7 @@ public sealed class BakeTests : IDisposable
 
         var e = await Assert.ThrowsAsync<InvalidOperationException>(() => Bake(inst));
 
-        Assert.Contains("3 s at 14 frames per second is 42 frames, but 'Lights b' has room for only 30", e.Message);
+        Assert.Contains("3 s at 14 frames per second is 42 frames and needs room for 48 (devices use some on top), but 'Lights b' has room for only 30", e.Message);
         Assert.Contains("never deletes movies by itself", e.Message);
         Assert.All(_net.Values, d => Assert.Empty(d.Log));
         Assert.Empty(new MovieBackup(_ws.BackupFolder).Index);
@@ -150,9 +157,38 @@ public sealed class BakeTests : IDisposable
         Directory.Delete(_ws.BackupFolder, true);
         File.WriteAllText(_ws.BackupFolder, "in the way"); // the backup folder cannot be made
 
-        await Assert.ThrowsAnyAsync<IOException>(() => Bake(inst));
+        var e = await Assert.ThrowsAnyAsync<IOException>(() => Bake(inst));
 
+        Assert.Contains("The backup of the movie for 'Lights a' could not be saved, so it was not uploaded", e.Message);
         Assert.Empty(_net["a"].Log);
+    }
+
+    [Fact]
+    public async Task The_reserve_is_a_tenth_and_at_least_six_frames()
+    {
+        Assert.Equal(6, BakeService.Reserve(36)); // the measured case: 36 frames took 41
+        Assert.Equal(100, BakeService.Reserve(1000));
+        var inst = Installation("a");
+        _net["a"].Space = new MovieSpace(FreeFrames: 47, MovieCount: 0, MaxMovies: 55); // 42 frames + 6 do not fit
+        var rooms = await _service.ConnectAsync(inst, Ct);
+        Assert.NotNull(BakeService.Problem(0, 3, 14, rooms));
+        Assert.Null(BakeService.Problem(0, 3, 14, [rooms[0] with { Space = new MovieSpace(48, 0, 55) }]));
+    }
+
+    [Fact]
+    public async Task When_one_device_refuses_the_movie_none_is_started_and_the_message_says_who_has_it()
+    {
+        var inst = Installation("a", "b", "c");
+        _net["b"].RefusesUpload = true;
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => Bake(inst));
+
+        Assert.Contains("The backup of 'Test movie' is saved, but 'Lights b' did not take the movie: device error 1104", e.Message);
+        Assert.Contains("left an empty movie on the device", e.Message);
+        Assert.Contains("Already stored on 'Lights a', which keep it. No device was started.", e.Message);
+        Assert.Equal(["upload Test movie"], _net["a"].Log); // not played
+        Assert.Empty(_net["c"].Log);
+        Assert.Equal(["a", "b"], new MovieBackup(_ws.BackupFolder).Index.Select(x => x.DeviceId));
     }
 
     [Fact]
@@ -241,7 +277,7 @@ public sealed class BakeTests : IDisposable
         Assert.Equal([0m, 7.5m, 20m], numbers.Select(n => n.Value));
         numbers[2].Value = 12;
         Assert.Equal(12, vm.Fps);
-        Assert.Equal(2, window.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsChecked == true)); // installation + show, for a package
+        Assert.Equal(3, window.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsChecked == true)); // installation + show for a package, add devices
     }
 
     // ----- packages -----
@@ -260,15 +296,17 @@ public sealed class BakeTests : IDisposable
         var inst = Installation("a");
         inst.Name = "Tree";
         _ws.SaveInstallation("inst", inst);
-        string song = Path.Combine(_root, "song.mp3");
+        string song = Path.Combine(_ws.MusicFolder, "song.mp3");
         File.WriteAllText(song, "la la");
+        File.WriteAllText(Path.Combine(_ws.MusicFolder, "notes.txt"), "not music: stays here");
         _ws.SaveShow("Xmas", new Show { Scenes = [RedScene], Timelines = [new Timeline { Name = "Song", MusicPath = song }] });
         MusicAnalysisStore.Save(new MusicAnalysis { Beats = [1, 2] }, Path.Combine(_ws.MusicFolder, "ABC.analysis.json"));
         var other = Workspace.Open(Path.Combine(_root, "other"));
 
-        var report = ProjectPackage.Import(other, Export(music: true));
+        var report = ProjectPackage.Import(other, Export(music: true), addDevices: true);
 
-        Assert.Equal(["Music 'song.mp3'.", "Installation 'Tree'.", "Show 'Xmas'."], report);
+        Assert.Equal(["Music 'song.mp3'.", "Installation 'Tree'.", "  Its device 'Lights a' is expected at a and was added to the device list.", "Show 'Xmas'."], report);
+        Assert.False(File.Exists(Path.Combine(other.MusicFolder, "notes.txt")));
         var there = other.LoadInstallation("inst");
         Assert.Equal("Tree", there.Name);
         Assert.Equal(inst.Devices, there.Devices);
@@ -282,11 +320,80 @@ public sealed class BakeTests : IDisposable
         Assert.Equal([1, 2], MusicAnalysisStore.Load(Path.Combine(other.MusicFolder, "ABC.analysis.json")).Beats);
         Assert.Empty(Directory.GetDirectories(other.Root, ".import-*"));
 
-        // Without the music only its analysis travels.
+        // Without the music only its analysis travels; the show says its music is missing instead of keeping a path
+        // from another computer. Devices are only added to the device list when asked for.
         var third = Workspace.Open(Path.Combine(_root, "third"));
-        ProjectPackage.Import(third, Export());
+        report = ProjectPackage.Import(third, Export());
         Assert.Equal(["ABC.analysis.json"], Directory.GetFiles(third.MusicFolder).Select(Path.GetFileName));
-        Assert.Equal(song, third.LoadShow("Xmas").Timelines[0].MusicPath);
+        Assert.Null(third.LoadShow("Xmas").Timelines[0].MusicPath);
+        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Timeline screen.", report);
+        Assert.Contains("  Its device 'Lights a' is expected at a; it is not in the device list.", report);
+        Assert.Empty(third.LoadRegistry().Devices);
+    }
+
+    [Theory]
+    [InlineData(@"\\192.0.2.1\share\song.mp3")]
+    [InlineData("//192.0.2.1/share/song.mp3")]
+    [InlineData(@"C:\Users\someone\secret.mp3")]
+    [InlineData("/etc/passwd")]
+    public void A_music_path_written_in_an_imported_show_is_dropped(string path)
+    {
+        Assert.Equal(path.StartsWith(@"\\") || path.StartsWith("//"), ProjectPackage.IsNetworkPath(path));
+        _ws.SaveShow("Xmas", new Show { Timelines = [new Timeline { Name = "Song", MusicPath = path, MusicHash = "ABC" }] });
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+
+        var report = ProjectPackage.Import(other, Export(music: true));
+
+        Assert.Null(other.LoadShow("Xmas").Timelines[0].MusicPath);
+        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Timeline screen.", report);
+    }
+
+    [Fact]
+    public void Export_does_not_follow_a_shows_music_path_out_of_the_music_folder()
+    {
+        string secret = Path.Combine(_root, "secret.mp3"); // any file of this computer a foreign show might name
+        File.WriteAllText(secret, "private");
+        File.WriteAllText(Path.Combine(_ws.MusicFolder, "mine.mp3"), "la la");
+        _ws.SaveShow("Xmas", new Show { Timelines = [new Timeline { Name = "Song", MusicPath = secret }] });
+
+        using var zip = new ZipArchive(Export(music: true));
+
+        Assert.Equal(["shows/Xmas.show.json", "music/mine.mp3"], zip.Entries.Select(e => e.FullName));
+    }
+
+    [Fact]
+    public void A_package_that_unpacks_too_big_or_holds_too_many_files_is_refused()
+    {
+        string big = new('x', 5000);
+        var e = Assert.Throws<InvalidDataException>(() => ProjectPackage.Import(_ws, Zip(("music/a.mp3", big)), maxEntryBytes: 4000));
+        Assert.Contains("'music/a.mp3' in the package unpacks to more than", e.Message);
+        e = Assert.Throws<InvalidDataException>(() =>
+            ProjectPackage.Import(_ws, Zip(("music/a.mp3", big), ("music/b.mp3", big)), maxBytes: 8000, maxEntryBytes: 6000));
+        Assert.Contains("The package is bigger than", e.Message);
+        e = Assert.Throws<InvalidDataException>(() =>
+            ProjectPackage.Import(_ws, Zip([.. Enumerable.Range(0, 2001).Select(i => ($"music/{i}.mp3", ""))])));
+        Assert.Contains("holds 2001 files", e.Message);
+
+        Assert.Empty(Directory.GetFiles(_ws.MusicFolder));
+        Assert.Empty(Directory.GetDirectories(_ws.Root, ".import-*"));
+    }
+
+    [Fact]
+    public void An_import_that_fails_while_writing_takes_back_what_it_wrote()
+    {
+        var inst = Installation("a");
+        _ws.SaveInstallation("inst", inst);
+        _ws.SaveShow("Xmas", new Show { Scenes = [RedScene] });
+        File.WriteAllText(Path.Combine(_ws.MusicFolder, "song.mp3"), "la la");
+        var package = Export(music: true);
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        Directory.CreateDirectory(other.DevicesPath); // the device list cannot be saved: the last step fails
+
+        Assert.ThrowsAny<Exception>(() => ProjectPackage.Import(other, package, addDevices: true));
+
+        Assert.Empty(other.InstallationIds());
+        Assert.Empty(other.ShowNames());
+        Assert.Empty(Directory.GetFiles(other.MusicFolder));
     }
 
     [Fact]
@@ -342,6 +449,8 @@ public sealed class BakeTests : IDisposable
     [InlineData("installations/...json")]
     [InlineData("settings.json")]
     [InlineData("backup/index.json")]
+    [InlineData("music/evil.exe")]
+    [InlineData("music/song.mp3.lnk")]
     public void A_package_with_a_file_that_would_land_elsewhere_is_refused_whole(string name)
     {
         var inst = Installation("a");

@@ -52,9 +52,11 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
     /// <summary>As <see cref="Baker.Render"/> counts them.</summary>
     public static int FrameCount(double from, double to, double fps) => Math.Max(0, (int)Math.Ceiling((to - from) * fps - 1e-6));
 
+    /// <summary>Room a device needs on top of the movie's own frames: a TWS400 (fw 2.11.0) took 41 frames of room for a
+    /// 36-frame movie. A tenth, at least 6 frames. A guess from that one measurement; adjust here.</summary>
+    public static int Reserve(int frames) => Math.Max(6, (int)Math.Ceiling(frames * 0.1));
+
     /// <summary>Why the movie cannot be stored on every device, or null if it can.</summary>
-    // ponytail: counts the movie's frames only. A TWS400 (fw 2.11.0) took 41 frames of room for a 36-frame movie; a
-    // movie within a few frames of the limit passes here and is refused by the device (after its backup was saved).
     public static string? Problem(double from, double to, int fps, IReadOnlyList<DeviceRoom> rooms)
     {
         int frames = FrameCount(from, to, fps);
@@ -65,9 +67,9 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
             if (!r.Device.Capabilities.MovieUpload) return $"'{r.Info.Name}' cannot store movies.";
             if (r.Space.MovieCount >= r.Space.MaxMovies)
                 return $"'{r.Info.Name}' already holds {r.Space.MovieCount} movies, as many as it can. {clear}";
-            if (frames > r.Space.FreeFrames)
-                return $"{to - from:0.##} s at {fps} frames per second is {frames} frames, but '{r.Info.Name}' has room for only " +
-                       $"{r.Space.FreeFrames}. Make it shorter or slower. {clear}";
+            if (frames + Reserve(frames) > r.Space.FreeFrames)
+                return $"{to - from:0.##} s at {fps} frames per second is {frames} frames and needs room for {frames + Reserve(frames)} " +
+                       $"(devices use some on top), but '{r.Info.Name}' has room for only {r.Space.FreeFrames}. Make it shorter or slower. {clear}";
         }
         return null;
     }
@@ -101,10 +103,11 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
     /// <param name="wantedFps">See <see cref="Fps"/> for what is used.</param>
     /// <param name="progress">What is being done and how far it is, 0..1.</param>
     /// <returns>What was done, for the user.</returns>
-    /// <exception cref="InvalidOperationException">The movie does not fit (<see cref="Problem"/>); nothing was sent.</exception>
+    /// <exception cref="InvalidOperationException">The movie does not fit (<see cref="Problem"/>; nothing was sent), or a
+    /// device did not take it. The message says which devices already have the movie; none was started.</exception>
     /// <exception cref="IOException">The backup could not be written (e.g. a running backup holds its folder): the
-    /// movie concerned was not uploaded. Try again.</exception>
-    /// <exception cref="OperationCanceledException">Cancelled. Devices that already had their movie keep it.</exception>
+    /// movie concerned was not uploaded, and none was started. Try again.</exception>
+    /// <exception cref="OperationCanceledException">Cancelled. Devices that already had their movie keep it; none was started.</exception>
     // ponytail: with several controllers each plays its own copy (same frame count and rate) and they drift apart over
     // time. Twinkly's master/slave sync is not set up: its calls are not verified on this firmware.
     public async Task<string> BakeAsync(Installation inst, Show show, Timeline timeline, double from, double to, double wantedFps,
@@ -117,32 +120,61 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
 
         progress?.Invoke("Rendering…", 0.1);
         // ponytail: the render cannot be cancelled half-way; a movie is a few thousand frames at most.
-        var frames = await Task.Run(() => Baker.Render(new ShowRenderer(show, LedGeometry.From(inst)), timeline, from, to, fps, inst,
-            rooms.Min(r => r.Space.FreeFrames)), ct);
+        var movies = await Task.Run(() =>
+        {
+            var frames = Baker.Render(new ShowRenderer(show, LedGeometry.From(inst)), timeline, from, to, fps, inst, rooms.Min(r => r.Space.FreeFrames));
+            return rooms.ToDictionary(r => r.Info.Id, r =>
+            {
+                var movie = frames[r.Info.Id];
+                int frameBytes = r.Device.PixelCount * ColorEncoder.BytesPerLed(r.Device.ColorFormat);
+                var raw = new byte[movie.Count * frameBytes];
+                for (int f = 0; f < movie.Count; f++)
+                    ColorEncoder.Encode(movie[f], r.Device.ColorFormat, raw.AsSpan(f * frameBytes, frameBytes));
+                return (Frames: movie, Raw: raw);
+            });
+        }, ct);
 
         var backup = new MovieBackup(workspace.BackupFolder);
+        var stored = new List<string>();
+        // The devices are only started when all of them have the movie.
+        string Stopped() => (stored.Count > 0 ? $" Already stored on {string.Join(", ", stored)}, which keep it." : "") + " No device was started.";
         for (int i = 0; i < rooms.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var (info, device, _) = rooms[i];
-            var movie = frames[info.Id];
+            var (info, device, space) = rooms[i];
+            var (movie, raw) = movies[info.Id];
             progress?.Invoke($"Saving a backup, then uploading to '{info.Name}'…", 0.2 + 0.7 * i / rooms.Count);
 
-            int frameBytes = device.PixelCount * ColorEncoder.BytesPerLed(device.ColorFormat);
-            var raw = new byte[movie.Count * frameBytes];
-            for (int f = 0; f < movie.Count; f++)
-                ColorEncoder.Encode(movie[f], device.ColorFormat, raw.AsSpan(f * frameBytes, frameBytes));
             // Always before the upload: afterwards there is nothing to back up from.
-            await backup.RecordUploadAsync(info, new DownloadedMovie(
-                new DeviceMovieInfo("", name, fps, device.PixelCount, movie.Count, $"{device.ColorFormat.ToString().ToLowerInvariant()}_raw"), raw), ct);
+            try
+            {
+                await backup.RecordUploadAsync(info, new DownloadedMovie(
+                    new DeviceMovieInfo("", name, fps, device.PixelCount, movie.Count, $"{device.ColorFormat.ToString().ToLowerInvariant()}_raw"), raw), ct);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                throw new IOException($"The backup of the movie for '{info.Name}' could not be saved, so it was not uploaded. Try again. {e.Message}{Stopped()}", e);
+            }
 
             if (device is IMovieLibrary library) library.UploadName = name;
-            await device.UploadMovieAsync(movie, fps, ct);
+            try { await device.UploadMovieAsync(movie, fps, ct); }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                string left = "";
+                try
+                {
+                    if (device is IMovieLibrary l && (await l.GetMovieSpaceAsync(ct)).MovieCount > space.MovieCount)
+                        left = " The refused upload left an empty movie on the device; it can only be removed together with all the others ('Clear all movies').";
+                }
+                catch (Exception) when (!ct.IsCancellationRequested) { } // the device does not answer: nothing more to tell
+                throw new InvalidOperationException($"The backup of '{name}' is saved, but '{info.Name}' did not take the movie: {e.Message}{left}{Stopped()}", e);
+            }
+            stored.Add($"'{info.Name}'");
         }
 
         progress?.Invoke("Starting the movie…", 0.95);
         foreach (var r in rooms) await r.Device.PlayMovieAsync(ct);
-        return $"'{name}' ({frames.Values.First().Count} frames at {fps} frames per second) is stored and playing on " +
+        return $"'{name}' ({movies.Values.First().Frames.Count} frames at {fps} frames per second) is stored and playing on " +
                string.Join(", ", rooms.Select(r => $"'{r.Info.Name}'")) + "." +
                (rooms.Count > 1 ? " Each device loops its own copy: they start together but are not synchronized and may drift apart." : "");
     }

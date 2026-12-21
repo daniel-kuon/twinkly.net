@@ -93,7 +93,8 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <CheckBox IsChecked="{Binding Packages.IncludeMusic}" Content="Include the music files" />
+      <CheckBox IsChecked="{Binding Packages.IncludeMusic}" Content="Export: include the music files" />
+      <CheckBox IsChecked="{Binding Packages.AddDevices}" Content="Import: add the package's devices (and their network addresses) to my device list" />
       <WrapPanel>
         <Button Content="Export package…" Command="{Binding Packages.ExportCommand}" Margin="0,0,8,8" />
         <Button Content="Import package…" Command="{Binding Packages.ImportCommand}" Margin="0,0,8,8" />

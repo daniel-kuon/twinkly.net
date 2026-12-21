@@ -127,7 +127,6 @@ public sealed partial class BakeViewModel : PageViewModel
         {
             return await _service.BakeAsync(Installation(), show, timeline, From, To, Fps, MovieName.Trim(), (text, p) => (Status, Progress) = (text, p), ct);
         }
-        catch (IOException e) { throw new IOException("Nothing more was uploaded, because the backup could not be saved. Try again. " + e.Message, e); }
         finally { Backup.Refresh(); }
     });
 
@@ -136,7 +135,9 @@ public sealed partial class BakeViewModel : PageViewModel
     private Task ClearAllMovies() => Run(async ct =>
     {
         string done = await _service.ClearAllMoviesAsync(Installation(), ct);
-        await Rooms(ct);
+        // What was deleted is said whatever happens next.
+        try { await Rooms(ct); }
+        catch (Exception e) { done += "\nThe devices' room could not be read again: " + e.Message; }
         return done;
     });
 
@@ -240,6 +241,9 @@ public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? p
     public ObservableCollection<PackageChoice> Choices { get; } = [];
     /// <summary>Also pack the music files, not only their analysis.</summary>
     [ObservableProperty] public partial bool IncludeMusic { get; set; }
+    /// <summary>An import also puts the devices of its installations (with the addresses written in the package) into
+    /// the device list. The import's report names them either way.</summary>
+    [ObservableProperty] public partial bool AddDevices { get; set; } = true;
     [ObservableProperty] public partial string Status { get; private set; } = "";
 
     public void Refresh()
@@ -287,7 +291,8 @@ public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? p
 
     public async Task ImportAsync(Stream from)
     {
-        var report = await Task.Run(() => ProjectPackage.Import(workspace, from));
+        bool devices = AddDevices;
+        var report = await Task.Run(() => ProjectPackage.Import(workspace, from, devices));
         Status = "Imported:\n" + string.Join("\n", report);
         imported?.Invoke();
     }

@@ -96,6 +96,21 @@ public sealed class MusicTests : IDisposable
 
     private int Rendered { get { lock (_frames) return _frames.Count; } }
 
+    [Theory]
+    [InlineData(@"\\192.0.2.1\share\song.mp3")]
+    [InlineData("//192.0.2.1/share/song.mp3")]
+    public async Task Music_on_a_network_share_is_not_opened(string path)
+    {
+        var vm = Music();
+
+        await vm.LoadAsync(path); // e.g. the music path of a show that came from somewhere else
+
+        Assert.Contains("network share is not opened", vm.Status);
+        Assert.Null(vm.FilePath);
+        Assert.Equal(0, _player.Decodes);
+        Assert.False(vm.IsBusy);
+    }
+
     /// <summary>Lets the engine render one more frame and returns its first LED.</summary>
     private async Task<Rgb> NextFrame()
     {
