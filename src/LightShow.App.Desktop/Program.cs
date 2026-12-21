@@ -137,6 +137,15 @@ internal static class Program
     private static async Task<int> FillGapsAsync(string installation, int cameraIndex, int? exposure, double holdMs, bool save)
     {
         var camera = new FlashCapCameraSource();
+        var service = new GapFillService { Hold = TimeSpan.FromMilliseconds(holdMs) };
+        // Ctrl+C ends the pass, which switches the lights off, instead of killing the process with them on.
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
         try
         {
             var workspace = Workspace.Open(Workspace.DefaultRoot);
@@ -149,19 +158,18 @@ internal static class Program
 
             var access = new DeviceAccess();
             await using var session = new DeviceSession((driver, address) => access.Open(new DeviceInfo("", driver, address, address, 0, ColorFormat.Rgb)));
-            using var lease = await session.AcquireAsync("fill gaps");
-            var devices = await session.ConnectAsync(inst);
+            using var lease = await session.AcquireAsync("fill gaps", stop.Token);
+            var devices = await session.ConnectAsync(inst, stop.Token);
             Console.WriteLine("Cameras: " + string.Join(", ", camera.ListCameras()));
-            await camera.StartAsync(cameraIndex);
-            await camera.NextFrameAsync();
+            await camera.StartAsync(cameraIndex, stop.Token);
+            await camera.NextFrameAsync(stop.Token);
             if (exposure is { } e) Console.WriteLine($"Exposure {e} (range {camera.ExposureRange}): {(camera.SetExposure(e) ? "set" : "NOT set")}");
-            await Task.Delay(2000); // let the camera's exposure settle
+            await Task.Delay(2000, stop.Token); // let the camera's exposure settle
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var result = await new GapFillService { Hold = TimeSpan.FromMilliseconds(holdMs) }
-                .FillAsync(inst, devices, camera, new Dictionary<int, List<LedRay>>(), Console.WriteLine);
+            var result = await service.FillAsync(inst, devices, camera, new Dictionary<int, List<LedRay>>(), Console.WriteLine, stop.Token);
             foreach (var (led, placement) in result.Placed) GapFillService.Apply(inst.Leds[led], placement);
-            Console.WriteLine($"Pass took {sw.Elapsed.TotalSeconds:0.0} s. {result.Summary}");
+            Console.WriteLine($"Pass took {sw.Elapsed.TotalSeconds:0.0} s. {result.Summary}{service.TakeOffWarning()}");
             Console.WriteLine("Placed: " + string.Join(' ', result.Placed.Keys.Order()));
             Console.WriteLine("Left: " + string.Join(' ', result.Left));
             var away = GapFillService.AwayFromNeighbours(inst.Leds, result.Placed.Keys, new GapFillService().NeighbourFitFactor);
@@ -171,20 +179,27 @@ internal static class Program
             else if (away.Count > 0) Console.WriteLine("Not saved: the placed LEDs do not all lie where their neighbours are.");
             else
             {
-                string file = Path.Combine(workspace.InstallationsFolder, id + ".json");
-                File.Copy(file, file + ".before-gaps", overwrite: true);
+                // The first copy is the scan as it was before any gap was filled: a later pass must not replace it.
+                string file = Path.Combine(workspace.InstallationsFolder, id + ".json"), before = file + ".before-gaps";
+                if (!File.Exists(before)) File.Copy(file, before);
                 workspace.SaveInstallation(id, inst);
-                Console.WriteLine($"Saved '{inst.Name}'; the file as it was is {file}.before-gaps.");
+                Console.WriteLine($"Saved '{inst.Name}'; the file as it was before the first gap pass is {before}.");
             }
             return 0;
         }
+        catch (OperationCanceledException)
+        {
+            Console.WriteLine("Cancelled. Nothing saved." + (service.TakeOffWarning() is { Length: > 0 } warning ? warning : " The lights are off."));
+            return 1;
+        }
         catch (Exception e)
         {
-            Console.WriteLine("Filling gaps failed: " + e.Message);
+            Console.WriteLine("Filling gaps failed: " + e.Message + service.TakeOffWarning());
             return 1;
         }
         finally
         {
+            Console.CancelKeyPress -= onCancel;
             await camera.StopAsync();
         }
     }
