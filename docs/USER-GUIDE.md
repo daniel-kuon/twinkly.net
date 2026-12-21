@@ -104,22 +104,26 @@ The list of known controllers.
 Measures how fast the controller really shows frames. Without it frames are sent without a limit ("Not measured").
 The result limits live output and the frame rate of baked movies.
 
-1. Select the device, **Frame-rate test…**, **Start**. This lights the string. The patterns flicker; the last row
+1. Select the device, **Frame-rate test…**, **Start**. This lights the string. The patterns blink; the last row
    flashes the whole string. Use **Skip this row** if anyone nearby is sensitive to flashing light.
-2. The test plays a pattern at some frame rate. Answer **Looks correct** or **Looks wrong**; it halves the range
-   each time, at most six answers per row.
+2. Each row plays its pattern live, starting slowly. Raise the **frames per second** slider (1–60) until you see
+   colored LEDs or a wrong pattern, then press **Issues start here**: the rate just below is recorded and the next
+   row starts. If the row still looks right at 60, press **Still fine at 60**.
 3. Rows: 5 %, 25 %, 50 %, 100 % of the LEDs changing per frame, then "Whole string flashes" (only in the default
    output mode).
-4. After the last row the result is stored with the device and shown under **Frame timing**. **Close (lights off)**
-   leaves the test at any time without changing anything.
+4. **Fit & save** stores the result with the device; it is shown under **Frame timing**. It can be pressed before
+   the last row: skipped rows keep their earlier values. **Close (lights off)** leaves the test at any time
+   without changing anything.
 
 How to judge:
 
-- LED rows: blocks of LEDs step through red, green, blue. **Correct** = every block shows one clean color and the
-  steps come evenly. **Wrong** = mixed colors inside a block, flicker, or the lights stall and jump.
-- Flash row: the whole string flashes white. **Correct** = even flashing. **Wrong** = stutter, missed flashes, colors.
-- When unsure, answer **Looks wrong**: a rate that is too low only costs smoothness, one that is too high shows
-  broken frames. Look at the far end of the string too.
+- LED rows: the row's share of the LEDs, spread over the whole string, blinks white on and off; all other LEDs stay
+  dark. **Issues** = any LED with a color (red, green, blue, a yellow tint), LEDs that stay lit or dark out of
+  step, or blinking that stalls and jumps.
+- Flash row: the whole string flashes white. **Issues** = colors, missed flashes, stutter.
+- When unsure, press **Issues start here** early: a rate that is too low only costs smoothness, one that is too
+  high shows broken frames. Move the slider down again to check where it turns clean. Look at the far end of the
+  string too.
 - If sending fails during the test it stops and saves nothing; press **Start** again.
 
 ## 4. Installations

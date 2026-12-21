@@ -70,7 +70,7 @@
               <StackPanel Spacing="10">
                 <TextBlock FontSize="18" Text="{Binding DeviceName, StringFormat='Frame-rate test: {0}'}" />
                 <TextBlock TextWrapping="Wrap"
-                           Text="Watch the lights. The test plays a pattern at different frame rates; say each time whether it looks right. It finds the fastest rate the controller shows correctly for each amount of change (at most six answers per row) and stores the result with the device. Start lights the string." />
+                           Text="Watch the lights. Each row blinks a share of the LEDs white. Raise the frame-rate slider until LEDs show colors or the blinking breaks, then press Issues start here. Fit &amp; save stores the result with the device. Start lights the string." />
                 <TextBlock TextWrapping="Wrap" Foreground="OrangeRed"
                            Text="The patterns flicker quickly and the last row flashes the whole string. Skip rows if anyone nearby is sensitive to flashing light." />
                 <TextBlock Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
@@ -85,23 +85,26 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                <TextBlock Text="Saved with the device." IsVisible="{Binding Model, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <StackPanel IsVisible="{Binding IsRunning}" Spacing="6">
                   <TextBlock FontSize="18" FontWeight="SemiBold">
                     <TextBlock.Text>
-                      <MultiBinding StringFormat="Now: {0} at {1} fps (answer {2})">
+                      <MultiBinding StringFormat="Now: {0} at {1} fps">
                         <Binding Path="Current.Label" />
                         <Binding Path="Fps" />
-                        <Binding Path="Step" />
                       </MultiBinding>
                     </TextBlock.Text>
                   </TextBlock>
+                  <Slider Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
+                          Value="{Binding Fps}" MaxWidth="600" HorizontalAlignment="Stretch" />
                   <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" />
                 </StackPanel>
                 <WrapPanel>
                   <Button Content="Start" Command="{Binding StartCommand}" Margin="0,0,8,8" />
-                  <Button Content="Looks correct" Command="{Binding LooksCorrectCommand}" Margin="0,0,8,8" />
-                  <Button Content="Looks wrong" Command="{Binding LooksWrongCommand}" Margin="0,0,8,8" />
+                  <Button Content="Issues start here" Command="{Binding IssuesStartHereCommand}" Margin="0,0,8,8" />
+                  <Button Content="Still fine at 60" Command="{Binding StillFineCommand}" Margin="0,0,8,8" />
                   <Button Content="Skip this row" Command="{Binding SkipLevelCommand}" Margin="0,0,24,8" />
+                  <Button Content="Fit &amp; save" Command="{Binding FitAndSaveCommand}" Margin="0,0,24,8" />
                   <Button Content="Close (lights off)" Margin="0,0,8,8"
                           Command="{Binding $parent[UserControl].((vm:DevicesViewModel)DataContext).CloseTestCommand}" />
                 </WrapPanel>

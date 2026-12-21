@@ -4,15 +4,14 @@ namespace LightShow.Core;
 /// still looks right, per change level; <see cref="FrameCostModel.Fit"/> turns those rates into a model.</summary>
 public static class FrameRateProbe
 {
-    private static readonly Rgb[] Colors = [new(1f, 0f, 0f), new(0f, 1f, 0f), new(0f, 0f, 1f)]; // distinct on the wire in every ColorFormat
-
     /// <summary>
-    /// A run of round(<paramref name="changeFraction"/> × <paramref name="pixelCount"/>) neighboring LEDs, split into up
-    /// to four blocks of one color each; every frame each block takes the next color (red → green → blue), the other LEDs
-    /// stay black. So exactly that many LEDs change between consecutive frames, and a controller that cannot keep up
-    /// shows blocks of mixed colors. Frames are never uniform (from two changing LEDs on), so they go out as real-time frames.
+    /// round(<paramref name="changeFraction"/> × <paramref name="pixelCount"/>) LEDs, spread evenly over the string,
+    /// are full white in the even frames and off in the odd ones; all other LEDs stay off. So exactly that many LEDs
+    /// change between consecutive frames, and a controller that cannot keep up shows colored LEDs or a wrong on/off
+    /// pattern. The off frames (and at 100 % the white ones) are uniform: send them through an output in
+    /// <see cref="OutputMode.FramesOnly"/> to keep them on the real-time path.
     /// </summary>
-    /// <param name="seed">Picks where the run starts on the string (it wraps around the end).</param>
+    /// <param name="seed">Picks which LED is the first of the changing ones.</param>
     public static IReadOnlyList<Rgb[]> FrameSequence(int pixelCount, double changeFraction, int frames, int seed)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelCount);
@@ -21,15 +20,15 @@ public static class FrameRateProbe
             throw new ArgumentOutOfRangeException(nameof(changeFraction), changeFraction, "Must be 0..1.");
 
         int changing = (int)Math.Round(changeFraction * pixelCount, MidpointRounding.AwayFromZero);
-        int block = Math.Max(1, (changing + 3) / 4);
         int start = new Random(seed).Next(pixelCount);
 
         var result = new Rgb[frames][];
         for (int f = 0; f < frames; f++)
         {
-            var frame = result[f] = new Rgb[pixelCount];
-            for (int r = 0; r < changing; r++)
-                frame[(start + r) % pixelCount] = Colors[(f + r / block) % Colors.Length];
+            var frame = result[f] = new Rgb[pixelCount]; // black
+            if (f % 2 != 0) continue;
+            for (long k = 0; k < changing; k++)
+                frame[(start + k * pixelCount / changing) % pixelCount] = Rgb.White;
         }
         return result;
     }

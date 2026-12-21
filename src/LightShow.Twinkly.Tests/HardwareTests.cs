@@ -62,8 +62,8 @@ public class HardwareTests
 
     /// <summary>
     /// Lights the string, so it needs someone watching: runs only with LIGHTSHOW_TWINKLY_VISUAL=1 on top of the IP.
-    /// Expect one second of white/black flashes (solid-color path), then one second of three-color blocks on a
-    /// quarter of the string, limited by a guessed cost model.
+    /// Expect one second of white/black flashes (solid-color path), then one second of a quarter
+    /// of the LEDs blinking white, limited by a guessed cost model.
     /// </summary>
     [Fact]
     public async Task Hardware_Visual_SolidColorAndLimitedFrames()

@@ -57,18 +57,21 @@ public sealed class DevicesTests : IDisposable
         }
     }
 
-    /// <summary>Runs the whole test, answering "correct" up to the scripted rate of each level. Returns the answers per level.</summary>
-    private static async Task<int[]> Answer(FrameRateTestViewModel test, params int[] maxGood)
+    /// <summary>Runs the whole test: at each level moves the slider one above the scripted rate and reports issues
+    /// there (60 = still fine at 60, null = skip), then fits and saves.</summary>
+    private static async Task Run(FrameRateTestViewModel test, params int?[] maxGood)
     {
-        var answers = new int[test.Levels.Count];
         await test.StartCommand.ExecuteAsync(null);
         while (test.Current is { } level)
-        {
-            int i = test.Levels.ToList().IndexOf(level);
-            answers[i]++;
-            await (test.Fps <= maxGood[i] ? test.LooksCorrectCommand : test.LooksWrongCommand).ExecuteAsync(null);
-        }
-        return answers;
+            await Record(test, maxGood[test.Levels.ToList().IndexOf(level)]);
+        await test.FitAndSaveCommand.ExecuteAsync(null);
+    }
+
+    private static Task Record(FrameRateTestViewModel test, int? maxGood)
+    {
+        if (maxGood == null) return test.SkipLevelCommand.ExecuteAsync(null);
+        test.Fps = Math.Min(maxGood.Value + 1, FrameRateTestViewModel.MaxFps);
+        return (maxGood == FrameRateTestViewModel.MaxFps ? test.StillFineCommand : test.IssuesStartHereCommand).ExecuteAsync(null);
     }
 
     // ---- DeviceSession
@@ -307,7 +310,7 @@ public sealed class DevicesTests : IDisposable
 
         await test.StartCommand.ExecuteAsync(null);
         await Until(() => !test.IsRunning && test.Notice != null, "the test to stop");
-        await test.LooksCorrectCommand.ExecuteAsync(null); // too late: not counted
+        await test.IssuesStartHereCommand.ExecuteAsync(null); // too late: not counted
 
         Assert.Contains("stopped", test.Notice);
         Assert.All(test.Levels, l => Assert.Null(l.MaxGoodFps));
@@ -315,7 +318,7 @@ public sealed class DevicesTests : IDisposable
         Assert.True(flaky.Inner.IsOff);
         await Until(() => test.StartCommand.CanExecute(null), "Start to be enabled again");
 
-        await Answer(test, 10, 10, 10, 10);
+        await Run(test, 10, 10, 10, 10);
         Assert.Equal(1, revived);
         Assert.Single(saved);
     }
@@ -333,7 +336,7 @@ public sealed class DevicesTests : IDisposable
         await Until(() => flaky.OffCalls == 1, "the stop to reach the device");
         Assert.False(test.StartCommand.CanExecute(null));
         await test.StartCommand.ExecuteAsync(null); // past the disabled button
-        await test.LooksCorrectCommand.ExecuteAsync(null);
+        await test.IssuesStartHereCommand.ExecuteAsync(null);
         Assert.Same(stop, test.StopAsync()); // a second stop joins the first
 
         gate.SetResult();
@@ -350,7 +353,7 @@ public sealed class DevicesTests : IDisposable
     [Theory]
     [InlineData(47, 30, 18, 9, 55)]
     [InlineData(60, 1, 2, 59, 31)]
-    public async Task Binary_search_finds_the_scripted_rate_of_every_level_and_the_fit_is_saved(params int[] maxGood)
+    public async Task Each_level_records_the_rate_below_the_slider_and_fit_and_save_stores_the_model(params int[] maxGood)
     {
         Register(Tree);
         var vm = Vm();
@@ -358,22 +361,36 @@ public sealed class DevicesTests : IDisposable
         var test = vm.Test!;
         Assert.Equal(5, test.Levels.Count);
         Assert.Empty(_tree.SentFrames); // opening the test lights nothing
+        Assert.False(test.FitAndSaveCommand.CanExecute(null));
 
-        var answers = await Answer(test, maxGood);
+        int Sent() => _tree.SentFrames.Count + _tree.SolidColors.Count;
+        int sent = 0;
+        await test.StartCommand.ExecuteAsync(null);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Same(test.Levels[i], test.Current);
+            Assert.Equal(FrameRateTestViewModel.StartFps, test.Fps); // every level starts slowly
+            Assert.False(test.StillFineCommand.CanExecute(null));    // only at 60
+            await Until(() => Sent() > sent, $"level {i} to light up"); // the clock stands still: one frame per level
+            sent = Sent();
+            Assert.Equal(i == 4, _tree.SolidColors.Count > 0); // LED levels never take the solid-color path, not even at 100 %
+            await Record(test, maxGood[i]);
+            Assert.Equal(maxGood[i], test.Levels[i].MaxGoodFps);
+        }
 
-        Assert.Equal(maxGood, test.Levels.Select(l => l.MaxGoodFps!.Value));
-        Assert.All(answers, n => Assert.InRange(n, 1, 6));
+        Assert.False(test.IsRunning); // after the last level the lights go off and the results wait for Fit & save
+        Assert.True(_tree.IsOff);
+        Assert.Null(_ws.LoadRegistry().Find("aa")!.Timing);
+
+        await test.FitAndSaveCommand.ExecuteAsync(null);
         var expected = FrameCostModel.Fit([(5, maxGood[0]), (25, maxGood[1]), (50, maxGood[2]), (100, maxGood[3])], maxGood[4]);
         Assert.Equal(expected, test.Model);
         Assert.Equal(expected, _ws.LoadRegistry().Find("aa")!.Timing);
         Assert.Equal(expected, vm.Items[0].Info.Timing);
-        Assert.NotEmpty(_tree.SolidColors); // the last level went over the solid-color path
-        Assert.False(test.IsRunning);
-        Assert.True(_tree.IsOff);
     }
 
     [Fact]
-    public async Task Skipped_and_hopeless_levels_keep_the_earlier_values_and_frames_only_has_no_solid_level()
+    public async Task Skipped_levels_keep_the_earlier_values_and_frames_only_has_no_solid_level()
     {
         var old = new FrameCostModel(11, 0.3, 40, 7);
         Register(Tree with { Timing = old });
@@ -381,14 +398,24 @@ public sealed class DevicesTests : IDisposable
         await vm.Items[0].TestCommand.ExecuteAsync(null);
         var test = vm.Test!;
 
-        await test.StartCommand.ExecuteAsync(null);
-        while (test.Current!.Fraction != null) await test.LooksWrongCommand.ExecuteAsync(null); // wrong even at 1 fps
-        await test.SkipLevelCommand.ExecuteAsync(null);
-        Assert.Contains("Nothing was measured", test.Notice);
+        await Run(test, null, null, null, null, null); // nothing measured: nothing to save
+        Assert.Null(test.Model);
         Assert.Equal(old, _ws.LoadRegistry().Find("aa")!.Timing);
 
-        await Answer(test, 0, 0, 0, 0, 20); // only the solid level
+        await Run(test, null, null, null, null, 20); // only the solid level
         Assert.Equal(old with { SolidColorMs = 50 }, _ws.LoadRegistry().Find("aa")!.Timing);
+
+        // Issues already at the lowest rate count as 1 fps. Fit & save in the middle of a run ends it, lights off.
+        await test.StartCommand.ExecuteAsync(null);
+        test.Fps = 0; // clamped
+        Assert.Equal(1, test.Fps);
+        await test.IssuesStartHereCommand.ExecuteAsync(null);
+        Assert.Equal(1, test.Levels[0].MaxGoodFps);
+        Assert.True(test.IsRunning);
+        await test.FitAndSaveCommand.ExecuteAsync(null);
+        Assert.False(test.IsRunning);
+        Assert.True(_tree.IsOff);
+        Assert.Equal(FrameCostModel.Fit([(5, 1)], null) with { SolidColorMs = 50, ModeSwitchMs = 7 }, _ws.LoadRegistry().Find("aa")!.Timing);
 
         await vm.CloseTestCommand.ExecuteAsync(null);
         vm.Items[0].FramesOnly = true;
@@ -397,24 +424,39 @@ public sealed class DevicesTests : IDisposable
     }
 
     [Fact]
-    public async Task Frames_go_out_at_the_asked_rate()
+    public async Task Frames_go_out_at_the_rate_of_the_slider_and_a_change_applies_at_once()
     {
         var test = new FrameRateTestViewModel(_tree, Tree, _ => { }, _time);
         await test.StartCommand.ExecuteAsync(null);
-        Assert.Equal(30, test.Fps);
-        var period = TimeSpan.FromSeconds(1.0 / 30);
+        Assert.Equal(5, test.Fps);
 
-        await Until(() => _tree.SentFrames.Count == 1, "the first frame");
-        for (int n = 2; n <= 6; n++)
+        async Task Next(int n, TimeSpan period)
         {
-            await Task.Delay(30, TestContext.Current.CancellationToken);
+            await Task.Delay(30, Ct);
             Assert.Equal(n - 1, _tree.SentFrames.Count); // nothing goes out before its time
             _time.Advance(period);
             await Until(() => _tree.SentFrames.Count == n, $"frame {n}");
         }
 
-        // Exactly 5 % of the LEDs change from frame to frame.
-        Assert.Equal(5, _tree.SentFrames[1].Zip(_tree.SentFrames[2]).Count(p => p.First != p.Second));
+        await Until(() => _tree.SentFrames.Count == 1, "the first frame");
+        await Next(2, TimeSpan.FromSeconds(1.0 / 5));
+        await Next(3, TimeSpan.FromSeconds(1.0 / 5));
+
+        _time.Advance(TimeSpan.FromMilliseconds(100)); // half a period at 5 fps
+        await Task.Delay(30, Ct);
+        Assert.Equal(3, _tree.SentFrames.Count);
+        test.Fps = 20; // 50 ms a frame: the next one is overdue now
+        await Until(() => _tree.SentFrames.Count == 4, "the frame after the slider moved");
+        await Next(5, TimeSpan.FromSeconds(1.0 / 20));
+        await Next(6, TimeSpan.FromSeconds(1.0 / 20));
+
+        // 5 % of the LEDs blink white, the rest stays off: exactly 5 LEDs change from frame to frame.
+        for (int i = 0; i < 6; i++)
+        {
+            Assert.Equal(i % 2 == 0 ? 5 : 0, _tree.SentFrames[i].Count(c => c == Rgb.White));
+            Assert.Equal(Leds, _tree.SentFrames[i].Count(c => c == Rgb.White || c == Rgb.Black));
+        }
+        Assert.Empty(_tree.SolidColors);
         await test.StopAsync();
     }
 
@@ -466,6 +508,22 @@ public sealed class DevicesTests : IDisposable
 
         var view = Assert.Single(window.GetVisualDescendants().OfType<DevicesView>());
         Assert.Contains(view.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>(), t => t.Text == vm.Items[0].TimingText);
+    }
+
+    [AvaloniaFact]
+    public async Task The_slider_of_the_frame_rate_test_sets_the_rate()
+    {
+        Register(Tree);
+        var vm = Vm();
+        await vm.Items[0].TestCommand.ExecuteAsync(null);
+        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new DevicesView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var slider = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Slider>());
+        Assert.Equal(FrameRateTestViewModel.StartFps, slider.Value);
+        slider.Value = 42;
+        Assert.Equal(42, vm.Test!.Fps);
     }
 
     private sealed class ListDiscovery(List<DiscoveredDevice> found) : IDeviceDiscovery

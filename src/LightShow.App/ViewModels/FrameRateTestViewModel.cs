@@ -11,33 +11,34 @@ public sealed partial class TestLevel(string label, double? fraction) : Observab
     public string Label => label;
     public double? Fraction => fraction;
 
-    /// <summary>The highest rate that looked right; 0 = even the lowest looked wrong; null = not measured.</summary>
+    /// <summary>The highest rate that looked right; null = not measured.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Result))] public partial int? MaxGoodFps { get; set; }
 
     public string Result => MaxGoodFps switch
     {
         null => "not measured",
-        0 => $"wrong even at {FrameRateTestViewModel.MinFps} fps (not used)",
         FrameRateTestViewModel.MaxFps => $"{FrameRateTestViewModel.MaxFps} fps or more",
         var fps => $"up to {fps} fps",
     };
 }
 
 /// <summary>
-/// The visual frame-rate test of one device. For each level it plays a <see cref="FrameRateProbe"/> sequence on the
-/// real lights; the user says whether it looks right, and a binary search between <see cref="MinFps"/> and
-/// <see cref="MaxFps"/> finds the highest good rate in at most six answers. After the last level the rates are fitted
-/// to a <see cref="FrameCostModel"/> and handed to <c>save</c>. Nothing is sent before <see cref="StartCommand"/>.
+/// The visual frame-rate test of one device. For each level it plays a <see cref="FrameRateProbe"/> sequence (LEDs
+/// blinking white) on the real lights at the rate of the <see cref="Fps"/> slider, which the user raises until LEDs
+/// show colors or the pattern breaks; <see cref="IssuesStartHereCommand"/> or <see cref="StillFineCommand"/> records
+/// the level's highest good rate and moves on. <see cref="FitAndSaveCommand"/> fits what was recorded to a
+/// <see cref="FrameCostModel"/> and hands it to <c>save</c>. Nothing is sent before <see cref="StartCommand"/>.
 /// </summary>
 public sealed partial class FrameRateTestViewModel : ObservableObject
 {
-    public const int MinFps = 1, MaxFps = 60;
+    public const int MinFps = 1, MaxFps = 60, StartFps = 5;
 
     private const string FramesHint =
-        "Blocks of LEDs step through red, green and blue. Correct: every block shows one clean color and changes evenly. " +
-        "Wrong: mixed colors inside a block, flicker, or the lights stall.";
+        "The LEDs of this row blink white, all others stay dark. Raise the slider slowly. As soon as any LED shows a color " +
+        "(red, green, blue, a yellow tint), LEDs stay lit or dark out of step, or the blinking stutters, press Issues start here.";
     private const string SolidHint =
-        "The whole string flashes white. Correct: even flashing. Wrong: stutter, missed flashes or colors.";
+        "The whole string flashes white. Raise the slider slowly. As soon as you see colors, missed flashes or stutter, " +
+        "press Issues start here.";
 
     // Timers and sleeps are as coarse as the OS makes them (about 15 ms on Windows), too coarse to pace 60 fps:
     // the player sleeps while the next frame is further away than this and spins for the rest.
@@ -50,10 +51,10 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     private readonly TimeProvider _time;
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private FrameCostModel? _timing;
-    private DeviceOutput? _output;
+    private (DeviceOutput Output, OutputMode Mode)? _output;
     private (CancellationTokenSource Stop, Task Done)? _play;
     private int _index;      // of Current in Levels
-    private int _good, _bad; // highest rate known good, lowest known bad
+    private int _fps = StartFps;
     private bool _answering; // an answer is being taken; a second click meanwhile is dropped
     private bool _starting, _stopping;
     private Task _stop = Task.CompletedTask;
@@ -86,14 +87,20 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     /// <summary>The level playing now; null while the test is not running.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRunning), nameof(Hint))]
-    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(LooksCorrectCommand), nameof(LooksWrongCommand), nameof(SkipLevelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(IssuesStartHereCommand), nameof(StillFineCommand), nameof(SkipLevelCommand))]
     public partial TestLevel? Current { get; private set; }
 
-    /// <summary>The rate playing now.</summary>
-    [ObservableProperty] public partial int Fps { get; private set; }
-    /// <summary>Which answer of the current level is being asked for (1 to 6).</summary>
-    [ObservableProperty] public partial int Step { get; private set; }
-    /// <summary>The model the last complete run produced.</summary>
+    /// <summary>The rate the pattern plays at; a change takes effect with the next frame.</summary>
+    public int Fps
+    {
+        get => _fps; // also read by the player's thread: a stale value there only delays the change by one look
+        set
+        {
+            if (SetProperty(ref _fps, Math.Clamp(value, MinFps, MaxFps))) StillFineCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>The model the last Fit &amp; save stored.</summary>
     [ObservableProperty] public partial FrameCostModel? Model { get; private set; }
     [ObservableProperty] public partial string? Notice { get; private set; }
 
@@ -111,7 +118,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         {
             Notice = null;
             Model = null;
-            foreach (var level in Levels) level.MaxGoodFps = null;
+            ClearResults();
             if (_failed && _revive != null)
             {
                 int stops = _stops;
@@ -128,12 +135,6 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
             }
 
             _failed = false;
-            var output = _output = new DeviceOutput(_device, FrameCostModel.Unlimited, _mode, _time); // unlimited: the test sets the rate
-            output.Error += (id, e) =>
-            {
-                _failed = true;
-                OnUi(() => { _ = FailAsync(output, e); });
-            };
             await BeginLevelAsync(0);
         }
         finally
@@ -147,26 +148,38 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     private bool IsStopped => Current == null && _output == null && !_starting && !_stopping;
 
     /// <summary>A send failed: what the user saw is not what was asked for, so the run ends without a result.</summary>
-    private async Task FailAsync(DeviceOutput output, Exception error)
+    /// <param name="stops"><see cref="_stops"/> when the failing output was made.</param>
+    private async Task FailAsync(int stops, Exception error)
     {
-        if (output != _output) return; // that run is over already
+        if (stops != _stops || _output == null) return; // that run is over already
         await StopAsync();
+        ClearResults();
         Notice = $"Sending to the device failed ({error.Message}). The test was stopped and nothing was saved. Press Start to try again." +
                  (Notice is { } off ? " " + off : "");
     }
 
-    [RelayCommand(CanExecute = nameof(IsRunning))]
-    private Task LooksCorrectAsync() => AnswerAsync(true);
+    private void ClearResults()
+    {
+        foreach (var level in Levels) level.MaxGoodFps = null;
+        FitAndSaveCommand.NotifyCanExecuteChanged();
+    }
 
+    /// <summary>The rate on the slider is the first that looks wrong: the one below it is the level's result.</summary>
     [RelayCommand(CanExecute = nameof(IsRunning))]
-    private Task LooksWrongAsync() => AnswerAsync(false);
+    private Task IssuesStartHereAsync() => RecordAsync(Math.Max(MinFps, Fps - 1));
+
+    /// <summary>Even the highest rate looks right. Only there, so that it cannot record a rate nobody looked at.</summary>
+    [RelayCommand(CanExecute = nameof(IsAtMax))]
+    private Task StillFineAsync() => RecordAsync(MaxFps);
+
+    private bool IsAtMax => IsRunning && Fps == MaxFps;
 
     /// <summary>Leaves the current level unmeasured, e.g. the flashing one when someone nearby cannot bear it.</summary>
     [RelayCommand(CanExecute = nameof(IsRunning))]
-    private Task SkipLevelAsync() => AnswerAsync(null);
+    private Task SkipLevelAsync() => RecordAsync(null);
 
-    /// <param name="good">null = skip the level.</param>
-    private async Task AnswerAsync(bool? good)
+    /// <param name="maxGood">null = skip the level.</param>
+    private async Task RecordAsync(int? maxGood)
     {
         if (_answering) return;
         _answering = true;
@@ -174,15 +187,9 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         {
             await StopPlayAsync();
             if (Current is not { } level || _stopping || _failed) return; // stopped or failed meanwhile
-            if (good == true) _good = Fps;
-            else if (good == false) _bad = Fps;
-
-            if (good != null && _bad - _good > 1) PlayNext();
-            else
-            {
-                if (good != null) level.MaxGoodFps = _good;
-                await BeginLevelAsync(_index + 1);
-            }
+            if (maxGood != null) level.MaxGoodFps = maxGood;
+            FitAndSaveCommand.NotifyCanExecuteChanged();
+            await BeginLevelAsync(_index + 1);
         }
         finally
         {
@@ -194,43 +201,59 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
     {
         if (index >= Levels.Count)
         {
-            await FinishAsync();
+            await StopAsync(); // lights off; the results stay for Fit & save
             return;
         }
 
-        Current = Levels[_index = index];
-        (_good, _bad, Step) = (MinFps - 1, MaxFps + 1, 0);
-        PlayNext();
-    }
+        // The LED levels blink through uniform frames (all off, at 100 % all white), which must not take the
+        // solid-color path: they get an output that sends frames only. The solid level gets the device's own mode.
+        var level = Levels[index];
+        var mode = level.Fraction != null ? OutputMode.FramesOnly : _mode;
+        var output = _output?.Output;
+        if (output == null || _output!.Value.Mode != mode)
+        {
+            int stops = _stops;
+            if (output != null) await output.DisposeAsync();
+            if (stops != _stops) return; // stopped meanwhile
+            output = new DeviceOutput(_device, FrameCostModel.Unlimited, mode, _time); // unlimited: the test sets the rate
+            output.Error += (id, e) =>
+            {
+                _failed = true;
+                OnUi(() => { _ = FailAsync(stops, e); });
+            };
+            _output = (output, mode);
+        }
 
-    private void PlayNext()
-    {
-        Fps = (_good + _bad) / 2;
-        Step++;
+        Current = Levels[_index = index];
+        Fps = StartFps;
 
         int pixels = _device.PixelCount;
-        Rgb[][] frames = Current!.Fraction is { } fraction
-            ? [.. FrameRateProbe.FrameSequence(pixels, fraction, frames: 3, seed: 1)] // 3 = one round through the colors
+        Rgb[][] frames = level.Fraction is { } fraction
+            ? [.. FrameRateProbe.FrameSequence(pixels, fraction, frames: 2, seed: 1)] // on, off
             : [.. FrameRateProbe.SolidSequence(2).Select(c => Enumerable.Repeat(c, pixels).ToArray())];
-        var (output, fps, stop) = (_output!, Fps, new CancellationTokenSource());
-        _play = (stop, Task.Factory.StartNew(() => Play(output, frames, fps, stop.Token), TaskCreationOptions.LongRunning));
+        var stop = new CancellationTokenSource();
+        _play = (stop, Task.Factory.StartNew(() => Play(output, frames, stop.Token), TaskCreationOptions.LongRunning));
     }
 
-    /// <summary>Hands the frames to the output in turn, <paramref name="fps"/> times a second, until cancelled.
-    /// Runs on a thread of its own (see <see cref="CoarseWait"/>). A slot that was missed is skipped, not caught up.</summary>
-    private void Play(DeviceOutput output, Rgb[][] frames, int fps, CancellationToken ct)
+    /// <summary>Hands the frames to the output in turn, <see cref="Fps"/> times a second, until cancelled.
+    /// Runs on a thread of its own (see <see cref="CoarseWait"/>). Frames keep their place on the time grid, so the
+    /// rate does not drift; a frame that is a whole period late starts a new grid instead of being caught up.</summary>
+    private void Play(DeviceOutput output, Rgb[][] frames, CancellationToken ct)
     {
-        long start = _time.GetTimestamp(), period = TimeSpan.FromSeconds(1.0 / fps).Ticks, slot = 0;
+        long start = _time.GetTimestamp();
+        TimeSpan? last = null; // when the last frame was due
         for (int i = 0; !ct.IsCancellationRequested;)
         {
             var elapsed = _time.GetElapsedTime(start);
-            var wait = TimeSpan.FromTicks(slot * period) - elapsed;
+            var period = TimeSpan.FromSeconds(1.0 / Fps); // read every time: the slider may have moved
+            var due = last + period ?? elapsed;
+            var wait = due - elapsed;
             if (wait > CoarseWait) Thread.Sleep(1);
             else if (wait > TimeSpan.Zero) Thread.Yield();
             else
             {
                 output.Submit(frames[i++ % frames.Length]);
-                slot = elapsed.Ticks / period + 1;
+                last = elapsed - due >= period ? elapsed : due;
             }
         }
     }
@@ -244,20 +267,18 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         stop.Dispose();
     }
 
-    private async Task FinishAsync()
+    /// <summary>Stops the test (lights off), fits the recorded rates and stores the model with the device.</summary>
+    [RelayCommand(CanExecute = nameof(HasResults))]
+    private async Task FitAndSaveAsync()
     {
         await StopAsync();
 
-        var samples = Levels.Where(l => l.Fraction != null && l.MaxGoodFps > 0)
+        var samples = Levels.Where(l => l.Fraction != null && l.MaxGoodFps != null)
             .Select(l => ((int)Math.Round(l.Fraction!.Value * _device.PixelCount, MidpointRounding.AwayFromZero), (double)l.MaxGoodFps!.Value)).ToList();
-        double? solid = Levels.FirstOrDefault(l => l.Fraction == null && l.MaxGoodFps > 0)?.MaxGoodFps;
-        if (samples.Count == 0 && solid == null)
-        {
-            Notice = "Nothing was measured; the device's timing is unchanged.";
-            return;
-        }
+        double? solid = Levels.FirstOrDefault(l => l.Fraction == null && l.MaxGoodFps != null)?.MaxGoodFps;
+        if (samples.Count == 0 && solid == null) return; // a failure cleared the results during the stop
 
-        // What was skipped this time keeps its earlier value. The mode-switch cost is not measured by this test.
+        // What was not measured this time keeps its earlier value. The mode-switch cost is not measured by this test.
         var fit = FrameCostModel.Fit(samples, solid);
         Model = _timing = new FrameCostModel(
             samples.Count > 0 ? fit.BaseMs : _timing?.BaseMs ?? 0,
@@ -267,7 +288,9 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         _save(Model);
     }
 
-    /// <summary>Ends the test without a result: stops sending and, if the test had lit the device, switches it off.
+    private bool HasResults => Levels.Any(l => l.MaxGoodFps != null);
+
+    /// <summary>Ends the test without saving: stops sending and, if the test had lit the device, switches it off.
     /// Safe to call at any time and more than once (calls during a stop wait for that stop); never throws.
     /// Start stays disabled until the stop is complete.</summary>
     public Task StopAsync()
@@ -282,7 +305,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         try
         {
             await StopPlayAsync();
-            if (_output is not { } output) return;
+            if (_output is not var (output, _)) return;
             await output.DisposeAsync();
             try
             {

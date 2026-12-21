@@ -571,10 +571,33 @@ public class FrameOutputTests
             foreach (var format in Enum.GetValues<ColorFormat>())
                 for (int i = 1; i < frames.Count; i++)
                     Assert.Equal(expected, Changed(frames[i - 1], frames[i], format));
-            if (expected >= 2) // never uniform, so the limiter keeps it on the real-time path
-                Assert.All(frames, f => Assert.Contains(f, c => c != f[0]));
+
+            // White/off only: the changing LEDs are white in the even frames, everything is off in the odd ones.
+            for (int i = 0; i < frames.Count; i++)
+                Assert.Equal(i % 2 == 0 ? expected : 0, frames[i].Count(c => c == Rgb.White));
+            Assert.All(frames, f => Assert.All(f, c => Assert.True(c == Rgb.White || c == Rgb.Black)));
+
+            // Spread evenly over the string (around its end too), not one block.
+            var lit = Enumerable.Range(0, pixels).Where(i => frames[0][i] == Rgb.White).ToList();
+            var gaps = lit.Select((p, k) => (lit[(k + 1) % lit.Count] - p + pixels - 1) % pixels + 1).ToList();
+            if (lit.Count > 0) Assert.InRange(gaps.Max() - gaps.Min(), 0, 1);
         }
         Assert.Equal(FrameRateProbe.FrameSequence(pixels, fraction, 5, 9), FrameRateProbe.FrameSequence(pixels, fraction, 5, 9));
+    }
+
+    [Fact]
+    public void Probe_WhiteIsFullOnTheWireInEveryColorFormat()
+    {
+        byte[] Bytes(ColorFormat f)
+        {
+            var b = new byte[ColorEncoder.BytesPerLed(f)];
+            ColorEncoder.Encode([Rgb.White], f, b);
+            return b;
+        }
+
+        Assert.Equal([255, 255, 255], Bytes(ColorFormat.Rgb));
+        Assert.Equal([255, 0, 0, 0], Bytes(ColorFormat.Rgbw)); // the white channel alone
+        Assert.Equal([0, 128, 128], Bytes(ColorFormat.Aww)); // no amber; warm and cold share the white
     }
 
     [Fact]
