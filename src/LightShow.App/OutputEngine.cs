@@ -22,6 +22,9 @@ public enum OutputStatus
     Error,
 }
 
+/// <summary>What the engine is doing, and the same in words (which device is being reconnected, why it stopped).</summary>
+public sealed record OutputState(OutputStatus Status, string Text);
+
 public enum TestPattern
 {
     White,
@@ -53,16 +56,21 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     private Run? _run;
     private Source? _base, _preview;
     private double _latency;
+    private int _stops;            // counts StopAsync calls (under Sync), so a start that was connecting notices
+    private Rgb[]? _pendingFrame;  // rendered, not yet handed to FrameRendered
+    private volatile OutputState _state = new(OutputStatus.Stopped, "");
 
     /// <summary>Held while a frame is rendered. Take it to change an effect, scene or timeline that is playing.</summary>
     public Lock Sync { get; } = new();
 
-    public OutputStatus Status { get; private set; }
-    /// <summary>The status in words, e.g. which device is being reconnected, or why the engine stopped.</summary>
-    public string StatusText { get; private set; } = "";
-    /// <summary>Raised (through <c>post</c>) after <see cref="Status"/> or <see cref="StatusText"/> changed.</summary>
+    /// <summary>Status and text as one value: read this once where both must belong together.</summary>
+    public OutputState State => _state;
+    public OutputStatus Status => _state.Status;
+    public string StatusText => _state.Text;
+    /// <summary>Raised (through <c>post</c>) after <see cref="State"/> changed.</summary>
     public event Action? StatusChanged;
-    /// <summary>Raised (through <c>post</c>) with a copy of every rendered frame, one color per LED, e.g. for the 3D view.</summary>
+    /// <summary>Raised (through <c>post</c>) with a copy of the newest rendered frame, one color per LED, e.g. for the
+    /// 3D view. Frames rendered while the UI is still busy with an earlier one are skipped.</summary>
     public event Action<Rgb[]>? FrameRendered;
 
     public bool IsRunning => _run != null;
@@ -83,6 +91,8 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     /// <param name="show">Where the groups of what will be played are looked up.</param>
     /// <param name="fps">Frames rendered per second; null = the slowest device's own frame rate.</param>
     /// <exception cref="InvalidOperationException">The installation has no LEDs or a device does not match it.</exception>
+    /// <exception cref="OperationCanceledException"><see cref="StopAsync"/> was called while the devices were being
+    /// connected (e.g. the app is closing): nothing was started.</exception>
     /// <remarks>Also throws what connecting a device throws; all devices must answer.</remarks>
     // ponytail: all or nothing at the start; begin with the devices that answer and reconnect the rest if that is wanted.
     public async Task StartAsync(Installation inst, Show show, double? fps = null, CancellationToken ct = default)
@@ -91,6 +101,8 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         try
         {
             await StopAsync();
+            int stops;
+            lock (Sync) stops = _stops;
             if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs.");
             double slowest = double.MaxValue;
             foreach (var info in inst.Devices)
@@ -105,7 +117,11 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
 
             var run = new Run(inst, show, LedGeometry.From(inst), Math.Clamp(fps ?? (slowest < double.MaxValue ? slowest : 30), 1, 60));
             run.Router = NewRouter(run);
-            lock (Sync) _run = run;
+            lock (Sync)
+            {
+                if (stops != _stops) throw new OperationCanceledException("Stopped while connecting.");
+                _run = run;
+            }
             SetStatus(OutputStatus.Connected, run.Playing);
             var period = TimeSpan.FromSeconds(1 / run.Fps);
             var timer = _time.CreateTimer(_ => run.Tick.Set(), null, period, period);
@@ -119,7 +135,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
 
     /// <summary>Plays the timeline at the clock's position minus <see cref="LatencySeconds"/>.</summary>
     /// <param name="music">Analysis of the music the clock belongs to, for music-bound effects.</param>
-    public void Play(Timeline timeline, IPlaybackClock clock, MusicAnalysis? music = null) => Set(ref _base, run =>
+    public void Play(Timeline timeline, IPlaybackClock clock, MusicAnalysis? music = null) => Set(preview: false, run =>
     {
         var renderer = run.Renderer();
         if (music != null) renderer.MusicAt = music.At;
@@ -127,11 +143,11 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         {
             renderer.RenderTimeline(timeline, t, music?.At(t) ?? MusicFrame.Silent, frame);
             return true;
-        }, () => clock.PositionSeconds - LatencySeconds);
+        }, () => Math.Max(0, clock.PositionSeconds - LatencySeconds)); // before the music starts: its first frame
     });
 
     /// <summary>Plays the scene from its start until something else is played.</summary>
-    public void Play(Scene scene) => Set(ref _base, run =>
+    public void Play(Scene scene) => Set(preview: false, run =>
     {
         var renderer = run.Renderer();
         return new Source((t, frame) =>
@@ -141,7 +157,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         });
     });
 
-    public void Play(TestPattern pattern) => Set(ref _base, _ => new Source((t, frame) =>
+    public void Play(TestPattern pattern) => Set(preview: false, _ => new Source((t, frame) =>
     {
         for (int i = 0; i < frame.Length; i++)
             frame[i] = pattern switch
@@ -155,7 +171,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
 
     /// <summary>Plays frames made by the caller (e.g. scan patterns).</summary>
     /// <param name="frameAt">Gets the seconds since this call and returns one color per LED of the installation.</param>
-    public void PlayFrames(Func<double, ReadOnlyMemory<Rgb>> frameAt) => Set(ref _base, _ => new Source((t, frame) =>
+    public void PlayFrames(Func<double, ReadOnlyMemory<Rgb>> frameAt) => Set(preview: false, _ => new Source((t, frame) =>
     {
         frameAt(t).Span.CopyTo(frame);
         return true;
@@ -175,7 +191,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     public void Preview(GroupDefinition group, bool loop) =>
         Preview(group.Length, loop, renderer => (t, frame) => renderer.RenderTimeline(group.Content, t, MusicFrame.Silent, frame));
 
-    private void Preview(double seconds, bool loop, Func<ShowRenderer, Action<double, Rgb[]>> make) => Set(ref _preview, run =>
+    private void Preview(double seconds, bool loop, Func<ShowRenderer, Action<double, Rgb[]>> make) => Set(preview: true, run =>
     {
         var render = make(run.Renderer());
         return new Source((t, frame) =>
@@ -196,19 +212,31 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     }
 
     /// <summary>Ignored while the engine is not running, so a late click never throws.</summary>
-    private void Set(ref Source? slot, Func<Run, Source> make)
-    {
-        lock (Sync)
-            if (_run is { } run)
-                slot = make(run);
-    }
-
-    /// <summary>Stops rendering and switches the devices off; returns when that is done. Never throws: if a device
-    /// could not be switched off, <see cref="StatusText"/> says so.</summary>
-    public async Task StopAsync()
+    private void Set(bool preview, Func<Run, Source> make)
     {
         Run? run;
         lock (Sync) run = _run;
+        if (run == null) return;
+        var source = make(run); // outside the lock: building a renderer must not hold up the frame being rendered
+        lock (Sync)
+        {
+            if (_run != run) return; // stopped meanwhile
+            if (preview) _preview = source;
+            else _base = source;
+        }
+    }
+
+    /// <summary>Stops rendering and switches the devices off; returns when that is done. Never throws: if a device
+    /// could not be switched off, <see cref="StatusText"/> says so. A <see cref="StartAsync"/> that is still
+    /// connecting gives up instead of starting afterwards.</summary>
+    public async Task StopAsync()
+    {
+        Run? run;
+        lock (Sync)
+        {
+            _stops++;
+            run = _run;
+        }
         if (run == null) return;
         run.Stop.Cancel();
         await run.Done.Task;
@@ -246,11 +274,12 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
                 }
                 played = true;
                 _ = run.Router?.SendAsync(frame); // returns once queued; failures come through the router's Error
-                if (FrameRendered is { } handlers)
-                {
-                    var copy = frame.ToArray();
-                    _post(() => handlers(copy));
-                }
+                // Only one post is under way at a time; it delivers whatever frame is the newest when it runs.
+                if (FrameRendered != null && Interlocked.Exchange(ref _pendingFrame, frame.ToArray()) == null)
+                    _post(() =>
+                    {
+                        if (Interlocked.Exchange(ref _pendingFrame, null) is { } newest) FrameRendered?.Invoke(newest);
+                    });
             }
         }
 
@@ -266,6 +295,14 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         {
             end = $"The lights could not be switched off: {e.Message}";
         }
+        // Devices that were being reconnected are in no router, but may be lit: one try each, whatever comes of it.
+        string[] failed;
+        lock (Sync) failed = [.. run.Failed];
+        try
+        {
+            Task.WaitAll([.. failed.Select(id => TurnOffAsync(id))]);
+        }
+        catch (Exception) { /* TurnOffAsync does not throw; a device that throws synchronously might */ }
         lock (Sync)
         {
             _run = null;
@@ -273,6 +310,17 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         }
         SetStatus(OutputStatus.Stopped, end);
         run.Done.SetResult();
+    }
+
+    private async Task TurnOffAsync(string id)
+    {
+        try
+        {
+            if (session.Find(id) is not { } device) return;
+            using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
+            await device.SetOffAsync(timeout.Token).WaitAsync(DeviceOutput.StopGrace, _time); // also for a device that ignores the token
+        }
+        catch (Exception) { /* it does not answer: nothing more to do for it */ }
     }
 
     /// <summary>Renders what plays now; false if nothing does. Called under <see cref="Sync"/>.</summary>
@@ -364,7 +412,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
 
     private void SetStatus(OutputStatus status, string text)
     {
-        lock (Sync) (Status, StatusText) = (status, text);
+        _state = new OutputState(status, text);
         _post(() => StatusChanged?.Invoke());
     }
 

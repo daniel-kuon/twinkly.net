@@ -185,6 +185,86 @@ public sealed class OutputEngineTests
     }
 
     [Fact]
+    public async Task Stopping_while_a_device_is_being_reconnected_switches_that_device_off_too()
+    {
+        var bad = new Flaky(new VirtualDevice("bad", Leds));
+        _net["bad"] = bad;
+        await Start();
+        _engine.Play(TestPattern.Chase);
+        await Step();
+        await Until(() => bad.Inner.SentFrames.Count > 0, "the device to be lit");
+        bad.Down = true;
+        await StepUntil(() => _engine.Status == OutputStatus.Reconnecting, "reconnecting");
+        bad.Down = false; // answers again, but the next try to connect is still some time off
+        Assert.False(bad.Inner.IsOff);
+
+        await _engine.StopAsync();
+
+        Assert.True(bad.Inner.IsOff);
+        Assert.True(_device.IsOff);
+        Assert.Equal(new OutputState(OutputStatus.Stopped, "Stopped. The lights are off."), _engine.State);
+    }
+
+    [Fact]
+    public async Task A_stop_while_the_devices_are_being_connected_keeps_the_engine_from_starting()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new Flaky(new VirtualDevice("slow", Leds)) { ConnectGate = gate.Task };
+        _net["slow"] = slow;
+        var start = Start();
+        await Until(() => slow.Connects > 0, "the connect to begin");
+
+        await _engine.StopAsync(); // e.g. the window closes
+        gate.SetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        Assert.False(_engine.IsRunning);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(0, Rendered);
+        Assert.Empty(slow.Inner.SentFrames);
+    }
+
+    [Fact]
+    public async Task A_timeline_shows_its_first_frame_while_the_latency_puts_it_before_the_start()
+    {
+        await Start();
+        _engine.LatencySeconds = 0.5;
+        _engine.Play(TwoColors(Red, Green, 1), new Clock { PositionSeconds = 0.25 });
+
+        await Step();
+
+        Assert.Equal(Red, Last); // rendered at 0, not at -0.25 where nothing plays
+        await _engine.StopAsync();
+    }
+
+    [Fact]
+    public async Task Frames_rendered_while_the_ui_is_busy_are_skipped_and_the_newest_is_delivered()
+    {
+        var posts = new List<Action>();
+        var delivered = new List<Rgb[]>();
+        var engine = new OutputEngine(new DeviceSession((_, address) => _net[address], _time), _time, a => { lock (posts) posts.Add(a); });
+        engine.FrameRendered += delivered.Add;
+        await engine.StartAsync(Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "dev", Leds, ColorFormat.Rgb)]),
+            new Show(), Fps, TestContext.Current.CancellationToken);
+        var clock = new Clock();
+        engine.Play(TwoColors(Red, Green, 1), clock);
+
+        int sent = Sent;
+        _time.Advance(TimeSpan.FromSeconds(1 / Fps));
+        await Until(() => Sent > sent, "the red frame");
+        clock.PositionSeconds = 1;
+        sent = Sent;
+        _time.Advance(TimeSpan.FromSeconds(1 / Fps));
+        await Until(() => Sent > sent, "the green frame");
+        await engine.StopAsync();
+
+        Action[] pending;
+        lock (posts) pending = [.. posts];
+        foreach (var action in pending) action();
+        Assert.Equal(Green, Assert.Single(delivered)[0]);
+    }
+
+    [Fact]
     public async Task Disposing_switches_the_devices_off_and_nothing_is_sent_afterwards()
     {
         await Start();
@@ -265,6 +345,8 @@ public sealed class OutputEngineTests
     {
         public volatile bool Down;
         public int Connects;
+        /// <summary>Connecting does not return before this completes.</summary>
+        public Task ConnectGate = Task.CompletedTask;
         public VirtualDevice Inner => inner;
         public string Id => inner.Id;
         public string Name => inner.Name;
@@ -273,10 +355,11 @@ public sealed class OutputEngineTests
         public DeviceCapabilities Capabilities => inner.Capabilities;
 
         private Task Try(Func<Task> call) => Down ? Task.FromException(new IOException("no answer")) : call();
-        public Task ConnectAsync(CancellationToken ct = default)
+        public async Task ConnectAsync(CancellationToken ct = default)
         {
             Interlocked.Increment(ref Connects);
-            return Try(() => inner.ConnectAsync(ct));
+            await ConnectGate;
+            await Try(() => inner.ConnectAsync(ct));
         }
         public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Try(() => inner.SendFrameAsync(frame, ct));
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
