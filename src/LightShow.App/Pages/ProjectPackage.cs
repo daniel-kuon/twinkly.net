@@ -273,8 +273,24 @@ public static class ProjectPackage
         name.Trim('.', ' ').Length > 0 && name.IndexOfAny(['/', '\\', ':']) < 0 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 
     /// <summary>A path on another computer (<c>\\host\share\…</c>, <c>//host/…</c>). Opening one makes Windows log in
-    /// there with the user's account, so paths that were not picked by the user just now must not be opened.</summary>
-    public static bool IsNetworkPath(string path) => path.Length > 1 && path[0] is '\\' or '/' && path[1] is '\\' or '/';
+    /// there with the user's account, so paths that were not picked by the user just now must not be opened. Also the
+    /// other spellings Windows takes for one: device paths (<c>\\?\UNC\host\…</c>, <c>\\.\…</c>, <c>\??\UNC\…</c>),
+    /// a <c>file://host/…</c> address, and whatever the system itself makes a share path of.</summary>
+    public static bool IsNetworkPath(string path)
+    {
+        static bool Slash(char c) => c is '\\' or '/';
+        if (path.Length > 1 && Slash(path[0]) && Slash(path[1])) return true; // \\host, //host, \\?\, \\.\
+        if (path.Length > 3 && Slash(path[0]) && path[1] == '?' && path[2] == '?' && Slash(path[3])) return true; // \??\ (NT object path)
+        try
+        {
+            string full = Path.GetFullPath(path);
+            return (full.Length > 1 && Slash(full[0]) && Slash(full[1])) || (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsUnc);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or System.Security.SecurityException)
+        {
+            return false; // no path at all: opening it fails by itself
+        }
+    }
 
     /// <summary>The file name of a path written on any platform.</summary>
     private static string FileNameOf(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];

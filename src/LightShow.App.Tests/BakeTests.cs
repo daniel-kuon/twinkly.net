@@ -361,6 +361,24 @@ public sealed class BakeTests : IDisposable
     }
 
     [Theory]
+    [InlineData(@"\\192.0.2.1\share\song.mp3", true)]
+    [InlineData("//192.0.2.1/share/song.mp3", true)]
+    [InlineData(@"\\?\UNC\192.0.2.1\share\song.mp3", true)] // the device-path spellings of the same share
+    [InlineData(@"\\.\UNC\192.0.2.1\share\song.mp3", true)]
+    [InlineData(@"\??\UNC\192.0.2.1\share\song.mp3", true)]
+    [InlineData(@"/??/UNC/192.0.2.1/share/song.mp3", true)]
+    [InlineData(@"\/192.0.2.1\share\song.mp3", true)]
+    [InlineData("file://192.0.2.1/share/song.mp3", true)]
+    [InlineData(@"C:\Users\someone\secret.mp3", false)]
+    [InlineData("/etc/passwd", false)]
+    [InlineData("song.mp3", false)]
+    [InlineData(@"music\song.mp3", false)]
+    [InlineData("", false)]
+    [InlineData("a\0b", false)]
+    public void Every_spelling_of_a_path_on_another_computer_counts_as_a_network_path(string path, bool network) =>
+        Assert.Equal(network, ProjectPackage.IsNetworkPath(path));
+
+    [Theory]
     [InlineData(@"\\192.0.2.1\share\song.mp3")]
     [InlineData("//192.0.2.1/share/song.mp3")]
     [InlineData(@"C:\Users\someone\secret.mp3")]
