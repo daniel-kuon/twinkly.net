@@ -109,3 +109,35 @@
 - [ ] Implement; tests pass; build 0 warnings.
 - [ ] Update USER-GUIDE (click preview, tilt wheel).
 - [ ] Commit `feat(app): preview an effect on the lights from the list; tilt wheel moves the playhead`.
+
+### Task 6: App — palette previews, color swatches, slider values and wheel, undo/redo on the Effects screen
+
+User request (round 6b, screenshot of the Palette dropdown): "Add color previews for palettes (and possibly other
+places where it can be used). Enable undo and redo. For all sliders application wide show the numeric value and let
+me use either mouse wheel to change the value."
+
+**Files:** find them — every `.axaml` with a `Slider` (grep), the palette `ComboBox` in the layer/clip editor and the
+track/scene editors, `EffectEditorParts.cs`, `EffectTestViewModel.cs`, `EffectTestView.axaml`, `ShowDocument` and the
+Timeline undo code in `TimelineViewModel.cs`; tests in `src/LightShow.App.Tests`.
+
+**Requirements:**
+- Palette dropdowns (everywhere a palette is chosen): each item and the closed box show a gradient swatch of the
+  palette's stops (show palettes included, not only built-ins) left of the name.
+- Colors entered as R/G/B (ColorEffect color, each Balls ball color, anywhere else R/G/B fields exist): a swatch of
+  the current color beside the fields, updating live.
+- Every slider in the app shows its current value as a number beside it (an editable number box where the value is
+  editable, using the same display unit/rounding as now), and the mouse wheel over a slider changes its value: vertical
+  wheel and tilt wheel both; one notch = the slider's SmallChange if set, else 1/100 of its range; clamp to range; the
+  event is handled so the page does not scroll. Implement once (a reusable control or a class handler registered at
+  startup), not per slider.
+- Undo/Redo on the Effects screen (buttons + Ctrl+Z / Ctrl+Y, focus in a text box keeps its own text undo, as on the
+  Timeline): covers scenes, layers (add, remove, reorder, enable, blend, opacity, priority, white light), effect
+  parameters (incl. keyframes, easing, formulas, balls), masks, groups and palettes. One slider drag or one wheel burst
+  = one step (coalesce changes of the same value within 0.5 s). Prefer one undo history for the open show shared by the
+  Effects and Timeline screens (the show is shared via ShowDocument); if the Timeline's undo is snapshot-based, move it
+  to ShowDocument so both screens use it. Opening/new show clears it. Max 50 steps like the Timeline.
+- Tests: palette swatch brush built from the palette's stops; wheel on a slider changes value by the step and clamps;
+  Effects-screen undo/redo of a param change, a layer add and a slider drag coalesced to one step; undo shared across
+  screens if implemented that way.
+- Update USER-GUIDE.
+- Commit `feat(app): palette and color previews, slider values and wheel, undo on the Effects screen`.
