@@ -59,7 +59,7 @@ dotnet run --project src/LightShow.App.Desktop -- --off <ip>
 | `--scan` | A wall (2D) scan of one device, saved as an installation that is just that device (reused if it exists). Defaults: 1.0 m, `400+`, 0.5, camera 0, exposure -8. `400+` = hold 400 ms for the two reference pictures, then take each picture as soon as the camera shows the change; a plain number holds that long for every picture. |
 | `--dump <folder>` | With `--scan`: saves every captured picture and the decoder statistics. |
 | `--decode` | Runs the decoder again on a dump folder (no lights, no camera), prints why LEDs were dropped, writes `decoded.csv`. |
-| `--fill-gaps` | Fills the gaps of a saved scan (see Scan → Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the old file is kept beside it as `<id>.json.before-gaps`. |
+| `--fill-gaps` | Fills the gaps of a saved scan (see Scan → Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the file as it was before the first such save is kept beside it as `<id>.json.before-gaps` (later passes do not replace it; delete it to start a new one). **Ctrl+C** ends the pass and switches the lights off. |
 | `--cameras` | Lists the cameras by index. One shown with 0 formats is busy or stuck. |
 | `--off` | Switches a device off, e.g. after a killed scan. |
 
@@ -230,6 +230,7 @@ Correct screen) looks for each of them again, one at a time:
 | not clear which light | Two lights of similar brightness showed (the LED and a reflection). |
 | on another LED's light | The light is where a measured LED already is, or two gaps showed as the same light. |
 | away from their neighbours | The light is far from the LED's string neighbours: a reflection of a hidden LED. |
+| sightings do not agree | Tree: the line of sight from this pass misses the one from an earlier pass by more than 5 cm, so one of them was another light. Only the new one is kept: run a pass from another side. |
 
 What is left stays red: run it again from another camera position, or place it by hand on the Correct screen
 (click to place). A pass takes about half a second per LED.
@@ -239,7 +240,10 @@ What is left stays red: run it again from another camera position, or place it b
   neighbours' distance); move the camera a good way around the tree and press **Fill gaps** again: an LED seen from
   two sides becomes green. Needs a 3D scan and the same camera, held the same way.
 - The camera is checked after every 10 LEDs. If it moved a little, those LEDs are measured again; if it moved far
-  the pass stops ("The camera moved…") and keeps what it had.
+  the pass stops ("The camera moved…") and keeps what it had. The same if the lights or the camera stop answering
+  in the middle of a pass.
+- The lights are switched off when a pass ends. If they do not answer, that is tried once more; if it fails again
+  the status ends with "The lights may still be on": switch them off with Devices → Identify or `--off`.
 - On the Scan screen the gaps go into the result that is showing (press **Save**); with no new result showing they
   go into the saved scan, which is saved at once. Not in demo mode.
 - Saving a later scan (also one with just a stop added) computes all positions from the stops again: gaps filled
@@ -276,8 +280,14 @@ Status colors (the same as on the Scan screen): **green** measured, **orange** u
      **Tree**: the first click is only noted. Move the camera to another side, **Find camera** again, select the LED
      and click it again: it is placed where the two lines of sight cross. Or press **Place roughly at the
      neighbours' distance** after one click: orange (uncertain).
+     The clicks must agree: if the two lines of sight miss each other by more than 5 cm (one click was on another
+     light or a reflection), nothing is placed, the status says "The clicks do not agree" and the earlier click is
+     forgotten: click the LED again from another side. An LED that is placed but ends up far from its neighbours
+     on the string stays selected with a warning: check it, **Undo** takes it back.
   4. **Stop** closes the picture and frees the camera.
 - Keep the camera still between **Find camera** and the clicks; after moving it, press **Find camera** again.
+  While the camera is being found, and if that fails, the picture is closed: no click is placed by where the
+  camera stood before. **Fill gaps** also ends click to place; press **Find camera** again afterwards.
 - The camera is the one picked under **Automatic check** (the list appears after the first use); the picture is
   kept dark (exposure -8) so that the lights stand out.
 
@@ -331,6 +341,11 @@ and masks. The open show is shared with the Timeline screen.
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
 - **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
   `t` (seconds), `bass mid treble level beat`. A broken formula is shown in red and renders as 0.
+  Functions: `sin cos tan abs min max pow sqrt floor frac clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x)
+  smoothstep(e0,e1,x)`, and `atan2(y,x)` (the angle of the point (x, y), −π..π) and `hypot(x,y)` (its distance
+  from 0). `r` and `a` are measured around the vertical axis, which suits a tree; on a flat wall build your own
+  from the wall's middle: `hypot(x-0.5, y-0.5)` is the distance from it (rings: `frac(hypot(x-0.5, y-0.5)*4 - t)`)
+  and `atan2(y-0.5, x-0.5)` the angle around it (a spiral: `frac(atan2(y-0.5, x-0.5)/(2*pi) + hypot(x-0.5, y-0.5)*3 - t)`).
   The optional **Base** formula (the box above the three channels) is worked out first for every LED; the channels
   read its value as `b`. That gives all channels the same pattern (`b`, `b`, `b`) or a shifted one
   (`b`, `frac(b + 0.33)`, `frac(b + 0.66)`) without writing it three times. Without a base, `b` is 0.
@@ -387,7 +402,8 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
   **Remove clips**, **Add track**, **Remove track**.
 - **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to
   beats like clips do). While **Loop selection** is ticked, **Play** repeats only that stretch, on the lights, in
-  the 3D view and in the music. A right click without dragging, or **Esc**, clears it. The selection is not part
+  the 3D view and in the music. A right click without dragging, or **Esc** (not while typing in a text box), clears it.
+  If the music cannot start again at the loop's start (the sound device went away), the loop stops and says why. The selection is not part
   of the show: it is not saved and not undone.
 - **Snap to beats**: clip starts and ends go to the nearest beat. Without music nothing snaps.
 - Right panel: the **track** carries blend, priority, opacity, white light and masks for all its clips; the **clip** has start,
@@ -426,6 +442,8 @@ A group cannot contain itself, and clips inside a group are kept within its leng
   your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
   Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the
   app says it was not found. Copy-protected files (old iTunes purchases, .m4p) cannot be read.
+  A file is read up to **3 hours or 2 GB of decoded sound**; a longer one is refused as "too long" (on Linux a
+  file over 3 hours is cut there): cut it shorter first.
 - **Volume** (0–100 %): how loud the music plays, here, on the Timeline screen and for the calibration beeps. It
   is remembered and changes only what you hear: analysis, beats and what the lights do stay the same.
 - **Lights**: pick an installation and a show (and, if the show has several, which timeline; the first one unless
@@ -440,7 +458,8 @@ Sound reaches your ears later than the player thinks (Bluetooth: a lot). Calibra
 1. Pick the installation under **Lights**. **Start calibration**.
 2. The speakers play a high and a low beep in turn, half a second apart; the lights go on with the high beep and off
    with the low one.
-3. Move the slider (−500..500 ms) until on/off and the beeps agree. Positive = lights later.
+3. Move the slider (−500..500 ms) until on/off and the beeps agree. Positive = lights later. No beeps? The
+   status says so when the music **Volume** is at 0 %.
 4. **Save for this output**.
 
 The value is kept per audio output and switches by itself when the output changes. An output that was never
