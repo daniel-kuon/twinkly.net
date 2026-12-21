@@ -32,9 +32,9 @@
           <ComboBoxItem Content="Wall (2D, one picture)" />
         </ComboBox>
         <TextBlock Text="Height of the lit tree (m)" IsVisible="{Binding IsTree}" />
-        <TextBox Text="{Binding TreeHeight}" IsVisible="{Binding IsTree}" IsEnabled="{Binding !IsBusy}" />
+        <TextBox Text="{Binding TreeHeight, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" IsVisible="{Binding IsTree}" IsEnabled="{Binding !IsBusy}" />
         <TextBlock Text="Width of the lit area (m)" IsVisible="{Binding !IsTree}" />
-        <TextBox Text="{Binding WallWidth}" IsVisible="{Binding !IsTree}" IsEnabled="{Binding !IsBusy}" />
+        <TextBox Text="{Binding WallWidth, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" IsVisible="{Binding !IsTree}" IsEnabled="{Binding !IsBusy}" />
 
         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
           <Button Content="Capture stop" Command="{Binding AddStopCommand}" Classes="accent" />
@@ -76,7 +76,7 @@
         </DockPanel>
 
         <TextBlock Text="Hold per pattern (ms)" Margin="0,12,0,0" />
-        <TextBox Text="{Binding HoldMs}" />
+        <TextBox Text="{Binding HoldMs, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
         <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
         <TextBlock Text="Pattern brightness" />
         <DockPanel>

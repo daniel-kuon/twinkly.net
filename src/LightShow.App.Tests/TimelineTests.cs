@@ -1202,6 +1202,19 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public async Task Dragging_a_handle_pauses_playback()
+    {
+        Ripples(0);
+        _vm.Length = 3;
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, new Vector3(0.25f, 1, 0.5f), true, false));
+        Assert.False(_vm.IsPlaying); // else the ring would run away from the pointer with the playhead
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, new Vector3(0.25f, 1, 0.5f), false, true));
+        Assert.False(_vm.IsPlaying);
+    }
+
+    [Fact]
     public void Handles_are_not_handed_out_again_while_they_stay_where_they_are()
     {
         Ripples(2);

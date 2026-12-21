@@ -76,8 +76,12 @@ public sealed class NumberText(string format) : IValueConverter
         string? text = value as string;
         if (!double.TryParse(text, NumberStyles.Float, culture, out double number)
             && !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number))
-            return new BindingNotification(new FormatException("Enter a number."), BindingErrorType.DataValidationError);
+            return NoNumber();
+        // NaN, infinity, and what no float holds (1e40): stored, a show could not be saved or captured for undo any more.
+        if (!float.IsFinite((float)number)) return NoNumber();
         var type = Nullable.GetUnderlyingType(targetType) ?? targetType;
         return type == typeof(int) ? (object)(int)Math.Round(number) : number;
+
+        static BindingNotification NoNumber() => new(new FormatException("Enter a number."), BindingErrorType.DataValidationError);
     }
 }

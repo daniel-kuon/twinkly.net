@@ -367,4 +367,90 @@ public sealed class UndoAndPreviewTests : IDisposable
         Assert.True(_vm.CanRedo); // a new step would have dropped what can be made again
         Assert.False(_doc.IsDirty);
     }
+
+    // ----- final review fixes -----
+
+    [AvaloniaFact]
+    public void Key_and_music_range_boxes_read_a_point_as_the_decimal_point_in_German()
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            Add("ripples");
+            var x = _vm.Params.First(p => p.Name == "x");
+            x.Kind = ParamKind.Keyframes;
+            var window = new Window { Width = 500, Height = 300, Content = new ParamEditorView { DataContext = x } };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            TextBox[] Boxes() => [.. Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<TextBox>().Where(c => c.IsEffectivelyVisible)];
+            void Type(TextBox box, string text)
+            {
+                box.Focus();
+                box.Text = text;
+                window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            var boxes = Boxes();
+            Assert.Equal(2, boxes.Length); // time and value of the one key
+            Type(boxes[0], "1.5");
+            Type(boxes[1], "0.5");
+            Assert.Equal((1.5, 0.5), (x.Keys[0].Time, x.Keys[0].Value)); // not 15 and 5
+            Assert.Equal("0,5", boxes[1].Text);
+            Type(boxes[1], "0,25"); // the comma still works
+            Assert.Equal(0.25, x.Keys[0].Value);
+
+            x.Kind = ParamKind.Music;
+            Dispatcher.UIThread.RunJobs();
+            boxes = Boxes();
+            Assert.Equal(2, boxes.Length);
+            Type(boxes[0], "0.25");
+            Type(boxes[1], "0.75");
+            Assert.Equal((0.25, 0.75), (x.MusicMin, x.MusicMax));
+            window.Close();
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
+
+    [Fact]
+    public void Add_ball_works_on_a_balls_effect_without_balls()
+    {
+        var layer = Add("balls");
+        var balls = (Balls)layer.Layer.Content;
+        balls.RemoveBall(1); // as a show from elsewhere may be: "Colors":[]
+        Assert.Empty(balls.Colors);
+        Assert.True(layer.AddBallCommand.CanExecute(null));
+        layer.AddBallCommand.Execute(null);
+        Assert.Single(balls.Colors);
+        Assert.Single(layer.Balls);
+    }
+
+    [Fact]
+    public void A_number_that_is_not_finite_is_not_taken()
+    {
+        foreach (string text in new[] { "NaN", "Infinity", "-Infinity", "1e40", "1e400" }) // 1e40 is a number, but none a parameter can hold
+            Assert.IsType<BindingNotification>(NumberText.Five.ConvertBack(text, typeof(double), null, CultureInfo.InvariantCulture));
+        Assert.IsType<BindingNotification>(NumberText.Whole.ConvertBack("1e40", typeof(int), null, CultureInfo.InvariantCulture));
+
+        // And should one get to a parameter anyway, the show keeps what it had: undo and Save go on working.
+        Add("solid");
+        Brightness.Value = 0.5;
+        foreach (double bad in new[] { double.NaN, double.PositiveInfinity, 1e40 })
+        {
+            Brightness.Value = bad;
+            Assert.Equal(0.5f, Stored);
+        }
+        Brightness.Kind = ParamKind.Music;
+        var music = _vm.SelectedLayer!.Layer.Content.Params["brightness"];
+        Brightness.MusicMax = double.PositiveInfinity;
+        Brightness.MusicMin = double.NaN;
+        Assert.Equal(music, _vm.SelectedLayer.Layer.Content.Params["brightness"]);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Add("chase"); // captures the show for undo
+        _vm.ShowName = "Finite";
+        _vm.SaveShowCommand.Execute(null);
+        Assert.False(_doc.IsDirty);
+    }
 }

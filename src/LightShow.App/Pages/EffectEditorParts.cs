@@ -344,13 +344,16 @@ public sealed partial class ParamViewModel : ObservableObject
         if (MusicMax < Floor) MusicMax = Floor;
         var formula = Kind == ParamKind.Formula ? new ExpressionParam(Formula ?? "") : null;
         FormulaError = formula?.Error;
-        _store(Kind switch
+        ParamValue param = Kind switch
         {
             ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value), k.Easing))]),
             ParamKind.Music => new MusicParam(Input, _fromDisplay(MusicMin), _fromDisplay(MusicMax)),
             ParamKind.Formula => formula!,
             _ => new ConstantParam(_exact ?? _fromDisplay(Value)),
-        });
+        };
+        // Not a number a show can hold: saving it and capturing it for undo would fail from then on. The show keeps what it had.
+        if (param is ConstantParam { Value: var c } && !float.IsFinite(c) || param is MusicParam m && !(float.IsFinite(m.Min) && float.IsFinite(m.Max))) return;
+        _store(param);
     }
 }
 
@@ -788,7 +791,7 @@ public sealed partial class LayerViewModel : ObservableObject
     private void AddBall()
     {
         var balls = (Balls)Layer.Content;
-        _ctx.Edit(() => balls.AddBall(BallColors[(balls.Colors.Count - 1) % BallColors.Length]));
+        _ctx.Edit(() => balls.AddBall(BallColors[Math.Max(0, balls.Colors.Count - 1) % BallColors.Length]));
         BuildParams();
         _ctx.ParamsChanged?.Invoke();
     }

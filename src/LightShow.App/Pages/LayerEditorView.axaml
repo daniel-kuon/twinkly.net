@@ -178,7 +178,7 @@
                   <DataTemplate x:DataType="p:NumberField">
                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
                       <TextBlock Text="{Binding Label}" Width="90" VerticalAlignment="Center" />
-                      <TextBox Text="{Binding Value}" Width="90" />
+                      <TextBox Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="90" />
                       <TextBlock Text="{Binding Unit}" VerticalAlignment="Center" />
                     </StackPanel>
                   </DataTemplate>

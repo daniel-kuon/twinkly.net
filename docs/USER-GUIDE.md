@@ -15,10 +15,14 @@ Rules that hold everywhere:
 - Errors do not pop up; they appear in the status line at the bottom of the screen or in red/orange at the top.
 - Every slider shows its value as a number beside it; type there for an exact value and press Enter or click
   elsewhere. A number outside the slider's range is brought back into it (an effect parameter's box takes any value
-  and its slider grows). A point always works as the decimal point. The mouse wheel over a slider changes it
+  and its slider grows). The mouse wheel over a slider changes it
   instead of scrolling the page: up (or the tilt wheel to the right) raises it, down (or left) lowers it, one
   notch a hundredth of the slider's range, or one step on sliders that move in steps (frames per second, exposure).
   At the end of the slider the wheel scrolls the page again.
+- Number boxes (beside sliders, keyframe times and values, the music range, mask numbers, clip start, length and
+  fades, show length, frames per second, scan sizes) take what you typed when you press Enter or click elsewhere.
+  A point always works as the decimal point, and so does your language's comma. Text that is no number (also
+  `NaN`, `Infinity` or a number too large to store) is not taken: the value stays as it was.
 
 ## 1. Build and run
 
@@ -484,7 +488,8 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
   playhead (see Effects, Placing an effect on the view). Drag a ring to move it. A keyframed coordinate gets a key
   at the playhead (counted from the clip's start), or the key there is changed, so: move the playhead, drag, move
   the playhead, drag, and the effect travels between those places. With the playhead before or after the clip the
-  clip's start or end is set. One drag is one **Undo** step.
+  clip's start or end is set. One drag is one **Undo** step. Dragging a ring pauses playback (the ring would
+  otherwise run away with the playhead); press **Play** to go on.
 - **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
   layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
 - **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups, and what was changed on

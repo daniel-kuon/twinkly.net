@@ -384,6 +384,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (drag.Start)
         {
             _document.EndStep(); // a step of its own, not one with the slider moved before
+            if (IsPlaying) Pause(); // else the ring follows the playhead away from the pointer
             _handleTime = ClipTime;
         }
         if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat) && drag.Start) Status = PositionHandles.Refused; // once per drag

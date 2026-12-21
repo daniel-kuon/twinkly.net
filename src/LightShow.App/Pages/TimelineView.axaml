@@ -59,7 +59,7 @@
           </DockPanel>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="Length" VerticalAlignment="Center" />
-            <TextBox Text="{Binding Length}" Width="80" />
+            <TextBox Text="{Binding Length, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="80" />
             <TextBlock Text="s" VerticalAlignment="Center" />
           </StackPanel>
           <TextBlock Text="{Binding MusicName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -105,7 +105,7 @@
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="Frames per second" VerticalAlignment="Center" />
-            <TextBox Text="{Binding Fps}" Width="70" />
+            <TextBox Text="{Binding Fps, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="70" />
           </StackPanel>
         </StackPanel>
       </ScrollViewer>
@@ -162,13 +162,13 @@
             <TextBlock Classes="h" Text="Clip (seconds)" />
             <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto">
               <TextBlock Text="Start" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Column="1" Text="{Binding SelectedClip.Start}" Margin="0,0,12,6" />
+              <TextBox Grid.Column="1" Text="{Binding SelectedClip.Start, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Margin="0,0,12,6" />
               <TextBlock Grid.Column="2" Text="Length" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Column="3" Text="{Binding SelectedClip.Duration}" Margin="0,0,0,6" />
+              <TextBox Grid.Column="3" Text="{Binding SelectedClip.Duration, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Margin="0,0,0,6" />
               <TextBlock Grid.Row="1" Text="Fade in" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding SelectedClip.FadeIn}" Margin="0,0,12,0" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding SelectedClip.FadeIn, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Margin="0,0,12,0" />
               <TextBlock Grid.Row="1" Grid.Column="2" Text="Fade out" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding SelectedClip.FadeOut}" />
+              <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding SelectedClip.FadeOut, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
             </Grid>
             <TextBlock Classes="hint" Text="Keyframe times of a parameter count from the clip's start." />
           </StackPanel>

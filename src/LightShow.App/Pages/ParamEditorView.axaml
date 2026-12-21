@@ -23,9 +23,9 @@
           <DataTemplate x:DataType="p:KeyframeViewModel">
             <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
               <TextBlock Text="at" VerticalAlignment="Center" />
-              <TextBox Text="{Binding Time}" Width="70" />
+              <TextBox Text="{Binding Time, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="70" />
               <TextBlock Text="s:" VerticalAlignment="Center" />
-              <TextBox Text="{Binding Value}" Width="90" />
+              <TextBox Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="90" />
               <ComboBox ItemsSource="{x:Static p:KeyframeViewModel.Easings}" SelectedItem="{Binding Easing}" Width="120"
                         ToolTip.Tip="How the value gets from this key to the next one. Hard cut stays, then jumps.">
                 <ComboBox.ItemTemplate>
@@ -45,9 +45,9 @@
     </StackPanel>
     <StackPanel IsVisible="{Binding IsMusic}" Orientation="Horizontal" Spacing="6">
       <ComboBox ItemsSource="{Binding Inputs}" SelectedItem="{Binding Input}" Width="110" />
-      <TextBox Text="{Binding MusicMin}" Width="70" />
+      <TextBox Text="{Binding MusicMin, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="70" />
       <TextBlock Text="to" VerticalAlignment="Center" />
-      <TextBox Text="{Binding MusicMax}" Width="70" />
+      <TextBox Text="{Binding MusicMax, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="70" />
     </StackPanel>
     <StackPanel IsVisible="{Binding IsFormula}" Spacing="2">
       <TextBox Text="{Binding Formula}" FontFamily="Consolas,monospace" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
