@@ -50,6 +50,8 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
         // song again leaves the old copy behind. Name the copy by content hash if that piles up.
         Directory.CreateDirectory(workspace.MusicFolder);
         string name = Path.GetFileName(file.Name);
+        // The name is the other app's word: one that is no plain file name ("", "..", "NUL.mp3") is not written.
+        if (!Workspace.IsFileName(name)) throw new InvalidOperationException($"'{file.Name}' cannot be used as a file name here. Rename the file and pick it again.");
         string copy = Path.Combine(workspace.MusicFolder, name);
         for (int n = 2; File.Exists(copy); n++)
             copy = Path.Combine(workspace.MusicFolder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");

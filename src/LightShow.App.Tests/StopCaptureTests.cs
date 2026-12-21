@@ -175,6 +175,52 @@ public sealed class StopCaptureTests
         Assert.Equal(Leds, stop.Observations.ById.Count);
     }
 
+    /// <summary>A camera that lags: it shows every frame the device was sent, in order, each for two pictures; one
+    /// frame (<paramref name="lost"/>) never reaches the lights at all.</summary>
+    private sealed class Lagging(VirtualDevice real, int lost) : ICameraSource
+    {
+        private readonly VirtualDevice _shown = new("dev", Leds);
+        private FakeCameraSource? _inner;
+        private int _next, _more;
+        public async Task<GrayImage> NextFrameAsync(CancellationToken ct = default)
+        {
+            _inner ??= new FakeCameraSource(_shown, FakeCameraSource.WallFrames(Leds, Codes), Codes);
+            if (_more > 0) _more--;
+            else if (_next < real.SentFrames.Count)
+            {
+                int k = _next++;
+                if (k != lost)
+                {
+                    await _shown.SendFrameAsync(real.SentFrames[k], ct);
+                    _more = 1;
+                }
+            }
+            return await _inner.NextFrameAsync(ct);
+        }
+        public IReadOnlyList<string> ListCameras() => ["Lagging"];
+        public Task StartAsync(int cameraIndex, CancellationToken ct = default) => Task.CompletedTask;
+        public Task StopAsync() => Task.CompletedTask;
+        public bool IsRunning => true;
+        public (int Min, int Max)? ExposureRange => null;
+        public bool SetExposure(int? value) => false;
+        public bool LockExposureAndWhiteBalance() => false;
+        public int Orientation => 0;
+        public event Action<GrayImage>? FrameArrived { add { } remove { } }
+    }
+
+    [Fact]
+    public async Task The_dark_before_a_pattern_is_sent_again_is_not_taken_for_the_pattern_by_a_camera_that_lags()
+    {
+        // The third pattern (the device's 5th frame) is lost. It is sent again by way of dark, and the camera still
+        // shows that dark when the pattern is already out.
+        var stop = await Capture(new Lagging(_device, lost: 4),
+            new StopCaptureService { Hold = TimeSpan.Zero, Warmup = TimeSpan.Zero, PassGains = [1], MaxHold = TimeSpan.FromMilliseconds(20) }, ct: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, stop.UnseenChanges);
+        Assert.Equal(Leds, stop.Observations.ById.Count);
+        Assert.All(stop.Observations.ById.Values, o => Assert.Equal(1, o.Quality)); // every code read without correction
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

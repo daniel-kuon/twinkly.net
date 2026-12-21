@@ -111,9 +111,12 @@ public sealed class StopCaptureService
                     if (!seen)
                     {
                         // Perhaps the frame got lost on the way: once more (by way of dark, the same frame is not sent twice).
+                        // The camera must show the dark first, and the pattern is then told from that: else the dark
+                        // itself, which differs from the last picture too, would be taken for the pattern.
                         await Show(_ => false);
+                        var (dark, _) = await AfterChange(camera, last!, lights, minChanged, ct);
                         await Show(on);
-                        (picture, seen) = await AfterChange(camera, last!, lights, minChanged, ct);
+                        (picture, seen) = await AfterChange(camera, dark, lights, minChanged, ct);
                         if (!seen) unseen++;
                     }
                 }

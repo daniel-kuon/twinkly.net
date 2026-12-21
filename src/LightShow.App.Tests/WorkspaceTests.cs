@@ -26,6 +26,19 @@ public sealed class WorkspaceTests : IDisposable
         Assert.Empty(s.AudioLatencyMs);
     }
 
+    [Theory]
+    [InlineData("CON"), InlineData("nul"), InlineData("COM1"), InlineData("LPT9.backup"), InlineData("Aux "), InlineData(".hidden"), InlineData(".."), InlineData(""), InlineData("a/b"), InlineData("a:b")]
+    public void Names_that_cannot_be_file_names_on_every_platform_are_refused(string name)
+    {
+        var ws = Workspace.Open(_root);
+        Assert.False(Workspace.IsFileName(name));
+        Assert.Throws<ArgumentException>(() => ws.SaveShow(name, new Show()));
+        Assert.Throws<ArgumentException>(() => ws.SaveInstallation(name, new Installation()));
+        Assert.True(Workspace.IsFileName("Console"));
+        Assert.True(Workspace.IsFileName("COM10"));
+        Assert.True(Workspace.IsFileName("Xmas 2026 v1.2"));
+    }
+
     [Fact]
     public void Registry_round_trips_through_devices_json()
     {

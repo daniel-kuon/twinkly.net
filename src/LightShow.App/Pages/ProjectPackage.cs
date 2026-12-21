@@ -4,14 +4,15 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-/// <summary>Moves a project between devices as one <c>.lightshow</c> file: a zip with <c>installations/&lt;id&gt;.json</c>,
+/// <summary>Moves a project between devices as one <c>.lightshow</c> file: a zip with <c>installations/&lt;id&gt;.json</c>
+/// (and <c>&lt;id&gt;.stops.json</c>, the camera stops of its scan, so more can be added where it arrives),
 /// <c>shows/&lt;name&gt;.show.json</c>, <c>music/&lt;hash&gt;.analysis.json</c> and, if wanted, the music files as
 /// <c>music/&lt;file&gt;</c>.</summary>
 public static class ProjectPackage
 {
     public const string Extension = ".lightshow";
     private const string Installations = "installations", Shows = "shows", Music = "music";
-    private const string Json = ".json", ShowSuffix = ".show.json", AnalysisSuffix = ".analysis.json";
+    private const string Json = ".json", ShowSuffix = ".show.json", AnalysisSuffix = ".analysis.json", StopsSuffix = ".stops", DraftSuffix = ".stops.draft";
     private const int MaxEntries = 2000;
     private static readonly string[] MusicExtensions = [".mp3", ".wav", ".ogg", ".flac"];
 
@@ -23,7 +24,11 @@ public static class ProjectPackage
     {
         using var zip = new ZipArchive(to, ZipArchiveMode.Create, leaveOpen: true);
         foreach (string id in installationIds)
+        {
             zip.CreateEntryFromFile(Path.Combine(ws.InstallationsFolder, id + Json), $"{Installations}/{id}{Json}");
+            string stops = Path.Combine(ws.InstallationsFolder, id + StopsSuffix + Json);
+            if (File.Exists(stops)) zip.CreateEntryFromFile(stops, $"{Installations}/{id}{StopsSuffix}{Json}");
+        }
         foreach (string name in showNames)
             zip.CreateEntryFromFile(Path.Combine(ws.ShowsFolder, name + ShowSuffix), $"{Shows}/{name}{ShowSuffix}");
         foreach (string file in Directory.EnumerateFiles(ws.MusicFolder))
@@ -51,8 +56,11 @@ public static class ProjectPackage
         try
         {
             if (from.CanSeek && from.Length > maxBytes) throw TooBig(maxBytes);
+            // A stream that cannot seek (Android's document picker) would be read into memory whole by ZipArchive,
+            // however big it is: it goes to a file first, up to the limit.
+            using var copy = from.CanSeek ? null : CopyToFile(from, temp, maxBytes);
             ZipArchive zip;
-            try { zip = new ZipArchive(from, ZipArchiveMode.Read, leaveOpen: true); }
+            try { zip = new ZipArchive(copy ?? from, ZipArchiveMode.Read, leaveOpen: true); }
             catch (InvalidDataException e) { throw new InvalidDataException($"This is not a LightShow package: {e.Message}", e); }
             using var closing = zip;
 
@@ -65,11 +73,13 @@ public static class ProjectPackage
             foreach (var entry in entries)
             {
                 string[] parts = entry.FullName.Split('/');
-                // The part before the suffix becomes a file name of its own (the id, the show's name).
+                // The part before the suffix becomes a file name of its own (the id, the show's name). An id never
+                // ends in ".stops" or ".stops.draft": "<id>.stops.json" is the stops of <id> (checked below), and
+                // a draft does not travel.
                 bool belongs = parts.Length == 2 && IsPlainFileName(parts[1]) && parts[0] switch
                 {
-                    Installations => Ends(parts[1], Json) && IsPlainFileName(parts[1][..^Json.Length]),
-                    Shows => Ends(parts[1], ShowSuffix) && IsPlainFileName(parts[1][..^ShowSuffix.Length]),
+                    Installations => IsInstallationFile(parts[1]),
+                    Shows => Ends(parts[1], ShowSuffix) && Workspace.IsFileName(parts[1][..^ShowSuffix.Length]),
                     Music => Ends(parts[1], AnalysisSuffix) || IsMusic(parts[1]),
                     _ => false,
                 };
@@ -98,10 +108,15 @@ public static class ProjectPackage
             // Everything is read (and so validated) by its store before the workspace is touched.
             var installations = new List<(string Id, Installation Inst, string Path)>();
             var shows = new List<(string Name, Show Show, string Path)>();
+            var stops = new Dictionary<string, SavedStops>(StringComparer.OrdinalIgnoreCase); // by installation id
             try
             {
                 foreach (var (folder, name, path) in files)
-                    if (folder == Installations) installations.Add((name[..^Json.Length], InstallationStore.Load(path), path));
+                    if (folder == Installations && StopsOf(name) is { } of)
+                        stops[of] = Workspace.ReadStops(path) is { Stops: not null, Angles: not null, Chain: not null } s && s.Version <= SavedStops.CurrentVersion && s.Stops.Count == s.Angles.Count
+                            ? s
+                            : throw new InvalidDataException($"The scan stops of installation '{of}' in the package are damaged or from a newer release.");
+                    else if (folder == Installations) installations.Add((name[..^Json.Length], InstallationStore.Load(path), path));
                     else if (folder == Shows) shows.Add((name[..^ShowSuffix.Length], ShowStore.Load(path), path));
                     else if (Ends(name, AnalysisSuffix)) MusicAnalysisStore.Load(path);
             }
@@ -109,6 +124,8 @@ public static class ProjectPackage
             {
                 throw new InvalidDataException($"{e.Message.Replace(temp + Path.DirectorySeparatorChar, "package file ")} Nothing was imported.", e);
             }
+            if (stops.Keys.FirstOrDefault(id => !installations.Exists(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase))) is { } orphan)
+                throw new InvalidDataException($"The package contains scan stops for an installation '{orphan}' that is not in it. Nothing was imported.");
 
             // From here on the workspace changes. Only new files are made (nothing is overwritten), so removing them
             // again puts it back exactly. The device list is one file, saved last: if that fails, it is unchanged.
@@ -149,6 +166,11 @@ public static class ProjectPackage
                     if (newId != id) inst.Name = Unique(inst.Name, n => InstallationChoice.Load(ws).Any(c => c.Name == n));
                     written.Add(Path.Combine(ws.InstallationsFolder, newId + Json));
                     ws.SaveInstallation(newId, inst);
+                    if (stops.TryGetValue(id, out var scan))
+                    {
+                        written.Add(Path.Combine(ws.InstallationsFolder, newId + StopsSuffix + Json));
+                        ws.SaveStops(newId, scan);
+                    }
                     report.Add(newId == id ? $"Installation '{inst.Name}'." : $"Installation '{inst.Name}' (another version of it is here already; both are kept).");
                     foreach (var device in inst.Devices.Where(d => registry.Find(d.Id) == null))
                     {
@@ -198,6 +220,40 @@ public static class ProjectPackage
         {
             try { if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>"&lt;id&gt;.json" or "&lt;id&gt;.stops.json" with an id the workspace takes.</summary>
+    private static bool IsInstallationFile(string name)
+    {
+        if (!Ends(name, Json)) return false;
+        string id = StopsOf(name) ?? name[..^Json.Length];
+        return Workspace.IsFileName(id) && !id.EndsWith(StopsSuffix, StringComparison.OrdinalIgnoreCase) && !id.EndsWith(DraftSuffix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The installation id if this file name is one's stops ("&lt;id&gt;.stops.json"), else null.</summary>
+    private static string? StopsOf(string name) =>
+        Ends(name, StopsSuffix + Json) ? name[..^(StopsSuffix.Length + Json.Length)] : null;
+
+    /// <summary>The stream's content as a file in <paramref name="folder"/> that is deleted when it is closed.</summary>
+    /// <exception cref="InvalidDataException">It is longer than <paramref name="maxBytes"/>.</exception>
+    private static FileStream CopyToFile(Stream from, string folder, long maxBytes)
+    {
+        Directory.CreateDirectory(folder);
+        var file = new FileStream(Path.Combine(folder, "package"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose);
+        try
+        {
+            var buffer = new byte[81920];
+            long total = 0;
+            for (int read; (read = from.Read(buffer)) > 0; file.Write(buffer, 0, read))
+                if ((total += read) > maxBytes) throw TooBig(maxBytes);
+            file.Position = 0;
+            return file;
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
         }
     }
 

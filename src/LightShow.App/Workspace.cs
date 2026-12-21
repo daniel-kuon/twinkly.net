@@ -67,9 +67,11 @@ public sealed class Workspace
     /// <summary>The camera stops the installation was scanned from, or null if none were saved or the file cannot be
     /// read (they only help a later scan; without them it starts again).</summary>
     /// <param name="draft">The stops captured since the last save (<c>&lt;id&gt;.stops.draft.json</c>) instead.</param>
-    public Pages.SavedStops? LoadStops(string id, bool draft = false)
+    public Pages.SavedStops? LoadStops(string id, bool draft = false) => ReadStops(StopsPath(id, draft));
+
+    /// <summary>The stops in this file, or null if it is not there or cannot be read.</summary>
+    public static Pages.SavedStops? ReadStops(string path)
     {
-        string path = StopsPath(id, draft);
         try { return File.Exists(path) ? JsonSerializer.Deserialize<Pages.SavedStops>(File.ReadAllText(path), StopsJson) : null; }
         catch (Exception e) when (e is JsonException or NotSupportedException or IOException or UnauthorizedAccessException) { return null; }
     }

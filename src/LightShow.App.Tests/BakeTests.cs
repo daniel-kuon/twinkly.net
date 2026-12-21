@@ -236,6 +236,35 @@ public sealed class BakeTests : IDisposable
     }
 
     [Fact]
+    public async Task The_open_show_is_baked_as_it_is_on_the_editing_screens_not_as_it_was_saved()
+    {
+        var inst = Installation("a");
+        _ws.SaveInstallation("inst", inst);
+        _ws.SaveShow("Xmas", new Show { Scenes = [RedScene] });
+        var document = new ShowDocument(_ws);
+        document.Open("Xmas");
+        document.Show.Scenes[0].Layers[0].Content = new Solid { Color = new Rgb(0, 0, 1) }; // edited, not saved
+        document.Touch();
+        var vm = new BakeViewModel(_ws, new AppSettings(), _service, document: document);
+        Assert.Contains("unsaved changes", vm.Status);
+        vm.To = 1;
+
+        await vm.BakeCommand.ExecuteAsync(null);
+
+        Assert.Contains("is stored and playing", vm.Status);
+        Assert.All(_net["a"].Uploaded!, frame => Assert.All(frame, c => Assert.Equal(new Rgb(0, 0, 1), c)));
+
+        // A show that was never saved can be baked too.
+        document.New();
+        document.Name = "Fresh";
+        document.Show.Scenes.Add(RedScene);
+        vm.Entered();
+        Assert.Contains("Fresh", vm.Shows);
+        vm.SelectedShow = "Fresh";
+        Assert.Equal(["Scene: Red"], vm.Sources.Select(s => s.Text));
+    }
+
+    [Fact]
     public async Task The_screen_says_what_room_the_devices_have_and_why_a_movie_does_not_fit()
     {
         var vm = ViewModel(Installation("a"));
@@ -463,6 +492,61 @@ public sealed class BakeTests : IDisposable
 
         Assert.Contains("does not belong in a LightShow package", e.Message);
         Assert.Equal(before, Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories));
+    }
+
+    /// <summary>A stream that can only be read forward, like the one Android's document picker hands out.</summary>
+    private sealed class ForwardOnly(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void A_package_carries_the_scan_stops_and_refuses_stops_that_are_drafts_orphans_or_damaged()
+    {
+        const string id = "inst";
+        var inst = Installation("a");
+        _ws.SaveInstallation(id, inst);
+        var stop = new LightShow.Scanning.StopObservations(640, 480, new Dictionary<int, LightShow.Scanning.Observation> { [0] = new(new(1, 2), 1) }, 0);
+        _ws.SaveStops(id, new SavedStops(ScanSolver.Chain(inst), [stop], [10]));
+        _ws.SaveStops(id, new SavedStops(ScanSolver.Chain(inst), [stop, stop], [10, 20]), draft: true); // stays at home
+
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        ProjectPackage.Import(other, new ForwardOnly(Export())); // also from a stream that cannot seek
+        Assert.Equal([id], other.InstallationIds());
+        Assert.Equal(ScanSolver.Chain(inst), other.LoadStops(id)!.Chain);
+        Assert.Single(other.LoadStops(id)!.Stops);
+        Assert.Null(other.LoadStops(id, draft: true));
+        Assert.Empty(Directory.GetDirectories(other.Root, ".import-*"));
+
+        string good = File.ReadAllText(Path.Combine(_ws.InstallationsFolder, id + ".json")), stops = File.ReadAllText(Path.Combine(_ws.InstallationsFolder, id + ".stops.json"));
+        var third = Workspace.Open(Path.Combine(_root, "third"));
+        foreach (var (name, content, says) in new[]
+                 {
+                     ("installations/x.stops.draft.json", stops, "does not belong"),
+                     ("installations/x.stops.stops.json", stops, "does not belong"),
+                     ("installations/NUL.json", good, "does not belong"),
+                     ("installations/y.stops.json", stops, "not in it"),
+                     ("installations/x.stops.json", "{\"Chain\":null}", "damaged"),
+                     ("installations/x.stops.json", "nonsense", "damaged"),
+                 })
+        {
+            var e = Assert.Throws<InvalidDataException>(() => ProjectPackage.Import(third, Zip(("installations/x.json", good), (name, content))));
+            Assert.Contains(says, e.Message);
+            Assert.Empty(third.InstallationIds());
+        }
+
+        var big = Assert.Throws<InvalidDataException>(() => ProjectPackage.Import(third, new ForwardOnly(Export()), maxBytes: 100));
+        Assert.Contains("bigger than", big.Message);
+        Assert.Empty(Directory.GetDirectories(third.Root, ".import-*"));
     }
 
     [Fact]

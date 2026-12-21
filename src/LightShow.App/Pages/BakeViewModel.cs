@@ -21,15 +21,19 @@ public sealed partial class BakeViewModel : PageViewModel
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly BakeService _service;
+    private readonly ShowDocument? _document;
     private CancellationTokenSource? _running;
     private Show? _show;
     private string? _source;
 
-    public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null) : base("Bake")
+    /// <param name="document">The show open on the Effects and Timeline screens: it is baked as it is there, unsaved
+    /// changes included, and can be chosen before it was ever saved.</param>
+    public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null, ShowDocument? document = null) : base("Bake")
     {
         _workspace = workspace;
         _settings = settings;
         _service = service;
+        _document = document;
         Backup = new BackupViewModel(workspace);
         Packages = new PackageViewModel(workspace, picker, Refresh);
         Refresh();
@@ -73,6 +77,7 @@ public sealed partial class BakeViewModel : PageViewModel
             foreach (string name in _workspace.ShowNames()) Shows.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
+        if (OpenName is { Length: > 0 } open && !Shows.Contains(open, StringComparer.OrdinalIgnoreCase)) Shows.Add(open); // not saved yet
         Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
         string? now = show != null && Shows.Contains(show) ? show : Shows.FirstOrDefault();
         bool same = SelectedShow == now;
@@ -84,6 +89,8 @@ public sealed partial class BakeViewModel : PageViewModel
 
     partial void OnSelectedShowChanged(string? value) => LoadSources();
 
+    private string? OpenName => _document?.Name.Trim();
+
     private void LoadSources()
     {
         string? keep = _source;
@@ -92,7 +99,10 @@ public sealed partial class BakeViewModel : PageViewModel
         if (SelectedShow is not { } name) return;
         try
         {
-            _show = _workspace.LoadShow(name);
+            // The open show as it is on the Effects and Timeline screens, not as it was last saved.
+            bool open = _document != null && string.Equals(name, OpenName, StringComparison.OrdinalIgnoreCase);
+            _show = open ? _document!.Show : _workspace.LoadShow(name);
+            if (open && _document!.IsDirty) Status = $"'{name}' is open with unsaved changes: it is baked as it is now, not as it was saved.";
             foreach (var s in _show.Scenes) Sources.Add(new BakeSource("Scene: " + s.Name, s, null));
             foreach (var t in _show.Timelines) Sources.Add(new BakeSource("Timeline: " + t.Name, null, t));
         }
