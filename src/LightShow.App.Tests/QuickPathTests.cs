@@ -31,6 +31,8 @@ public sealed class QuickPathTests : IDisposable
             SimCamera.LookAt(new Vector3(0, 1, 2), new Vector3(0, 1, 0), 600, 640, 480), CodeBook.Create(Leds), 0, 0, seed: 1);
 
         public bool IsRunning { get; private set; }
+        public (int Min, int Max)? ExposureRange => null;
+        public bool SetExposure(int? value) => false;
         public event Action<GrayImage>? FrameArrived;
         public IReadOnlyList<string> ListCameras() => ["Fake"];
         public Task StartAsync(int cameraIndex, CancellationToken ct = default) { IsRunning = true; return Task.CompletedTask; }
@@ -52,7 +54,7 @@ public sealed class QuickPathTests : IDisposable
     {
         var ws = Workspace.Open(_root);
         var device = new VirtualDevice("dev", Leds);
-        var vm = new ScanViewModel(ws, new AppSettings(), new FakeCamera(device), new VirtualAccess(device), a => a()) { HoldMs = 0, WallWidth = 0.7 };
+        var vm = new ScanViewModel(ws, new AppSettings(), new FakeCamera(device), new VirtualAccess(device), a => a()) { HoldMs = 0, WallWidth = 0.7, SettleTime = TimeSpan.Zero };
 
         await vm.AddDeviceCommand.ExecuteAsync(null);
         Assert.Empty(device.SentFrames); // adding a device lights nothing
@@ -125,5 +127,29 @@ public sealed class QuickPathTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<EffectTestView>());
         Assert.NotEmpty(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<Avalonia.Controls.Slider>());
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public async Task Closing_the_window_while_playing_switches_the_lights_off()
+    {
+        var ws = Workspace.Open(_root);
+        var device = new VirtualDevice("dev", Leds);
+        var access = new VirtualAccess(device);
+        ws.SaveInstallation("a", Installation.CreateUnscanned([await access.ProbeAsync("x", TestContext.Current.CancellationToken)]));
+        var effects = new EffectTestViewModel(ws, new AppSettings(), access);
+        var shell = new ViewModels.ShellViewModel([effects], new StartupInfo());
+        var window = new Views.MainWindow { DataContext = shell };
+        window.Show();
+        await effects.PlayCommand.ExecuteAsync(null);
+        Assert.True(effects.IsPlaying, effects.Status);
+
+        bool closed = false;
+        window.Closed += (_, _) => closed = true;
+        window.Close();
+        for (int i = 0; i < 100 && !closed; i++) await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        Assert.True(closed);
+        Assert.True(device.IsOff);
+        Assert.False(effects.IsPlaying);
     }
 }

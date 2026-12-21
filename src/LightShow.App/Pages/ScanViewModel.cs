@@ -21,6 +21,9 @@ public sealed partial class ScanViewModel : PageViewModel
     private readonly Action<Action> _post;
     private int _previewPending;
 
+    /// <summary>How long a camera that Scan had to start gets before the first picture.</summary>
+    public TimeSpan SettleTime { get; init; } = TimeSpan.FromSeconds(1.5);
+
     /// <param name="camera">Null on a platform without a camera service.</param>
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
     public ScanViewModel(Workspace workspace, AppSettings settings, ICameraSource? camera, DeviceAccess? access = null, Action<Action>? post = null)
@@ -54,6 +57,36 @@ public sealed partial class ScanViewModel : PageViewModel
     [ObservableProperty] public partial int HoldMs { get; set; } = 400;
     /// <summary>Brightness of the scan patterns, 0..1.</summary>
     [ObservableProperty] public partial double Brightness { get; set; } = 0.5;
+
+    /// <summary>Fix the camera's exposure at <see cref="Exposure"/> instead of leaving it automatic. A dark picture in
+    /// which only the lights stand out decodes far better than a well-lit room.</summary>
+    [ObservableProperty] public partial bool ManualExposure { get; set; } = true;
+    /// <summary>In the camera's own steps (webcams: log2 of seconds); lower = darker.</summary>
+    [ObservableProperty] public partial double Exposure { get; set; } = -8;
+    [ObservableProperty] public partial double ExposureMin { get; private set; } = -11;
+    [ObservableProperty] public partial double ExposureMax { get; private set; } = -2;
+    /// <summary>False if the running camera's exposure cannot be set.</summary>
+    [ObservableProperty] public partial bool CanSetExposure { get; private set; } = true;
+
+    partial void OnManualExposureChanged(bool value) => ApplyExposure();
+    partial void OnExposureChanged(double value) => ApplyExposure();
+
+    private void ApplyExposure()
+    {
+        if (_camera is not { IsRunning: true }) return;
+        try
+        {
+            CanSetExposure = _camera.ExposureRange is not null;
+            if (_camera.ExposureRange is not var (min, max)) return;
+            (ExposureMin, ExposureMax) = (min, max);
+            if (!_camera.SetExposure(ManualExposure ? (int)Math.Round(Math.Clamp(Exposure, min, max)) : null))
+                Status = "The camera did not take the exposure setting.";
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>Save the captured frames and decoder statistics of each scan to <c>scan-debug/</c> in the workspace.</summary>
+    [ObservableProperty] public partial bool SaveDebugFrames { get; set; }
 
     public ObservableCollection<string> Cameras { get; } = [];
     [ObservableProperty] public partial int CameraIndex { get; set; }
@@ -90,6 +123,7 @@ public sealed partial class ScanViewModel : PageViewModel
     public override async Task LeaveAsync()
     {
         ScanCancelCommand.Execute(null);
+        await (ScanCommand.ExecutionTask ?? Task.CompletedTask); // never faults; the lights are off when it ends
         try { if (_camera != null) await _camera.StopAsync(); }
         catch (Exception e) { _post(() => Status = e.Message); }
     }
@@ -152,7 +186,10 @@ public sealed partial class ScanViewModel : PageViewModel
             if (Cameras.Count == 0) throw new InvalidOperationException("No camera found.");
             if (CameraIndex < 0 || CameraIndex >= Cameras.Count) CameraIndex = 0;
         }
-        if (restart || !_camera.IsRunning) await _camera.StartAsync(Math.Clamp(CameraIndex, 0, Cameras.Count - 1));
+        if (!restart && _camera.IsRunning) return;
+        await _camera.StartAsync(Math.Clamp(CameraIndex, 0, Cameras.Count - 1));
+        ApplyExposure();
+        if (!restart) await Task.Delay(SettleTime); // started by Scan itself: let the exposure settle before the first picture
     }
 
     [RelayCommand(IncludeCancelCommand = true)]
@@ -162,7 +199,8 @@ public sealed partial class ScanViewModel : PageViewModel
         var inst = _workspace.LoadInstallation(choice.Id);
         await EnsureCameraAsync(restart: false);
         int seen = await QuickScan.ScanWallAsync(inst, _access, _camera!, (float)WallWidth, TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)),
-            (float)Brightness, s => _post(() => Status = s), ct);
+            (float)Brightness, s => _post(() => Status = s), ct,
+            SaveDebugFrames ? Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss")) : null);
         _workspace.SaveInstallation(choice.Id, inst);
         _settings.LastInstallationId = choice.Id;
         Show(inst);

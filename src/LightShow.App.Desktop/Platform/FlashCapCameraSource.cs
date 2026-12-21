@@ -6,14 +6,18 @@ using SkiaSharp;
 namespace LightShow.App.Desktop.Platform;
 
 /// <summary>Webcam frames through FlashCap (DirectShow on Windows, V4L2 on Linux).</summary>
-// ponytail: FlashCap has no exposure / white-balance controls, so the camera's auto exposure stays on. If scans decode
-// badly, switch auto exposure off in the camera's own settings; lock it here via DirectShow IAMCameraControl if that is not enough.
+// FlashCap has no camera controls; on Windows the exposure is set through DirectShow beside it. White balance stays automatic
+// (it does not matter for gray frames). ponytail: no exposure control on Linux; add V4L2 controls when someone scans there.
 public sealed class FlashCapCameraSource : ICameraSource
 {
     private readonly Lock _gate = new();
     private List<CaptureDeviceDescriptor> _descriptors = [];
     private CaptureDevice? _device;
     private TaskCompletionSource<GrayImage>? _next;
+    private DirectShowExposure? _exposure;
+
+    public (int Min, int Max)? ExposureRange => OperatingSystem.IsWindows() && _exposure is { } e ? (e.Min, e.Max) : null;
+    public bool SetExposure(int? value) => OperatingSystem.IsWindows() && _exposure?.Set(value) == true;
 
     public event Action<GrayImage>? FrameArrived;
     public bool IsRunning => _device != null;
@@ -42,11 +46,14 @@ public sealed class FlashCapCameraSource : ICameraSource
         var device = await descriptor.OpenAsync(format, OnFrame, ct);
         await device.StartAsync(ct);
         _device = device;
+        _exposure = OperatingSystem.IsWindows() ? DirectShowExposure.Open(descriptor.Name) : null;
     }
 
     public async Task StopAsync()
     {
         if (Interlocked.Exchange(ref _device, null) is not { } device) return;
+        SetExposure(null); // do not leave the webcam dark for the next program
+        _exposure = null;
         await device.StopAsync();
         await device.DisposeAsync();
     }
