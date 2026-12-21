@@ -77,7 +77,10 @@ public sealed class ScanWizardTests : IDisposable
         await later.RemoveLastStopCommand.ExecuteAsync(null);
         Assert.Equal(8, later.Stops.Count);
         Assert.True(later.HasResult);
+        Assert.True(later.Unsaved);
         later.StartOverCommand.Execute(null);
+        Assert.Equal(8, later.Stops.Count); // asked first
+        await later.ConfirmCommand.ExecuteAsync(null);
         Assert.Empty(later.Stops);
         Assert.False(later.HasResult);
 
@@ -163,6 +166,167 @@ public sealed class ScanWizardTests : IDisposable
         Assert.Contains(says, vm.Status);
         Assert.Equal(stops, vm.Stops.Count);
         Assert.True(device.IsOff);
+    }
+
+    private const int Few = 40;
+    private readonly VirtualDevice _device = new("dev", Few);
+
+    /// <summary>A wizard on the real path (device session, camera) for the one-device installation "i".</summary>
+    private ScanViewModel Real(Workspace ws, bool tree)
+    {
+        if (!ws.InstallationIds().Contains("i"))
+            ws.SaveInstallation("i", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", Few, ColorFormat.Rgb)]));
+        var codes = CodeBook.Create(Few);
+        var frames = tree ? FakeCameraSource.TreeFrames(Few, codes, 0) : FakeCameraSource.WallFrames(Few, codes);
+        var vm = Wizard(ws, new FakeCameraSource(_device, frames, codes), new DeviceSession((_, _) => _device));
+        vm.Selected = vm.Installations.Single(i => i.Id == "i");
+        if (!tree) vm.ModeIndex = 1;
+        return vm;
+    }
+
+    [Fact]
+    public async Task A_result_is_saved_for_the_size_it_was_solved_with_and_a_changed_size_must_be_solved_again()
+    {
+        var ws = Workspace.Open(_root);
+        var vm = Real(ws, tree: false);
+        vm.WallWidth = 0.7;
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.SaveCommand.CanExecute(null));
+
+        vm.TreeHeight = 3; // not this mode's size: the result stands
+        Assert.True(vm.HasResult);
+        vm.WallWidth = 1.4;
+        Assert.False(vm.HasResult);
+        Assert.False(vm.SaveCommand.CanExecute(null));
+        Assert.Contains("compute the positions again", vm.Status);
+
+        await vm.SolveCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        var saved = ws.LoadInstallation("i");
+        Assert.Equal(1.4f, saved.Leds.Max(l => l.Position.X) - saved.Leds.Min(l => l.Position.X), 3);
+        Assert.Equal(1.4f, ws.LoadStops("i")!.Size);
+    }
+
+    [Fact]
+    public async Task Unsaved_stops_are_kept_in_a_draft_restored_on_reopening_and_only_thrown_away_after_a_yes()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("other", TwoStrings());
+        var vm = Real(ws, tree: true);
+        vm.TreeHeight = 1.5;
+        Assert.False(vm.Unsaved);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.Unsaved);
+        Assert.Single(ws.LoadStops("i", draft: true)!.Stops);
+        Assert.Equal(["i", "other"], ws.InstallationIds()); // the draft is not an installation
+
+        // Everything that would lose the stop asks first and changes nothing until the answer.
+        vm.ModeIndex = 1;
+        Assert.Equal((0, 1), (vm.ModeIndex, vm.Stops.Count));
+        Assert.NotNull(vm.ConfirmText);
+        vm.DismissCommand.Execute(null);
+        vm.StartOverCommand.Execute(null);
+        Assert.NotNull(vm.ConfirmText);
+        vm.DismissCommand.Execute(null);
+        await vm.RemoveLastStopCommand.ExecuteAsync(null);
+        Assert.NotNull(vm.ConfirmText);
+        vm.DismissCommand.Execute(null);
+        Assert.Single(vm.Stops);
+
+        vm.Selected = vm.Installations.Single(i => i.Id == "other");
+        Assert.Equal("i", vm.Selected!.Id);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal("other", vm.Selected!.Id);
+        Assert.Empty(vm.Stops);
+        vm.Selected = vm.Installations.Single(i => i.Id == "i"); // back: the draft is offered again
+        Assert.Single(vm.Stops);
+
+        var reopened = Real(ws, tree: true);
+        Assert.Single(reopened.Stops);
+        Assert.True(reopened.Unsaved);
+        Assert.Equal(1.5, reopened.TreeHeight, 3);
+        Assert.StartsWith("Restored 1 stops", reopened.Status);
+
+        reopened.StartOverCommand.Execute(null);
+        await reopened.ConfirmCommand.ExecuteAsync(null);
+        Assert.Empty(reopened.Stops);
+        Assert.False(reopened.Unsaved);
+        Assert.Null(ws.LoadStops("i", draft: true));
+    }
+
+    [Fact]
+    public async Task While_a_capture_runs_installation_mode_demo_and_the_stop_commands_are_locked()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("a", TwoStrings());
+        ws.SaveInstallation("b", TwoStrings());
+        var vm = new ScanViewModel(ws, new AppSettings(), new StuckCamera(opens: false), NoDevices, post: a => a());
+        Assert.True(vm.StartOverCommand.CanExecute(null));
+
+        var capture = vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.IsBusy);
+        vm.ModeIndex = 1;
+        vm.Demo = true;
+        vm.Selected = vm.Installations[1];
+        Assert.Equal((0, false, "a"), (vm.ModeIndex, vm.Demo, vm.Selected!.Id));
+        Assert.Contains("Wait until the capture is done", vm.Status);
+        Assert.All(new System.Windows.Input.ICommand[] { vm.SaveCommand, vm.SolveCommand, vm.RemoveLastStopCommand, vm.StartOverCommand, vm.ConfirmCommand },
+            c => Assert.False(c.CanExecute(null)));
+
+        vm.CancelCommand.Execute(null);
+        await capture.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(vm.IsBusy);
+        vm.ModeIndex = 1;
+        Assert.Equal(1, vm.ModeIndex);
+    }
+
+    [Fact]
+    public async Task Demo_stops_are_never_mixed_with_real_ones_and_a_demo_result_asks_before_replacing_a_real_scan()
+    {
+        var ws = Workspace.Open(_root);
+        var vm = Real(ws, tree: false);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        await vm.SaveCommand.ExecuteAsync(null);
+        int sent = _device.SentFrames.Count;
+
+        vm.Demo = true;
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.Equal(sent, _device.SentFrames.Count); // the real lights stay out of it
+        Assert.Null(ws.LoadStops("i", draft: true));  // demo stops are not worth a draft
+        vm.Demo = false;
+        Assert.True(vm.Demo);                         // asked: the demo stop is unsaved
+        vm.DismissCommand.Execute(null);
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Contains("real scan", vm.ConfirmText);
+        Assert.False(ws.LoadStops("i")!.Demo);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.True(ws.LoadStops("i")!.Demo);
+        Assert.False(vm.Unsaved);
+
+        vm.Demo = false; // nothing unsaved: switches at once and starts from the beginning
+        Assert.False(vm.Demo);
+        Assert.Empty(vm.Stops);
+    }
+
+    [Fact]
+    public void Saved_stops_of_a_newer_version_or_other_devices_are_dropped_with_a_notice()
+    {
+        var ws = Workspace.Open(_root);
+        var inst = TwoStrings();
+        foreach (var led in inst.Leds) (led.Status, led.Confidence) = (LedStatus.Measured, 0.8f);
+        ws.SaveInstallation("tree", inst);
+        var stop = new StopObservations(640, 480, new Dictionary<int, Observation> { [0] = new(new(1, 2), 1) }, 0);
+        ws.SaveStops("tree", new SavedStops(ScanSolver.Chain(inst), [stop], [10]));
+        Assert.Single(Wizard(ws).Stops);
+
+        ws.SaveStops("tree", new SavedStops(ScanSolver.Chain(inst), [stop], [10]) { Version = SavedStops.CurrentVersion + 1 });
+        var newer = Wizard(ws);
+        Assert.Empty(newer.Stops);
+        Assert.Contains("do not fit", newer.Status);
+
+        ws.SaveStops("tree", new SavedStops(["a:90"], [stop], [10]));
+        Assert.Contains("do not fit", Wizard(ws).Status);
     }
 
     /// <summary>A webcam that opens and then never delivers, or never even opens.</summary>

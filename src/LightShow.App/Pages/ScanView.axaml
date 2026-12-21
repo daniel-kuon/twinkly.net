@@ -7,6 +7,13 @@
   <DockPanel>
     <TextBlock DockPanel.Dock="Top" Text="Scan" FontSize="24" Margin="0,0,0,12" />
     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" Spacing="4">
+      <Border Background="#40FFA000" Padding="8" IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" />
+          <Button Content="Yes" Command="{Binding ConfirmCommand}" />
+          <Button Content="No" Command="{Binding DismissCommand}" />
+        </StackPanel>
+      </Border>
       <TextBlock Text="{Binding Guidance}" TextWrapping="Wrap" FontWeight="SemiBold" />
       <TextBlock Text="{Binding DecodedText}" TextWrapping="Wrap" />
       <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
@@ -15,25 +22,29 @@
     <ScrollViewer DockPanel.Dock="Left" Width="280" Margin="0,0,16,0">
       <StackPanel Spacing="6">
         <TextBlock Text="Installation" />
-        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
+        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}" />
         <TextBlock Text="{Binding RescanWarning}" TextWrapping="Wrap" Foreground="Orange"
                    IsVisible="{Binding RescanWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
         <TextBlock Text="What is scanned" Margin="0,12,0,0" />
-        <ComboBox SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch">
+        <ComboBox SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}">
           <ComboBoxItem Content="Tree (3D, walk around it)" />
           <ComboBoxItem Content="Wall (2D, one picture)" />
         </ComboBox>
         <TextBlock Text="Height of the lit tree (m)" IsVisible="{Binding IsTree}" />
-        <TextBox Text="{Binding TreeHeight}" IsVisible="{Binding IsTree}" />
+        <TextBox Text="{Binding TreeHeight}" IsVisible="{Binding IsTree}" IsEnabled="{Binding !IsBusy}" />
         <TextBlock Text="Width of the lit area (m)" IsVisible="{Binding !IsTree}" />
-        <TextBox Text="{Binding WallWidth}" IsVisible="{Binding !IsTree}" />
+        <TextBox Text="{Binding WallWidth}" IsVisible="{Binding !IsTree}" IsEnabled="{Binding !IsBusy}" />
 
         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
           <Button Content="Capture stop" Command="{Binding AddStopCommand}" Classes="accent" />
           <Button Content="Cancel" Command="{Binding CancelCommand}" />
         </StackPanel>
-        <Button Content="Save" Command="{Binding SaveCommand}" Classes="accent" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Save" Command="{Binding SaveCommand}" Classes="accent" />
+          <Button Content="Compute positions" Command="{Binding SolveCommand}" />
+        </StackPanel>
+        <TextBlock Text="Unsaved stops" Foreground="Orange" IsVisible="{Binding Unsaved}" />
         <ItemsControl ItemsSource="{Binding Stops}" />
         <StackPanel Orientation="Horizontal" Spacing="8">
           <Button Content="Remove last stop" Command="{Binding RemoveLastStopCommand}" />
@@ -42,7 +53,7 @@
         <c:CoverageRing Sectors="{Binding Coverage}" StopAngles="{Binding StopAngles}" Width="140" Height="140"
                         IsVisible="{Binding Coverage, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
-        <CheckBox Content="Demo (simulated lights and camera)" IsChecked="{Binding Demo}" Margin="0,12,0,0" />
+        <CheckBox Content="Demo (simulated lights and camera)" IsChecked="{Binding Demo}" IsEnabled="{Binding !IsBusy}" Margin="0,12,0,0" />
 
         <TextBlock Text="Camera" Margin="0,12,0,0" />
         <ComboBox ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />

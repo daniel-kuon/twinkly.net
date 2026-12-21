@@ -54,24 +54,29 @@ public sealed class Workspace
     public void SaveRegistry(DeviceRegistry registry) => DeviceRegistryStore.Save(registry, DevicesPath);
 
     /// <summary>Ids of the saved installations, sorted.</summary>
-    public IReadOnlyList<string> InstallationIds() => [.. Names(InstallationsFolder, ".json").Where(n => !n.EndsWith(".stops", StringComparison.OrdinalIgnoreCase))];
+    public IReadOnlyList<string> InstallationIds() => [.. Names(InstallationsFolder, ".json").Where(n => !n.EndsWith(".stops", StringComparison.OrdinalIgnoreCase) && !n.EndsWith(".stops.draft", StringComparison.OrdinalIgnoreCase))];
     public Installation LoadInstallation(string id) => InstallationStore.Load(InstallationPath(id));
     public void SaveInstallation(string id, Installation installation) => InstallationStore.Save(installation, InstallationPath(id));
     public void DeleteInstallation(string id)
     {
         File.Delete(InstallationPath(id));
         File.Delete(StopsPath(id));
+        File.Delete(StopsPath(id, draft: true));
     }
 
     /// <summary>The camera stops the installation was scanned from, or null if none were saved or the file cannot be
     /// read (they only help a later scan; without them it starts again).</summary>
-    public Pages.SavedStops? LoadStops(string id)
+    /// <param name="draft">The stops captured since the last save (<c>&lt;id&gt;.stops.draft.json</c>) instead.</param>
+    public Pages.SavedStops? LoadStops(string id, bool draft = false)
     {
-        try { return File.Exists(StopsPath(id)) ? JsonSerializer.Deserialize<Pages.SavedStops>(File.ReadAllText(StopsPath(id)), StopsJson) : null; }
+        string path = StopsPath(id, draft);
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<Pages.SavedStops>(File.ReadAllText(path), StopsJson) : null; }
         catch (Exception e) when (e is JsonException or NotSupportedException or IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public void SaveStops(string id, Pages.SavedStops stops) => AtomicFile.WriteAllText(StopsPath(id), JsonSerializer.Serialize(stops, StopsJson));
+    public void SaveStops(string id, Pages.SavedStops stops, bool draft = false) =>
+        AtomicFile.WriteAllText(StopsPath(id, draft), JsonSerializer.Serialize(stops, StopsJson));
+    public void DeleteStopsDraft(string id) => File.Delete(StopsPath(id, draft: true));
 
     /// <summary>Names of the saved shows, sorted.</summary>
     public IReadOnlyList<string> ShowNames() => Names(ShowsFolder, ShowSuffix);
@@ -102,7 +107,7 @@ public sealed class Workspace
     public void SaveSettings(AppSettings settings) => AtomicFile.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, SettingsJson));
 
     private string InstallationPath(string id) => Path.Combine(InstallationsFolder, FileName(id) + ".json");
-    private string StopsPath(string id) => Path.Combine(InstallationsFolder, FileName(id) + ".stops.json");
+    private string StopsPath(string id, bool draft = false) => Path.Combine(InstallationsFolder, FileName(id) + (draft ? ".stops.draft.json" : ".stops.json"));
     private string ShowPath(string name) => Path.Combine(ShowsFolder, FileName(name) + ShowSuffix);
 
     private static IReadOnlyList<string> Names(string folder, string suffix) =>

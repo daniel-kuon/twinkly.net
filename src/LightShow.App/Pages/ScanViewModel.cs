@@ -34,7 +34,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private readonly OutputEngine? _output;
     private readonly Action<Action> _post;
     private readonly List<StopObservations> _stops = [];
-    private List<double?> _angles = [];
+    private List<double?> _angles = []; // one per stop
     private ScanSolution? _solution;
     private int _previewPending;
     private bool _loading;
@@ -127,6 +127,17 @@ public sealed partial class ScanViewModel : PageViewModel
     [ObservableProperty] public partial int CameraIndex { get; set; }
     [ObservableProperty] public partial GrayImage? Preview { get; private set; }
 
+    partial void OnTreeHeightChanged(double value) => SizeChanged(ScanMode.Tree3D);
+    partial void OnWallWidthChanged(double value) => SizeChanged(ScanMode.Wall2D);
+
+    /// <summary>A result is solved for one size: with another it must be computed again before it can be saved.</summary>
+    private void SizeChanged(ScanMode of)
+    {
+        if (_loading || _solution?.Mode != of) return;
+        SetSolution(null);
+        Status = "The size changed: compute the positions again before saving.";
+    }
+
     /// <summary>What happens now, or what went wrong.</summary>
     [ObservableProperty] public partial string Status { get; private set; } = "";
     /// <summary>What to do next.</summary>
@@ -154,6 +165,35 @@ public sealed partial class ScanViewModel : PageViewModel
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     public partial bool HasResult { get; private set; }
 
+    /// <summary>A stop is being captured or positions are being computed: installation, mode, demo and the stops are locked.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(SolveCommand), nameof(RemoveLastStopCommand), nameof(StartOverCommand), nameof(ConfirmCommand))]
+    public partial bool IsBusy { get; private set; }
+
+    /// <summary>Stops were captured or removed since the last save. Outside demo mode they are kept in a draft file
+    /// (<c>&lt;id&gt;.stops.draft.json</c>) and come back when the installation is opened again.</summary>
+    [ObservableProperty] public partial bool Unsaved { get; private set; }
+
+    /// <summary>A question waiting for <see cref="ConfirmCommand"/> or <see cref="DismissCommand"/>, else null.</summary>
+    [ObservableProperty] public partial string? ConfirmText { get; private set; }
+    private Func<Task>? _confirmed;
+
+    private void Ask(string question, Func<Task> yes) => (ConfirmText, _confirmed) = (question, yes);
+    private bool NotBusy() => !IsBusy;
+
+    /// <summary>Yes to <see cref="ConfirmText"/>.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private Task Confirm()
+    {
+        var yes = _confirmed;
+        Dismiss();
+        return yes?.Invoke() ?? Task.CompletedTask;
+    }
+
+    /// <summary>No to <see cref="ConfirmText"/>.</summary>
+    [RelayCommand]
+    private void Dismiss() => (ConfirmText, _confirmed) = (null, null);
+
     /// <summary>Reads the installation list again, keeping the selection (or taking the one that was open last).</summary>
     [RelayCommand]
     public void Refresh()
@@ -172,45 +212,91 @@ public sealed partial class ScanViewModel : PageViewModel
         if (Selected?.Id != before?.Id) Load();
     }
 
-    partial void OnSelectedChanged(InstallationChoice? value)
+    /// <summary>The user changed installation, mode or demo, which changes what the stops in memory are worth. While a
+    /// capture runs the change is undone. With unsaved stops it is undone and asked about; yes does it.</summary>
+    private void Changing<T>(T old, T value, Action<T> set, string question, Action apply)
     {
-        if (!_loading) Load();
+        if (_loading) return;
+        void Set(T v)
+        {
+            _loading = true;
+            try { set(v); }
+            finally { _loading = false; }
+        }
+        if (!IsBusy && !Unsaved) { Dismiss(); apply(); return; }
+        _post(() => Set(old)); // posted: the control that made the change is still in the middle of it
+        if (IsBusy) Status = "Wait until the capture is done, or cancel it.";
+        else Ask(question, () => { Set(value); apply(); return Task.CompletedTask; });
     }
 
-    partial void OnModeChanged(ScanMode value)
-    {
-        if (!_loading) StartOver(); // stops of a walk around a tree are no use for a wall, and the other way round
-    }
+    private string Kept => Demo ? "are lost" : "are kept and offered again when you come back";
 
-    /// <summary>Shows the selected installation as it was saved, with the stops of its scan ready to be added to.</summary>
+    partial void OnSelectedChanged(InstallationChoice? oldValue, InstallationChoice? newValue) =>
+        Changing(oldValue, newValue, v => Selected = v, $"Leave this installation? Its {_stops.Count} unsaved stops {Kept}.", Load);
+
+    // Stops of a walk around a tree are no use for a wall, and the other way round.
+    partial void OnModeChanged(ScanMode oldValue, ScanMode newValue) =>
+        Changing(oldValue, newValue, v => Mode = v, $"Change what is scanned? The {_stops.Count} unsaved stops are thrown away.", Forget);
+
+    // Simulated stops and real ones are never mixed.
+    partial void OnDemoChanged(bool oldValue, bool newValue) =>
+        Changing(oldValue, newValue, v => Demo = v, $"Switch demo mode? The {_stops.Count} unsaved stops {(oldValue ? "are lost" : "are kept and offered again when demo mode is off")}.", Load);
+
+    /// <summary>Shows the selected installation as it was saved, with the stops of its scan ready to be added to:
+    /// the unsaved ones of last time if there are any, else the saved ones.</summary>
     private void Load()
     {
         _stops.Clear();
         _angles = [];
         SetSolution(null);
-        (Positions, Colors, RescanWarning) = (null, null, null);
-        if (Selected is not { } choice) { UpdateGuidance(); return; }
-        try
-        {
-            var inst = _workspace.LoadInstallation(choice.Id);
-            Show(inst.Leds);
-            int manual = inst.Leds.Count(l => l.Status == LedStatus.Manual);
-            RescanWarning = manual == 0 ? null
-                : $"This installation has {manual} LEDs placed by hand. Saving a scan (also one with just a stop added) computes all positions again: those corrections are lost.";
-            bool scanned = inst.Leds.Any(l => l.Confidence > 0);
-            _loading = true;
-            if (scanned) Mode = inst.Mode;
-            _loading = false;
-            if (scanned && inst.Mode == ScanMode.Tree3D) TreeHeight = inst.Height;
-            if (scanned && !inst.NeedsRescan && inst.Mode == ScanMode.Tree3D && _workspace.LoadStops(choice.Id) is { } saved
-                && saved.Chain.SequenceEqual(ScanSolver.Chain(inst)) && saved.Stops.Count == saved.Angles.Count)
+        Dismiss();
+        (Positions, Colors, RescanWarning, Unsaved) = (null, null, null, false);
+        string notice = "";
+        void Take(SavedStops s) { _stops.AddRange(s.Stops); _angles = [.. s.Angles]; }
+        if (Selected is { } choice)
+            try
             {
-                _stops.AddRange(saved.Stops);
-                _angles = saved.Angles;
+                var inst = _workspace.LoadInstallation(choice.Id);
+                Show(inst.Leds);
+                int manual = inst.Leds.Count(l => l.Status == LedStatus.Manual);
+                RescanWarning = manual == 0 ? null
+                    : $"This installation has {manual} LEDs placed by hand. Saving a scan (also one with just a stop added) computes all positions again: those corrections are lost.";
+                bool scanned = inst.Leds.Any(l => l.Confidence > 0);
+                string[] chain = ScanSolver.Chain(inst);
+                bool Fits(SavedStops s) => s.Version <= SavedStops.CurrentVersion && s.Stops.Count > 0 && s.Stops.Count == s.Angles.Count && s.Chain.SequenceEqual(chain);
+                _loading = true;
+                if (scanned) Mode = inst.Mode;
+                if (scanned && inst.Mode == ScanMode.Tree3D) TreeHeight = inst.Height;
+                if (!Demo && _workspace.LoadStops(choice.Id, draft: true) is { } draft)
+                {
+                    if (Fits(draft))
+                    {
+                        Mode = draft.Mode;
+                        if (draft.Size > 0 && draft.Mode == ScanMode.Tree3D) TreeHeight = draft.Size;
+                        else if (draft.Size > 0) WallWidth = draft.Size;
+                        Take(draft);
+                        Unsaved = true;
+                        notice = $"Restored {draft.Stops.Count} stops that were captured but not saved. Compute the positions and save, add more stops, or start over.";
+                    }
+                    else
+                    {
+                        _workspace.DeleteStopsDraft(choice.Id);
+                        notice = "Unsaved stops of an earlier session do not fit this installation's devices any more (or come from a newer version) and were dropped.";
+                    }
+                }
+                else if (scanned && inst.Mode == ScanMode.Tree3D && _workspace.LoadStops(choice.Id) is { } saved)
+                {
+                    if (saved.Demo != Demo)
+                        notice = saved.Demo ? "This installation was scanned in demo mode: a real scan starts from the beginning."
+                            : "Demo mode: the stops of the real scan are left alone, the demo starts from the beginning.";
+                    else if (inst.NeedsRescan || !Fits(saved))
+                        notice = "The stops saved with this installation do not fit its devices any more (or come from a newer version): the scan starts from the beginning.";
+                    else Take(saved);
+                }
             }
-        }
-        catch (Exception e) { Status = e.Message; }
-        finally { _loading = false; }
+            catch (Exception e) { notice = e.Message; }
+            finally { _loading = false; }
+        Status = notice;
         UpdateStops();
     }
 
@@ -286,40 +372,91 @@ public sealed partial class ScanViewModel : PageViewModel
         if (!restart) await Task.Delay(SettleTime, ct); // started by the capture itself: let the exposure settle before the first picture
     }
 
-    /// <summary>Forgets the stops (the saved ones stay on disk until the next save) to scan from the beginning.</summary>
-    [RelayCommand]
+    /// <summary>Forgets the stops (the saved ones stay on disk until the next save) to scan from the beginning.
+    /// Asks first if some are unsaved.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
     private void StartOver()
+    {
+        if (Unsaved) Ask($"Start over? The {_stops.Count} unsaved stops are thrown away.", () => { Forget(); return Task.CompletedTask; });
+        else Forget();
+    }
+
+    private void Forget()
     {
         _stops.Clear();
         _angles = [];
         SetSolution(null);
+        try { if (!Demo && Selected is { } choice) _workspace.DeleteStopsDraft(choice.Id); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a leftover draft is offered again, no harm */ }
+        Unsaved = false;
         UpdateStops();
         Status = "";
     }
 
-    /// <summary>Takes the newest stop out again (e.g. one that could not be placed) and solves the rest.</summary>
-    [RelayCommand]
-    private Task RemoveLastStop() => Guarded(async () =>
+    /// <summary>After a stop was added or removed: unsaved, and (real stops) written to the draft file at once, so
+    /// closing the app or a crash loses nothing.</summary>
+    private void StopsChanged(string id, Installation inst, ScanMode mode, float size, bool demo)
     {
-        if (_stops.Count == 0) return;
+        Unsaved = _stops.Count > 0;
+        if (demo) return;
+        if (_stops.Count == 0) _workspace.DeleteStopsDraft(id);
+        else _workspace.SaveStops(id, new SavedStops(ScanSolver.Chain(inst), [.. _stops], [.. _angles]) { Mode = mode, Size = size }, draft: true);
+    }
+
+    private async Task Busy(Func<Task> body)
+    {
+        IsBusy = true;
+        Dismiss();
+        try { await Guarded(body); }
+        finally { IsBusy = false; }
+    }
+
+    /// <summary>Computes the positions from the stops there are, e.g. after the size changed or stops were restored.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private Task Solve() => Busy(async () =>
+    {
+        if (Selected is not { } choice) return;
+        await SolveAsync(_workspace.LoadInstallation(choice.Id), Mode, (float)(IsTree ? TreeHeight : WallWidth), CancellationToken.None);
+    });
+
+    /// <summary>Takes the newest stop out again (e.g. one that could not be placed) and solves the rest. Asks first if it is unsaved.</summary>
+    [RelayCommand(CanExecute = nameof(NotBusy))]
+    private Task RemoveLastStop()
+    {
+        if (_stops.Count == 0) return Task.CompletedTask;
+        if (!Unsaved) return RemoveLast();
+        Ask($"Remove stop {_stops.Count}? It is not saved.", RemoveLast);
+        return Task.CompletedTask;
+    }
+
+    private Task RemoveLast() => Busy(async () =>
+    {
+        if (Selected is not { } choice || _stops.Count == 0) return;
+        var (mode, size, demo) = (Mode, (float)(IsTree ? TreeHeight : WallWidth), Demo);
+        var inst = _workspace.LoadInstallation(choice.Id);
         _stops.RemoveAt(_stops.Count - 1);
-        if (Selected is { } choice) await SolveAsync(_workspace.LoadInstallation(choice.Id), CancellationToken.None);
+        _angles.RemoveAt(_angles.Count - 1);
+        StopsChanged(choice.Id, inst, mode, size, demo);
+        await SolveAsync(inst, mode, size, CancellationToken.None);
+        StopsChanged(choice.Id, inst, mode, size, demo); // with the new angles
     });
 
     /// <summary>Captures one camera stop on all devices of the installation and solves all stops so far. In a tree scan
-    /// this is also how a saved scan is improved later: the saved stops are still there.</summary>
+    /// this is also how a saved scan is improved later: the saved stops are still there. Installation, mode, size and
+    /// demo are taken as they are when it starts.</summary>
     [RelayCommand(IncludeCancelCommand = true)]
-    private Task AddStop(CancellationToken ct) => Guarded(async () =>
+    private Task AddStop(CancellationToken ct) => IsBusy ? Task.CompletedTask : Busy(async () =>
     {
         if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (make one on the Installations screen).");
+        var (mode, tree, demo, size) = (Mode, IsTree, Demo, (float)(IsTree ? TreeHeight : WallWidth));
         var inst = _workspace.LoadInstallation(choice.Id);
         if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs. Add a device to it first.");
-        if (!((IsTree ? TreeHeight : WallWidth) > 0)) throw new InvalidOperationException(IsTree ? "The tree height must be above zero." : "The wall width must be above zero.");
+        if (!(size > 0)) throw new InvalidOperationException(tree ? "The tree height must be above zero." : "The wall width must be above zero.");
 
         var capture = new StopCaptureService { Warmup = SettleTime, WaitForChange = WaitForChange, Hold = TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)), Brightness = (float)Brightness, RetakeDriftPixels = RetakeDriftPixels };
         void Progress(string s) => _post(() => Status = s);
         StopResult stop;
-        if (Demo)
+        if (demo)
         {
             // Simulated lights and a simulated camera that sees them; no waiting, there is nothing to settle.
             Progress("Demo: rendering the camera pictures…");
@@ -328,7 +465,7 @@ public sealed partial class ScanViewModel : PageViewModel
             var camera = await Task.Run(() =>
             {
                 var codes = CodeBook.Create(inst.Leds.Count);
-                var frames = IsTree ? FakeCameraSource.TreeFrames(codes.Count, codes, index) : FakeCameraSource.WallFrames(codes.Count, codes, shakePx: 2);
+                var frames = tree ? FakeCameraSource.TreeFrames(codes.Count, codes, index) : FakeCameraSource.WallFrames(codes.Count, codes, shakePx: 2);
                 return new FakeCameraSource([.. inst.Devices.Select(d => devices[d.Id])], frames, codes);
             }, ct);
             camera.FrameArrived += OnFrame;
@@ -345,19 +482,22 @@ public sealed partial class ScanViewModel : PageViewModel
             await Task.Run(() => QuickScan.DumpStop(stop, Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))), ct);
 
         var seen = stop.Observations;
-        if (IsTree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
+        if (tree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
             throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier stops are {_stops[0].Width} x {_stops[0].Height}: " +
                                                 "hold the camera the same way round as before (or start over).");
         // A stop during which the camera moved would spoil a 3D solve; a wall has only this one picture, so it is shown.
-        if (IsTree && stop.Retake)
+        if (tree && stop.Retake)
             throw new InvalidOperationException($"The camera moved during this stop, so it was not used. Hold it still (lean it on something) and capture " +
                                                 $"stop {_stops.Count + 1} again from the same spot.");
         if (seen.ById.Count == 0)
             throw new InvalidOperationException("No LED could be identified at this stop. Check that the camera sees the lights and the room is " +
                                                 "not too bright; try a lower brightness or a longer hold time.");
-        if (!IsTree) _stops.Clear();
+        if (!tree) { _stops.Clear(); _angles.Clear(); }
         _stops.Add(seen);
-        await SolveAsync(inst, ct);
+        _angles.Add(null);
+        StopsChanged(choice.Id, inst, mode, size, demo); // before the solve: the stop is safe whatever happens next
+        await SolveAsync(inst, mode, size, ct);
+        StopsChanged(choice.Id, inst, mode, size, demo);
         if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
     });
 
@@ -380,29 +520,39 @@ public sealed partial class ScanViewModel : PageViewModel
         return devices;
     }
 
-    /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved.</summary>
-    private async Task SolveAsync(Installation inst, CancellationToken ct)
+    /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved. If it fails,
+    /// the stops keep where the last solve placed them.</summary>
+    private async Task SolveAsync(Installation inst, ScanMode mode, float size, CancellationToken ct)
     {
         SetSolution(null);
-        _angles = [.. new double?[_stops.Count]];
-        if (_stops.Count >= (IsTree ? 2 : 1))
+        bool tree = mode == ScanMode.Tree3D;
+        string status = "";
+        try
         {
+            if (_stops.Count < (tree ? 2 : 1)) return;
             _post(() => Status = "Computing positions…");
-            var (mode, size, stops) = (Mode, (float)(IsTree ? TreeHeight : WallWidth), _stops.ToArray());
+            var stops = _stops.ToArray();
             var solution = await Task.Run(() => ScanSolver.Solve(inst, mode, stops, size), ct).WaitAsync(ct);
             if (solution.Result.Success)
             {
-                if (IsTree) _angles = ScanSolver.Angles(solution.Result);
+                if (tree) _angles = ScanSolver.Angles(solution.Result);
                 SetSolution(solution);
                 Show(solution.Leds);
                 int Count(LedStatus s) => solution.Leds.Count(l => l.Status == s);
-                _post(() => Status = $"{Count(LedStatus.Measured)} of {solution.Leds.Count} LEDs measured, {Count(LedStatus.Uncertain)} uncertain (orange), " +
-                                     $"{Count(LedStatus.Interpolated)} not seen and placed between their neighbours (red). Not saved yet.");
+                status = $"{Count(LedStatus.Measured)} of {solution.Leds.Count} LEDs measured, {Count(LedStatus.Uncertain)} uncertain (orange), " +
+                         $"{Count(LedStatus.Interpolated)} not seen and placed between their neighbours (red). Not saved yet."
+                         + (tree && _angles[^1] == null ? $" Stop {stops.Length} could not be placed: remove it and take it again from a spot nearer to another stop." : "");
             }
-            else _post(() => Status = $"The positions could not be computed yet: {solution.Result.Error} Add another stop.");
+            else if (_angles[^1] == null && _angles.Any(a => a != null)) // the stops before it did solve
+                status = $"Stop {stops.Length} does not fit the others ({solution.Result.Error}) Remove it and take it again.";
+            else
+                status = $"Not enough to compute positions yet ({solution.Result.Error}) Add another stop from a different side.";
         }
-        else _post(() => Status = "");
-        UpdateStops();
+        finally
+        {
+            _post(() => Status = status);
+            UpdateStops();
+        }
     }
 
     private void SetSolution(ScanSolution? solution)
@@ -421,7 +571,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private void UpdateStops()
     {
         Stops.Clear();
-        bool solved = _angles.Any(a => a != null);
+        bool solved = _angles.Count == _stops.Count && _angles.Any(a => a != null);
         for (int i = 0; i < _stops.Count; i++)
             Stops.Add(new StopItem(i + 1, _stops[i].ById.Count, solved && IsTree ? _angles[i] != null : null));
         Coverage = solved ? ScanSolver.Coverage(_angles) : null;
@@ -450,9 +600,10 @@ public sealed partial class ScanViewModel : PageViewModel
                 : "The tree is covered all around. Save — or add a stop facing the LEDs that are still orange or red.";
     }
 
-    private bool CanSave() => HasResult;
+    private bool CanSave() => HasResult && !IsBusy;
 
-    /// <summary>Saves the solved positions, the camera calibration and the stops to the installation.</summary>
+    /// <summary>Saves the solved positions (for the size they were solved with), the camera calibration and the stops
+    /// to the installation. A demo result asks before it replaces a real scan.</summary>
     [RelayCommand(CanExecute = nameof(CanSave))]
     private Task Save() => Guarded(() =>
     {
@@ -460,14 +611,21 @@ public sealed partial class ScanViewModel : PageViewModel
         var inst = _workspace.LoadInstallation(choice.Id);
         if (!inst.Leds.Select(l => l.Ref).SequenceEqual(solution.Leds.Select(l => l.Ref)))
             throw new InvalidOperationException("The installation's devices changed since these stops were captured. Start over.");
-        ScanSolver.Apply(inst, solution, Mode, (float)(IsTree ? TreeHeight : WallWidth));
-        _workspace.SaveStops(choice.Id, new SavedStops(ScanSolver.Chain(inst), [.. _stops], _angles));
-        _workspace.SaveInstallation(choice.Id, inst);
-        _settings.LastInstallationId = choice.Id;
-        RescanWarning = null;
-        int uncertain = inst.Leds.Count(l => l.Status == LedStatus.Uncertain);
-        Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {uncertain} uncertain."
-                 + (IsTree ? " To improve it later, come back and add a stop." : "");
+        bool demo = Demo;
+        void Write()
+        {
+            ScanSolver.Apply(inst, solution);
+            _workspace.SaveStops(choice.Id, new SavedStops(ScanSolver.Chain(inst), [.. _stops], [.. _angles]) { Mode = solution.Mode, Size = solution.Size, Demo = demo });
+            _workspace.SaveInstallation(choice.Id, inst);
+            if (!demo) _workspace.DeleteStopsDraft(choice.Id);
+            _settings.LastInstallationId = choice.Id;
+            (RescanWarning, Unsaved) = (null, false);
+            Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {inst.Leds.Count(l => l.Status == LedStatus.Uncertain)} uncertain."
+                     + (solution.Mode == ScanMode.Tree3D ? " To improve it later, come back and add a stop." : "");
+        }
+        if (demo && inst.Leds.Any(l => l.Confidence > 0 || l.Status == LedStatus.Manual) && _workspace.LoadStops(choice.Id)?.Demo != true)
+            Ask("This installation has a real scan. Replace it with the simulated demo result?", () => Guarded(() => { Write(); return Task.CompletedTask; }));
+        else Write();
         return Task.CompletedTask;
     });
 

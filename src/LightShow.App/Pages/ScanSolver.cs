@@ -11,11 +11,19 @@ namespace LightShow.App.Pages;
 /// <param name="Angles">Per stop, where the camera stood around the tree in degrees (null: the solve could not place it).</param>
 public sealed record SavedStops(string[] Chain, List<StopObservations> Stops, List<double?> Angles)
 {
-    public int Version { get; init; } = 1;
+    /// <summary>The newest file format this release reads and the one it writes.</summary>
+    public const int CurrentVersion = 1;
+    public int Version { get; init; } = CurrentVersion;
+    public ScanMode Mode { get; init; }
+    /// <summary>Tree height or wall width in meters the stops were last solved with.</summary>
+    public float Size { get; init; }
+    /// <summary>Captured in demo mode: simulated, not to be mixed with stops of the real lights.</summary>
+    public bool Demo { get; init; }
 }
 
-/// <summary>What solving the stops gave: the raw result, the LEDs as they would be saved, the camera facts (3D only).</summary>
-public sealed record ScanSolution(ReconstructionResult Result, List<Led> Leds, ScanCalibration? Calibration);
+/// <summary>What solving the stops gave: the raw result, the LEDs as they would be saved, the camera facts (3D only),
+/// and the mode and size (tree height or wall width, meters) it was solved for.</summary>
+public sealed record ScanSolution(ReconstructionResult Result, List<Led> Leds, ScanCalibration? Calibration, ScanMode Mode, float Size);
 
 /// <summary>From camera stops to an installation's LED positions. LED ids are indexes into
 /// <see cref="Installation.Leds"/>: all devices of the installation in chain order, scanned together.</summary>
@@ -43,12 +51,13 @@ public static class ScanSolver
         var calibration = mode == ScanMode.Tree3D && result.Success
             ? new ScanCalibration(result.FocalPixels, result.K1, stops[0].Width, stops[0].Height, result.Cameras.Count(c => c != null))
             : null;
-        return new ScanSolution(result, leds, calibration);
+        return new ScanSolution(result, leds, calibration, mode, size);
     }
 
     /// <summary>Puts a successful solution into the installation (positions, mode, height, calibration; no rescan needed any more).</summary>
-    public static void Apply(Installation inst, ScanSolution solution, ScanMode mode, float size)
+    public static void Apply(Installation inst, ScanSolution solution)
     {
+        var (mode, size) = (solution.Mode, solution.Size);
         inst.Leds = solution.Leds;
         inst.Mode = mode;
         inst.Calibration = solution.Calibration;
