@@ -42,6 +42,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private bool _connecting, _looping, _playingScene;
     private EffectInfo? _listed;  // the effect list's preview that plays (or is about to)
     private bool _listedWasOn;    // this screen was playing when that began
+    private Task _stopping = Task.CompletedTask; // the last Stop, which may still be switching the lights off
     private string? _loadedId; // the installation the editor shows
 
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
@@ -445,6 +446,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private async Task<bool> EnsureStarted()
     {
         if (IsPlaying) return true;
+        await _stopping; // a stop that is still switching the lights off comes first
+        if (IsPlaying) return true; // another start got in meanwhile
         IsPlaying = _connecting = true;
         try
         {
@@ -570,9 +573,18 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private async Task Stop()
     {
         _listed = null;
-        if (!IsPlaying) return;
-        IsPlaying = _looping = _playingScene = false;
-        await _active.StopAsync();
-        Status = _active.StatusText is { Length: > 0 } text ? text : "Stopped.";
+        if (IsPlaying)
+        {
+            IsPlaying = _looping = _playingScene = false;
+            _stopping = SwitchOff();
+        }
+        await _stopping; // also a stop begun earlier: done means the lights are off
+
+        async Task SwitchOff()
+        {
+            var engine = _active;
+            await engine.StopAsync();
+            Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
+        }
     }
 }

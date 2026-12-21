@@ -447,7 +447,8 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
 - Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
   Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
   wheel sideways) moves the playhead: right is forwards, left is back, one beat per notch if the timeline has music
-  and **Snap to beats** is on, else 0.25 s per notch.
+  and **Snap to beats** is on, else 0.25 s per notch. Which way counts as right follows the system's scroll
+  settings; a trackpad's sideways swipe does the same, one step per full notch of travel.
 - **Effect list** (below the lanes, the same list as on the Effects screen): **drag** an effect onto a track to
   make a clip where you drop it, 4 s long (start and end snap to beats if snapping is on). Double-click an effect,
   or pick it and press **Add clip**, to place it at the playhead on the selected track, 2 s long.

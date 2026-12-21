@@ -1090,4 +1090,70 @@ public sealed class EffectEditorTests : IDisposable
         window.Content = null; // the screen is left
         Assert.Null(calls[^1]);
     }
+    /// <summary>Switching off does not return before <see cref="OffGate"/> completes.</summary>
+    private sealed class SlowOff(VirtualDevice inner) : ILightDevice
+    {
+        public Task OffGate = Task.CompletedTask;
+        public string Id => inner.Id;
+        public string Name => inner.Name;
+        public int PixelCount => inner.PixelCount;
+        public ColorFormat ColorFormat => inner.ColorFormat;
+        public DeviceCapabilities Capabilities => inner.Capabilities;
+        public Task ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => inner.SendFrameAsync(frame, ct);
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
+        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
+        public async Task SetOffAsync(CancellationToken ct = default)
+        {
+            await OffGate;
+            await inner.SetOffAsync(ct);
+        }
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task An_effect_clicked_while_the_lights_are_still_switching_off_plays_once_they_are_off()
+    {
+        var slow = new SlowOff(_device);
+        var vm = new EffectTestViewModel(_ws, _settings, new OutputEngine(new DeviceSession((_, _) => slow, _time), _time, a => a()), _time, a => a()) { Fps = Fps };
+        var solid = vm.Effects.First(e => e.TypeName == "solid");
+        await vm.PreviewEffect(solid);
+        Assert.True(vm.IsPlaying, vm.Status);
+
+        var gate = new TaskCompletionSource();
+        slow.OffGate = gate.Task;
+        var ending = vm.PreviewEffect(null); // the focus left: the lights are going off
+        var next = vm.PreviewEffect(solid);  // and the next entry is clicked at once
+        Assert.False(ending.IsCompleted);
+        Assert.False(next.IsCompleted);      // it waits for the stop
+        gate.SetResult();
+        await ending;
+        await next;
+        Assert.True(vm.IsPlaying, vm.Status);
+        Assert.StartsWith("Playing", vm.Status);
+        var before = vm.Colors;
+        _time.Advance(TimeSpan.FromSeconds(1 / Fps));
+        await Until(() => !ReferenceEquals(vm.Colors, before), "the next frame");
+        Assert.Equal(1, vm.Colors![0].R);
+
+        await vm.PreviewEffect(null);
+        Assert.False(vm.IsPlaying);
+        Assert.True(_device.IsOff);
+    }
+
+    [Fact]
+    public void A_list_that_is_filtered_again_while_it_has_focus_starts_no_preview()
+    {
+        var calls = new List<EffectInfo?>();
+        var list = new EffectLibraryViewModel(_ => { }, _ => { }, _ws.Presets, preview: calls.Add);
+        var entry = list.Items.First(i => i.FamilyHeader == null); // not the first of its family
+        list.Show(entry.Info);
+        list.HasFocus = true;
+        _ws.Presets.Save("mine", new Solid()); // the presets changed: the list is filled again
+        list.Search = entry.Name;              // and again: the entry now leads its family, so it is selected anew
+        Assert.NotNull(list.Selected);
+        Assert.NotEqual(entry, list.Selected);
+        Assert.Equal(entry.Info, list.Selected!.Info);
+        Assert.Empty(calls);
+    }
 }

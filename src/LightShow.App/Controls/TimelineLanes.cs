@@ -47,6 +47,7 @@ public class TimelineLanes : Control
     private double _grab;   // seconds from the dragged clip's start to where it was taken
     private Point _pressed; // where the right button went down
     private bool _drawing;  // the right button has moved far enough to count as a drag
+    private double _tilt;   // parts of a tilt-wheel notch not yet stepped (trackpads send fractions)
 
     static TimelineLanes()
     {
@@ -277,11 +278,17 @@ public class TimelineLanes : Control
             vm.Zoom = Math.Clamp(vm.Zoom * Math.Pow(1.25, e.Delta.Y), 5, 800);
             _offset = Math.Max(0, t - p.X / vm.Zoom);
         }
-        else if (e.Delta.X != 0)
+        else if (Math.Abs(e.Delta.X) > Math.Abs(e.Delta.Y)) // mostly sideways; a diagonal trackpad swipe that is mostly vertical scrolls
         {
-            // The tilt wheel moves the playhead; tilted right (a negative X here) is forwards.
-            vm.StepPlayhead(-e.Delta.X);
-            KeepInView(vm);
+            // The tilt wheel moves the playhead, one step per whole notch; tilted right (a negative X here) is forwards.
+            _tilt -= e.Delta.X;
+            double whole = Math.Truncate(_tilt);
+            if (whole != 0)
+            {
+                _tilt -= whole;
+                vm.StepPlayhead(whole);
+                KeepInView(vm);
+            }
         }
         else _offset = Math.Max(0, _offset - e.Delta.Y * 80 / Math.Max(vm.Zoom, 1));
         e.Handled = true;

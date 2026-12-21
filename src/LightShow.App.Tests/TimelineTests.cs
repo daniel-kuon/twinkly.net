@@ -1346,6 +1346,18 @@ public sealed class TimelineTests : IDisposable
         window.MouseWheel(In(200, 70), new Avalonia.Vector(1, 0));
         Assert.Equal(0.5, vm.Position);
 
+        // A trackpad sends small parts of a notch: they add up to whole steps.
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-0.4, 0));
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-0.4, 0));
+        Assert.Equal(0.5, vm.Position);
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-0.4, 0));
+        Assert.Equal(0.75, vm.Position);
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(1.5, 0));
+        Assert.Equal(0.5, vm.Position);
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-0.5, 1)); // mostly up: scrolls (already at the start), no step
+        window.MouseWheel(In(200, 70), new Avalonia.Vector(-0.5, 1));
+        Assert.Equal(0.5, vm.Position);
+
         window.MouseWheel(In(200, 70), new Avalonia.Vector(0, 1), RawInputModifiers.Control); // zooms
         Assert.Equal(75, vm.Zoom, 3);
         Assert.Equal(0.5, vm.Position);

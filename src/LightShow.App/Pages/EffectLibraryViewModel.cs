@@ -27,6 +27,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     private readonly Func<Effect?>? _current;
     private readonly Action<EffectInfo?>? _preview;
     private EffectInfo? _currentInfo, _previewed;
+    private bool _refilling;      // the list is being filled again: its selection is not the user's
     private string? _armedDelete; // the preset a first press of Delete asked about
 
     /// <param name="picked">Called with the effect that was selected in the list.</param>
@@ -107,15 +108,20 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
             _currentInfo = now;
             _picked(now);
         }
-        Items.Clear(); // the list drops its selection; the effect picked last stays picked
-        foreach (var item in Matching(Search ?? "")) Items.Add(item);
-        Selected = Items.FirstOrDefault(i => i.Info == _currentInfo);
+        _refilling = true; // selecting the picked effect again must not play it on the lights
+        try
+        {
+            Items.Clear(); // the list drops its selection; the effect picked last stays picked
+            foreach (var item in Matching(Search ?? "")) Items.Add(item);
+            Selected = Items.FirstOrDefault(i => i.Info == _currentInfo);
+        }
+        finally { _refilling = false; }
     }
 
     partial void OnSelectedChanged(EffectLibraryItem? value)
     {
         if (_armedDelete != null) (_armedDelete, PresetStatus) = (null, null); // the question was about another entry
-        if (HasFocus && value != null && value.Info != _previewed) Preview(value.Info); // also by the arrow keys; a click got there first
+        if (HasFocus && !_refilling && value != null && value.Info != _previewed) Preview(value.Info); // also by the arrow keys; a click got there first
         if (value == null || value.Info == _currentInfo) return;
         _currentInfo = value.Info;
         if (value.IsPreset) PresetName = value.Name; // saving again updates it
