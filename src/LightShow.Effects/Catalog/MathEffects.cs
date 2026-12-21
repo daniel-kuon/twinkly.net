@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 using LightShow.Core;
 using static LightShow.Effects.Fx;
 
@@ -73,46 +74,60 @@ public sealed class RainbowAngle : CatalogEffect
     }
 }
 
-/// <summary>Shells of light growing out of <see cref="Center"/> and fading as they expand, each in the next palette color.
-/// Params: speed (pulses/s), width (shell thickness, normalized).</summary>
+/// <summary>Shells of light growing out of a center and fading as they expand, each in the next palette color.
+/// Params: x, y, z (the center, 0..1 of the bounding box), speed (pulses/s), width (shell thickness, normalized).</summary>
 public sealed class SpherePulse : PaletteEffect
 {
-    public SpherePulse() => Defaults(("speed", 0.4f), ("width", 0.25f));
+    public SpherePulse() => Defaults(("x", 0.5f), ("y", 0.5f), ("z", 0.5f), ("speed", 0.4f), ("width", 0.25f));
 
-    /// <summary>Normalized (0..1 bounding box) coordinates.</summary>
-    public Vector3 Center { get; set; } = new(0.5f, 0.5f, 0.5f);
+    /// <summary>Only for shows saved before the center became the parameters x, y, z: setting it stores them as constants.
+    /// Reads as null, so it is not saved again.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Vector3? Center
+    {
+        get => null;
+        set { if (value is { } v) Defaults(("x", v.X), ("y", v.Y), ("z", v.Z)); }
+    }
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
         float beat = Phase("speed", c, localTime), p = Frac(beat), width = P("width", c, localTime);
         var color = PalFor(c).Sample(MathF.Floor(beat) * 0.17f);
+        var center = CenterNow(c, localTime);
         for (int i = 0; i < g.Count; i++)
-            output[i] = Px(color, Shell(g.Normalized[i], Center, p * (1f + width), width) * (1f - p));
+            output[i] = Px(color, Shell(g.Normalized[i], center, p * (1f + width), width) * (1f - p));
     }
 }
 
-/// <summary>Continuous waves running outward from <see cref="Center"/> (the tree top by default), palette low in the troughs and high on the crests.
-/// Params: speed (waves/s), frequency (waves per normalized unit).</summary>
+/// <summary>Continuous waves running outward from a center (the tree top by default), palette low in the troughs and high on the crests.
+/// Params: x, y, z (the center, 0..1 of the bounding box), speed (waves/s), frequency (waves per normalized unit).</summary>
 public sealed class Ripples : PaletteEffect
 {
     public Ripples()
     {
         PaletteName = "Ice";
-        Defaults(("speed", 0.6f), ("frequency", 2.5f));
+        Defaults(("x", 0.5f), ("y", 1f), ("z", 0.5f), ("speed", 0.6f), ("frequency", 2.5f));
     }
 
-    /// <summary>Normalized (0..1 bounding box) coordinates.</summary>
-    public Vector3 Center { get; set; } = new(0.5f, 1f, 0.5f);
+    /// <summary>Only for shows saved before the center became the parameters x, y, z: setting it stores them as constants.
+    /// Reads as null, so it is not saved again.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Vector3? Center
+    {
+        get => null;
+        set { if (value is { } v) Defaults(("x", v.X), ("y", v.Y), ("z", v.Z)); }
+    }
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
         var pal = PalFor(c);
         float shift = Phase("speed", c, localTime), frequency = P("frequency", c, localTime);
+        var center = CenterNow(c, localTime);
         for (int i = 0; i < g.Count; i++)
         {
-            float d = Vector3.Distance(g.Normalized[i], Center);
+            float d = Vector3.Distance(g.Normalized[i], center);
             output[i] = Px(Ramp(pal, 0.5f + 0.5f * MathF.Cos(Tau * (d * frequency - shift))), 1f);
         }
     }

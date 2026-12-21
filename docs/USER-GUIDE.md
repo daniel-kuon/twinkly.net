@@ -348,6 +348,11 @@ and masks. The open show is shared with the Timeline screen.
   - **Music**: an input (Bass, Mid, Treble, Level, BeatPulse) mapped from a value at silence to a value at full input.
 - **Sphere**: center and radius are **Saved in** percent or meters. Percent carries over to other installations;
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
+- **Balls** (family Shape): like Sphere, but each ball has its own parameters, named `1.x`, `1.y`, `1.z`, `1.radius`,
+  `1.inner` (radius of a hole in the middle, 0 = solid), `1.softness` and `1.brightness`. Where balls overlap, the
+  brightest wins per color channel.
+- **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is saved as the parameters `x`, `y`, `z`. Older shows keep
+  their center.
 - **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
   `t` (seconds), `bass mid treble level beat`. A broken formula is shown in red and renders as 0.
   Functions: `sin cos tan abs min max pow sqrt floor frac clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x)

@@ -330,8 +330,8 @@ public sealed class EffectEditorTests : IDisposable
             Assert.Equal((1.0, "m", "Center X"), (fields[0].Value, fields[0].Unit, fields[0].Label)); // 50 % of 2 m
             fields[0].Value = 0.5;
             fields[2].Value = 1;
-            dynamic content = layer.Layer.Content;
-            Vector3 center = content.Center;
+            var p = layer.Layer.Content.Params;
+            var center = new Vector3(((ConstantParam)p["x"]).Value, ((ConstantParam)p["y"]).Value, ((ConstantParam)p["z"]).Value);
             Assert.Equal((0.25f, 1f), (center.X, center.Z));
             Assert.Equal(effect == "ripples" ? 1f : 0.5f, center.Y); // untouched
         }

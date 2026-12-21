@@ -13,6 +13,9 @@ public abstract class CatalogEffect : Effect
 
     protected float P(string name, EffectContext c, double localTime) => P(name, c, localTime, 0f);
 
+    /// <summary>The parameters x, y, z now, as one point.</summary>
+    protected Vector3 CenterNow(EffectContext c, double localTime) => new(P("x", c, localTime), P("y", c, localTime), P("z", c, localTime));
+
     private const double Step = 1.0 / 60.0;
     private readonly Dictionary<string, (int Steps, double Sum)> _phases = [];
 

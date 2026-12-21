@@ -572,29 +572,20 @@ public sealed partial class LayerViewModel : ObservableObject
     public List<NumberField>? CenterFields { get; }
     private readonly float[] _center = [];
 
-    private static Vector3? CenterOf(Effect effect) => effect switch
+    // The center is the effect's parameters x, y, z; shown here as plain numbers until they get their own editor.
+    private static Vector3? CenterOf(Effect effect)
     {
-        SpherePulse e => e.Center,
-        Ripples e => e.Center,
-        BeatBurst e => e.Center,
-        _ => null,
-    };
+        if (effect is not (SpherePulse or Ripples or BeatBurst)) return null;
+        float At(string name) => (effect.Params.GetValueOrDefault(name) as ConstantParam)?.Value ?? 0.5f;
+        return new Vector3(At("x"), At("y"), At("z"));
+    }
 
     private void CenterChanged(NumberField field)
     {
         if (_loading) return;
         int i = CenterFields!.IndexOf(field);
         _center[i] = _ctx.FromDisplay(field.Value, CoordinateUnit.Percent, Dim.X + i);
-        var center = new Vector3(_center[0], _center[1], _center[2]);
-        _ctx.Edit(() =>
-        {
-            switch (Layer.Content)
-            {
-                case SpherePulse e: e.Center = center; break;
-                case Ripples e: e.Center = center; break;
-                case BeatBurst e: e.Center = center; break;
-            }
-        });
+        _ctx.Edit(() => Layer.Content.Params["xyz"[i].ToString()] = new ConstantParam(_center[i]));
     }
 
     public bool IsExpression => Layer.Content is ExpressionEffect;
@@ -657,6 +648,7 @@ public sealed partial class LayerViewModel : ObservableObject
         Params.Clear();
         foreach (var (name, value) in effect.Params.OrderBy(p => p.Key))
         {
+            if (CenterFields != null && name is "x" or "y" or "z") continue; // edited as the center
             // A sphere's center and radius are coordinates, stored in the sphere's own unit.
             var dim = effect is not SphereEffect ? Dim.None : name switch { "x" => Dim.X, "y" => Dim.Y, "z" => Dim.Z, "radius" => Dim.Length, _ => Dim.None };
             CoordinateUnit Stored() => (effect as SphereEffect)?.Unit ?? CoordinateUnit.Percent;

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 using LightShow.Core;
 using static LightShow.Effects.Fx;
 
@@ -63,14 +64,20 @@ public sealed class VuFill : PaletteEffect
     }
 }
 
-/// <summary>Every beat throws a shell of light out from <see cref="Center"/> that fades as the beat decays.
-/// Params: size (radius reached when the beat has died away, normalized), width (shell thickness), colorSpeed (palette lengths/s).</summary>
+/// <summary>Every beat throws a shell of light out from a center that fades as the beat decays.
+/// Params: x, y, z (the center, 0..1 of the bounding box), size (radius reached when the beat has died away, normalized), width (shell thickness), colorSpeed (palette lengths/s).</summary>
 public sealed class BeatBurst : PaletteEffect
 {
-    public BeatBurst() => Defaults(("size", 1f), ("width", 0.25f), ("colorSpeed", 0.1f));
+    public BeatBurst() => Defaults(("x", 0.5f), ("y", 0.5f), ("z", 0.5f), ("size", 1f), ("width", 0.25f), ("colorSpeed", 0.1f));
 
-    /// <summary>Normalized (0..1 bounding box) coordinates.</summary>
-    public Vector3 Center { get; set; } = new(0.5f, 0.5f, 0.5f);
+    /// <summary>Only for shows saved before the center became the parameters x, y, z: setting it stores them as constants.
+    /// Reads as null, so it is not saved again.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Vector3? Center
+    {
+        get => null;
+        set { if (value is { } v) Defaults(("x", v.X), ("y", v.Y), ("z", v.Z)); }
+    }
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
@@ -78,7 +85,8 @@ public sealed class BeatBurst : PaletteEffect
         float pulse = Sat(c.Music.BeatPulse), width = P("width", c, localTime);
         float radius = (1f - pulse) * P("size", c, localTime);
         var color = PalFor(c).Sample(Phase("colorSpeed", c, localTime));
+        var center = CenterNow(c, localTime);
         for (int i = 0; i < g.Count; i++)
-            output[i] = Px(color, Shell(g.Normalized[i], Center, radius, width) * pulse);
+            output[i] = Px(color, Shell(g.Normalized[i], center, radius, width) * pulse);
     }
 }

@@ -31,6 +31,7 @@ public static class EffectRegistry
         Add<Fireworks>("fireworks", "Fireworks", "Random", "Bursts at random spots: a flash that expands into a glittering shell.");
 
         Add<SphereEffect>("sphere", "Sphere", "Shape", "A ball (or shell) of one color at a place and size you choose; keyframe it to move.");
+        Add<Balls>("balls", "Balls", "Shape", "Balls of light you place, size and color; each can move, grow and have a hole.");
 
         Add<Solid>("solid", "Solid Color", "Classic", "One color everywhere.");
         Add<Chase>("chase", "Chase", "Classic", "Comets running along the wiring, one palette color after the other.");
