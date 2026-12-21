@@ -181,11 +181,12 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     /// when it ends (or on <see cref="StopPreview"/>) that plays on. With nothing to return to, the engine stops.</summary>
     // ponytail: the effect object is the show's own, so edits show at once; trails it built up in the preview may
     // linger for a moment in the show underneath. Preview a copy if that ever shows.
-    public void Preview(Effect effect, double seconds, bool loop)
-    {
-        var scene = new Scene { Layers = [new Layer { Content = effect }] };
+    public void Preview(Effect effect, double seconds, bool loop) =>
+        Preview(new Scene { Layers = [new Layer { Content = effect }] }, seconds, loop);
+
+    /// <summary>Like <see cref="Preview(Effect, double, bool)"/> for a stack of layers, e.g. one layer with its mask.</summary>
+    public void Preview(Scene scene, double seconds, bool loop) =>
         Preview(seconds, loop, renderer => (t, frame) => renderer.RenderScene(scene, t, MusicFrame.Silent, frame));
-    }
 
     /// <summary>Like <see cref="Preview(Effect, double, bool)"/> for a group, for its own length.</summary>
     public void Preview(GroupDefinition group, bool loop) =>

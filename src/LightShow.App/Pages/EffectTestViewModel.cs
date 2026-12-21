@@ -8,72 +8,135 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-/// <summary>One numeric effect parameter with a slider range guessed from its default.</summary>
-public sealed partial class ParamViewModel(string name, float value, Action<string, float> changed) : ObservableObject
+public sealed partial class SceneViewModel(Scene scene) : ObservableObject
 {
-    public string Name => name;
-    // ponytail: effects do not declare parameter ranges; twice the default is a guess. The number box takes any value.
-    public double Min { get; } = Math.Min(0, 2 * value);
-    public double Max { get; } = Math.Max(1, 2 * value);
-    [ObservableProperty] public partial double Value { get; set; } = value;
-    partial void OnValueChanged(double value) => changed(name, (float)value);
+    public Scene Scene => scene;
+    [ObservableProperty] public partial string Name { get; set; } = scene.Name;
+    partial void OnNameChanged(string value) => scene.Name = value ?? "";
 }
 
-/// <summary>Plays one effect on an installation's real lights (through <see cref="OutputEngine"/>), with a preview.
-/// Nothing lights up before Play is pressed and Stop switches the lights off; no error leaves this class, they end up
-/// in <see cref="Status"/>.</summary>
+/// <summary>The effect editor: a show's scenes, each a stack of layers (effect, parameters, masks, blending), played or
+/// previewed on an installation's real lights (through the app's <see cref="OutputEngine"/>) and/or in the 3D view.
+/// Nothing lights up before Play or Preview is pressed and Stop switches the lights off; no error leaves this class,
+/// they end up in <see cref="Status"/>.</summary>
 public sealed partial class EffectTestViewModel : PageViewModel
 {
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly OutputEngine _output;
-    private Scene _scene = null!;
-    private bool _connecting;
+    private readonly TimeProvider? _time;
+    private readonly Action<Action>? _post;
+    private readonly EditorContext _ctx;
+    private OutputEngine? _view; // plays for the 3D view only, on virtual devices
+    private OutputEngine _active; // the engine this screen played on last
+    private Show _show = new();
+    private bool _connecting, _looping, _playingScene;
 
-    public EffectTestViewModel(Workspace workspace, AppSettings settings, OutputEngine output) : base("Effects")
+    /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
+    public EffectTestViewModel(Workspace workspace, AppSettings settings, OutputEngine output, TimeProvider? time = null,
+        Action<Action>? post = null) : base("Effects")
     {
         _workspace = workspace;
         _settings = settings;
-        _output = output;
-        output.StatusChanged += () =>
+        _output = _active = output;
+        _time = time;
+        _post = post;
+        _ctx = new EditorContext(settings, Edit);
+        Watch(output);
+        settings.PropertyChanged += (_, e) =>
         {
-            if (!IsPlaying || _connecting) return; // another screen's output, or the engine stopping what played before
-            Status = output.StatusText;
-            if (output.Status == OutputStatus.Stopped) IsPlaying = false; // it stopped by itself
-        };
-        output.FrameRendered += frame =>
-        {
-            if (IsPlaying) Colors = frame;
+            if (e.PropertyName != nameof(AppSettings.DisplayUnit)) return;
+            OnPropertyChanged(nameof(DisplayUnit));
+            RebuildLayers();
         };
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
+        SetShow(BlankShow(), "Show 1");
         Refresh();
     }
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
 
+    public ObservableCollection<string> ShowNames { get; } = [];
+    /// <summary>The saved show to open with <see cref="LoadShowCommand"/>.</summary>
+    [ObservableProperty] public partial string? SelectedShowName { get; set; }
+    /// <summary>The name the show is saved under.</summary>
+    [ObservableProperty] public partial string ShowName { get; set; } = "";
+    /// <summary>What does not fit the installation, e.g. devices the show uses that it does not have; null if all fits.</summary>
+    [ObservableProperty] public partial string? Notice { get; private set; }
+
+    public ObservableCollection<SceneViewModel> Scenes { get; } = [];
+    [ObservableProperty] public partial SceneViewModel? SelectedScene { get; set; }
+
+    /// <summary>The selected scene's layers, bottom first.</summary>
+    public ObservableCollection<LayerViewModel> Layers { get; } = [];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Params))] public partial LayerViewModel? SelectedLayer { get; set; }
+    /// <summary>The selected layer's effect parameters.</summary>
+    public IReadOnlyList<ParamViewModel> Params => SelectedLayer?.Params ?? [];
+
+    /// <summary>The effect <see cref="AddLayerCommand"/> adds.</summary>
     public IReadOnlyList<EffectInfo> Effects => EffectRegistry.All;
     [ObservableProperty] public partial EffectInfo SelectedEffect { get; set; }
-    public ObservableCollection<ParamViewModel> Params { get; } = [];
 
-    /// <summary>Frames per second rendered; applies from the next Play.</summary>
+    public ObservableCollection<GroupDefinition> Groups { get; } = [];
+    [ObservableProperty] public partial GroupDefinition? SelectedGroup { get; set; }
+    /// <summary>Preview <see cref="SelectedGroup"/> instead of the selected layer.</summary>
+    [ObservableProperty] public partial bool PreviewGroup { get; set; }
+
+    /// <summary>Play and preview on the real lights. Applies from the next start.</summary>
+    [ObservableProperty] public partial bool OnLights { get; set; } = true;
+    /// <summary>Show what plays in the 3D view. With <see cref="OnLights"/> off nothing is sent to the lights.</summary>
+    [ObservableProperty] public partial bool In3D { get; set; } = true;
+    /// <summary>Repeat the preview until it is stopped; off plays it once per press.</summary>
+    [ObservableProperty] public partial bool Loop { get; set; } = true;
+    /// <summary>Length of a layer's preview. A group plays for its own length.</summary>
+    [ObservableProperty] public partial double PreviewSeconds { get; set; } = 5;
+    /// <summary>Frames per second rendered; applies from the next start.</summary>
     [ObservableProperty] public partial double Fps { get; set; } = 15;
     [ObservableProperty] public partial bool IsPlaying { get; private set; }
-    [ObservableProperty] public partial string Status { get; private set; } = "Pick an installation and an effect, then press Play.";
+    [ObservableProperty] public partial string Status { get; private set; } = "Pick an installation, then press Play or Preview.";
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
+    public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
+
+    /// <summary>Changes the show while neither engine renders a frame.</summary>
+    private void Edit(Action change)
+    {
+        lock (_output.Sync)
+            if (_view is { } view) lock (view.Sync) change();
+            else change();
+    }
+
+    private void Watch(OutputEngine engine)
+    {
+        engine.StatusChanged += () =>
+        {
+            if (engine != _active || !IsPlaying || _connecting) return; // another screen's output, or the engine stopping what played before
+            Status = engine.StatusText;
+            if (engine.Status == OutputStatus.Stopped) IsPlaying = _looping = _playingScene = false; // it stopped by itself
+        };
+        engine.FrameRendered += frame =>
+        {
+            if (IsPlaying && engine == _active && In3D) Colors = frame;
+        };
+    }
 
     [RelayCommand]
     public void Refresh()
     {
         string? keep = Selected?.Id ?? _settings.LastInstallationId;
         Installations.Clear();
+        ShowNames.Clear();
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            foreach (string name in _workspace.ShowNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
-        Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        bool same = Selected == now;
+        Selected = now;
+        if (same) LoadSelected(); // it may have been edited on another screen
     }
 
     public override void Entered() => Refresh();
@@ -81,55 +144,276 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <summary>Leaving the screen stops the output and switches the lights off.</summary>
     public override Task LeaveAsync() => Stop();
 
-    partial void OnSelectedChanged(InstallationChoice? value)
+    partial void OnSelectedChanged(InstallationChoice? value) => LoadSelected();
+
+    private void LoadSelected()
     {
-        if (value == null || IsPlaying) return;
-        try { Positions = [.. _workspace.LoadInstallation(value.Id).Leds.Select(l => l.Position)]; }
+        if (IsPlaying) return; // the view must keep matching the frames; Play reads it again
+        try { SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null); }
         catch (Exception e) { Status = e.Message; }
     }
 
-    partial void OnSelectedEffectChanged(EffectInfo value)
+    private void SetInstallation(Installation? inst)
     {
-        if (value == null) return; // the combo box clears its selection while its list changes
-        var effect = value.Create();
-        _scene = new Scene { Name = "Test", Layers = [new Layer { Content = effect }] };
-        if (IsPlaying && !_connecting) _output.Play(_scene);
-        Params.Clear();
-        foreach (var (name, p) in effect.Params.OrderBy(p => p.Key))
-            if (p is ConstantParam c)
-                Params.Add(new ParamViewModel(name, c.Value, (n, v) => { lock (_output.Sync) effect.Params[n] = new ConstantParam(v); }));
+        _ctx.Installation = inst;
+        var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
+        _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
+        Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
+        RebuildLayers();
+        Validate();
+    }
+
+    // ----- show and scenes -----
+
+    [RelayCommand]
+    private async Task NewShow()
+    {
+        await Stop();
+        SetShow(BlankShow(), "Show 1");
+    }
+
+    private Show BlankShow() =>
+        new() { Scenes = [new Scene { Name = "Scene 1", Layers = [new Layer { Content = SelectedEffect.Create() }] }] };
+
+    [RelayCommand]
+    private async Task LoadShow()
+    {
+        if (SelectedShowName is not { } name) return;
+        await Stop();
+        try
+        {
+            SetShow(_workspace.LoadShow(name), name);
+            Status = $"Opened '{name}'.";
+        }
+        catch (Exception e) { Status = e.Message; }
     }
 
     [RelayCommand]
-    private async Task Play()
+    private void SaveShow()
     {
-        if (IsPlaying) return;
+        try
+        {
+            _workspace.SaveShow(ShowName.Trim(), _show);
+            if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
+            Status = $"Saved '{ShowName.Trim()}'.";
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    private void SetShow(Show show, string name)
+    {
+        _show = _ctx.Show = show;
+        ShowName = name;
+        if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
+        Scenes.Clear();
+        foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene));
+        Groups.Clear();
+        foreach (var group in show.Groups) Groups.Add(group);
+        SelectedGroup = Groups.FirstOrDefault();
+        if (SelectedGroup == null) PreviewGroup = false;
+        SelectedScene = Scenes[0];
+        Validate();
+    }
+
+    [RelayCommand]
+    private void AddScene()
+    {
+        var scene = new Scene { Name = $"Scene {Scenes.Count + 1}" };
+        _show.Scenes.Add(scene);
+        Scenes.Add(new SceneViewModel(scene));
+        SelectedScene = Scenes[^1];
+    }
+
+    [RelayCommand]
+    private void RemoveScene()
+    {
+        if (SelectedScene is not { } scene || Scenes.Count < 2) return; // a show keeps one scene to edit
+        int at = Scenes.IndexOf(scene);
+        SelectedScene = Scenes[at == 0 ? 1 : at - 1]; // first, so a scene that plays is replaced before it goes
+        _show.Scenes.Remove(scene.Scene);
+        Scenes.Remove(scene);
+    }
+
+    partial void OnSelectedSceneChanged(SceneViewModel? value)
+    {
+        RebuildLayers();
+        if (value != null && _playingScene && IsPlaying && !_connecting) _active.Play(value.Scene);
+    }
+
+    /// <summary>What the show refers to that is not there: devices and device groups the installation does not have
+    /// (they light nothing), and values set on group copies for parameters their group does not expose.</summary>
+    private void Validate()
+    {
+        var tracks = _show.Timelines.Concat(_show.Groups.Select(g => g.Content)).SelectMany(t => t.Tracks).ToList();
+        var problems = new List<string>();
+        if (_ctx.Installation is { } inst)
+        {
+            var masks = _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Mask).Concat(tracks.Select(t => t.Mask)).SelectMany(Flatten).ToList();
+            string[] devices = [.. masks.SelectMany(m => m is DeviceSetMask set ? set.DeviceIds ?? [] : m is ChainRangeMask chain ? [chain.DeviceId] : [])
+                .Where(id => id != null && inst.Devices.TrueForAll(d => d.Id != id)).Distinct()];
+            if (devices.Length > 0)
+            {
+                IReadOnlyList<DeviceInfo> known = [];
+                try { known = _workspace.LoadRegistry().Devices; }
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { } // ids will do
+                problems.Add($"This show uses devices that are not in '{inst.Name}': " +
+                             $"{string.Join(", ", devices.Select(id => known.FirstOrDefault(d => d.Id == id)?.Name ?? id))}. They light nothing here.");
+            }
+            string[] groups = [.. masks.OfType<DeviceGroupMask>().Select(m => m.GroupName).Where(n => n != null && !inst.DeviceGroups.ContainsKey(n)).Distinct()];
+            if (groups.Length > 0)
+                problems.Add($"'{inst.Name}' has no device group {string.Join(", ", groups.Select(n => $"'{n}'"))}: layers limited to it light nothing here.");
+        }
+
+        var copies = _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Content).Concat(tracks.SelectMany(t => t.Clips).Select(c => c.Content)).OfType<GroupInstanceEffect>();
+        foreach (var copy in copies)
+            if (_show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition)
+                problems.Add("A group copy refers to a group that is not in the show; it draws nothing.");
+            else if (copy.Overrides.Keys.Where(name => definition.Exposed.TrueForAll(e => e.Name != name)).ToList() is { Count: > 0 } unknown)
+                problems.Add($"Group '{definition.Name}' has no adjustable parameter {string.Join(", ", unknown.Select(n => $"'{n}'"))}; the value set on a copy is ignored.");
+        Notice = problems.Count == 0 ? null : string.Join("\n", problems.Distinct());
+
+        static IEnumerable<Mask> Flatten(Mask? mask) =>
+            mask is AllMask all ? (all.Masks ?? []).SelectMany(Flatten) : mask == null ? [] : [mask];
+    }
+
+    // ----- layers -----
+
+    private void RebuildLayers()
+    {
+        int keep = SelectedLayer is { } selected ? Layers.IndexOf(selected) : 0;
+        Layers.Clear();
+        foreach (var layer in SelectedScene?.Scene.Layers ?? []) Layers.Add(new LayerViewModel(layer, _ctx));
+        SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Clamp(keep, 0, Layers.Count - 1)];
+    }
+
+    partial void OnSelectedLayerChanged(LayerViewModel? value)
+    {
+        if (value != null && _looping && IsPlaying && !_connecting) StartPreview(); // the preview follows the selection
+    }
+
+    /// <summary>Adds <see cref="SelectedEffect"/> on top of the selected scene.</summary>
+    [RelayCommand]
+    private void AddLayer()
+    {
+        if (SelectedScene is not { } scene || SelectedEffect is not { } info) return;
+        var layer = new Layer { Content = info.Create() };
+        Edit(() => scene.Scene.Layers.Add(layer));
+        Layers.Add(new LayerViewModel(layer, _ctx));
+        SelectedLayer = Layers[^1];
+    }
+
+    [RelayCommand]
+    private void RemoveLayer()
+    {
+        if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
+        int at = Layers.IndexOf(layer);
+        Edit(() => scene.Scene.Layers.Remove(layer.Layer));
+        Layers.RemoveAt(at);
+        SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Min(at, Layers.Count - 1)];
+    }
+
+    /// <summary>Moves the selected layer one place towards the top ("1") or the bottom ("-1").</summary>
+    [RelayCommand]
+    private void MoveLayer(string direction)
+    {
+        if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
+        int at = Layers.IndexOf(layer), to = at + int.Parse(direction, System.Globalization.CultureInfo.InvariantCulture);
+        if (to < 0 || to >= Layers.Count) return;
+        var layers = scene.Scene.Layers;
+        Edit(() => (layers[at], layers[to]) = (layers[to], layers[at]));
+        Layers.Move(at, to);
+        SelectedLayer = layer;
+    }
+
+    // ----- output -----
+
+    /// <summary>Starts the output on the selected installation unless this screen already plays.</summary>
+    /// <returns>False if it could not start; <see cref="Status"/> says why.</returns>
+    private async Task<bool> EnsureStarted()
+    {
+        if (IsPlaying) return true;
         IsPlaying = _connecting = true;
         try
         {
+            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
             if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
-            Positions = [.. inst.Leds.Select(l => l.Position)];
+            SetInstallation(inst);
             Status = "Connecting…";
-            await _output.StartAsync(inst, new Show(), Math.Clamp(Fps, 1, 60));
+            if (OnLights) _active = _output;
+            else
+            {
+                // The same engine on stand-in devices: what the 3D view shows is rendered exactly as for the lights.
+                _active = new OutputEngine(new DeviceSession((_, address) =>
+                {
+                    var d = inst.Devices.First(d => d.Address == address);
+                    return new VirtualDevice(d.Id, d.PixelCount, d.Format);
+                }, _time), _time, _post);
+                Watch(_active);
+                Edit(() => _view = _active);
+            }
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
             if (!IsPlaying) // stopped or left while connecting
             {
-                await _output.StopAsync();
-                return;
+                await _active.StopAsync();
+                return false;
             }
-            _output.Play(_scene);
             _settings.LastInstallationId = choice.Id;
-            Status = _output.StatusText;
+            Status = _active.StatusText;
+            return true;
         }
         catch (Exception e)
         {
             IsPlaying = false;
             Status = e.Message;
+            return false;
         }
         finally
         {
             _connecting = false;
         }
+    }
+
+    /// <summary>Plays the selected scene until Stop.</summary>
+    [RelayCommand]
+    private async Task Play()
+    {
+        if (SelectedScene is not { } scene || !await EnsureStarted()) return;
+        _playingScene = true;
+        _active.Play((SelectedScene ?? scene).Scene);
+    }
+
+    /// <summary>Shows the selected layer (or group) alone, once or looping, in place of the scene if one plays.</summary>
+    [RelayCommand]
+    private async Task Preview()
+    {
+        if (PreviewGroup ? SelectedGroup == null : SelectedLayer == null)
+        {
+            Status = "Select a layer or a group to preview.";
+            return;
+        }
+        if (await EnsureStarted()) StartPreview();
+    }
+
+    private void StartPreview()
+    {
+        _looping = Loop;
+        if (PreviewGroup && SelectedGroup is { } group) _active.Preview(group, Loop);
+        else if (SelectedLayer is { } layer && SelectedScene is { } scene)
+        {
+            // A modifier changes what is below it, so it is previewed on top of the layers under it.
+            var below = scene.Scene.Layers.OrderBy(l => l.Priority).TakeWhile(l => l != layer.Layer);
+            _active.Preview(new Scene { Layers = layer.Layer.Content is Modifier ? [.. below, layer.Layer] : [layer.Layer] },
+                Math.Max(PreviewSeconds, 0.1), Loop);
+        }
+    }
+
+    /// <summary>Ends the preview: the scene plays on, or the lights go off if none was playing.</summary>
+    [RelayCommand]
+    private void StopPreview()
+    {
+        _looping = false;
+        if (IsPlaying) _active.StopPreview();
     }
 
     /// <summary>Stops the output and switches the lights off. Does nothing while this screen is not playing, so
@@ -138,8 +422,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private async Task Stop()
     {
         if (!IsPlaying) return;
-        IsPlaying = false;
-        await _output.StopAsync();
-        Status = _output.StatusText is { Length: > 0 } text ? text : "Stopped.";
+        IsPlaying = _looping = _playingScene = false;
+        await _active.StopAsync();
+        Status = _active.StatusText is { Length: > 0 } text ? text : "Stopped.";
     }
 }
