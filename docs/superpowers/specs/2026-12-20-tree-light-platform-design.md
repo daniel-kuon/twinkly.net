@@ -536,3 +536,35 @@ Each step leaves something usable:
 - 3D view rendering technique (Avalonia drawing vs OpenGL control), as long as it
   handles a few thousand glowing points smoothly on a phone.
 - Project/solution structure beyond the layout above.
+
+## Additions round 6 (2026-12-21): presets, positioning, easing, balls
+
+User requests: effect presets (done, commit 2d32b3d); position effects on the simulated lights; a wall
+(2D) installation shown flat, no rotation, zoomed only to fit; positions driven by expressions or by keyframes
+with transitions (hard cut, linear, Bezier); clicking an effect in the list plays it on the real lights before it
+is dragged to the timeline; mouse tilt wheel moves the playhead (primary wheel keeps scrolling the view); a ball
+effect with several balls, each with size, color, position, inner radius (hole), all changeable over time;
+modifiers like gravity apply on top (the existing modifier layers, user's choice).
+
+Decisions (user): Bezier = ease presets per keyframe (Hard cut, Linear, Ease in, Ease out, Ease in-out).
+Click preview runs while the effect list has focus; clicking the playhead or a timeline clip (list loses focus)
+ends it and the screen's own output takes over again.
+
+Decisions (mine):
+- Easing belongs to a keyframe and shapes the segment from it to the next key. Ease curves are the CSS
+  cubic-bezier presets (ease-in 0.42,0,1,1; ease-out 0,0,0.58,1; ease-in-out 0.42,0,0.58,1). Old files: Linear.
+- An expression parameter is a fourth parameter kind beside constant, keyframes and music: one formula over
+  t (seconds since the clip/layer start) and the music values (bass, mid, treble, level, beat); per-LED
+  variables are 0 there. A bad formula gives 0 and shows its error, like expression effects.
+- The center of Sphere Pulse, Ripples and Beat Burst becomes parameters x, y, z (share of the bounding box), so
+  it can be keyframed, follow the music or a formula. Old shows with a stored Center still load.
+- New effect **Balls** (family Shape): any number of balls; per ball a color and parameters x, y, z, radius,
+  inner (radius of the hole, 0 = solid), softness, brightness, in the effect's unit (percent or meters, like
+  Sphere). Overlapping balls: the brightest wins per channel. Sphere stays for old shows.
+- Placing on the view: the selected layer's or clip's position parameters show as handles in the 3D/2D view;
+  drag a handle to move it (2D: on the wall plane; 3D: in the screen plane at the handle's depth). A constant
+  parameter changes its value; a keyframed one gets a key at the playhead (Timeline) or updates the key at the
+  preview time (Effects); a formula or music parameter cannot be dragged (the status says why).
+- Wall installations (Mode Wall2D): the view looks straight at the wall, no orbit; it fits the wall on load and
+  resize, wheel zoom and right-drag pan stay.
+- Tilt wheel step: one beat when the timeline has beats and snapping is on, else 0.25 s per notch.
