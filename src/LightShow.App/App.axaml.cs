@@ -74,7 +74,12 @@ public partial class App : Application
             .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>()))
             .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton(_ => new PageViewModel("Timeline"))
-            .AddSingleton(_ => new PageViewModel("Music"))
+            .AddSingleton<IAudioPlayer, SoundFlowAudioPlayer>() // loads nothing native before its first use
+            .AddSingleton<IFilePicker, StorageFilePicker>()
+            .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),
+                s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<OutputEngine>()))
+            .AddSingleton<PageViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
+                s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>()))
             .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))
             .AddSingleton<ShellViewModel>();
     }

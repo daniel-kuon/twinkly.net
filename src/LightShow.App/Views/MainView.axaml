@@ -134,6 +134,9 @@
         <DataTemplate x:DataType="pages:EffectTestViewModel">
           <pages:EffectTestView />
         </DataTemplate>
+        <DataTemplate x:DataType="vm:MusicViewModel">
+          <views:MusicView />
+        </DataTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel Spacing="12">
             <TextBlock Text="{Binding Title}" FontSize="24" />

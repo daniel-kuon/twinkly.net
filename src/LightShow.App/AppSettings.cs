@@ -19,6 +19,9 @@ public sealed partial class AppSettings : ObservableObject
     /// whoever changes it saves the settings.</summary>
     public Dictionary<string, double> AudioLatencyMs { get; set; } = new();
 
+    /// <summary>The output device calibrated last; its delay stands in for a device that was never calibrated.</summary>
+    public string? LastCalibratedAudioDevice { get; set; }
+
     /// <summary>The installation that was open last, to reopen it on start.</summary>
     [ObservableProperty] public partial string? LastInstallationId { get; set; }
 }
