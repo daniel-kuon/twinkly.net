@@ -27,6 +27,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private readonly TimeProvider? _time;
     private readonly Action<Action>? _post;
     private readonly EditorContext _ctx;
+    private readonly ShowDocument _document;
     private OutputEngine? _view; // plays for the 3D view only, on virtual devices
     private DeviceSession? _viewSession;
     private Action? _unwatchView;
@@ -36,9 +37,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private string? _loadedId; // the installation the editor shows
 
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
+    /// <param name="document">The open show, shared with the Timeline screen; null gives this screen one of its own.</param>
     public EffectTestViewModel(Workspace workspace, AppSettings settings, OutputEngine output, TimeProvider? time = null,
-        Action<Action>? post = null) : base("Effects")
+        Action<Action>? post = null, ShowDocument? document = null) : base("Effects")
     {
+        _document = document ?? new ShowDocument(workspace);
         _workspace = workspace;
         _settings = settings;
         _output = _active = output;
@@ -53,7 +56,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
             RebuildLayers();
         };
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
-        SetShow(BlankShow(), "Show 1");
+        _document.Changed += SetShow;
+        SetShow();
+        Seed();
         Refresh();
     }
 
@@ -154,7 +159,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
-            foreach (string name in _workspace.ShowNames()) ShowNames.Add(name);
+            foreach (string name in _document.SavedNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
         var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
@@ -163,7 +168,17 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (same) LoadSelected(); // it may have been edited on another screen
     }
 
-    public override void Entered() => Refresh();
+    public override void Entered()
+    {
+        Refresh();
+        // The Timeline screen edits the same show: read again what it may have changed.
+        if (!ReferenceEquals(_show, _document.Show) || !_show.Scenes.SequenceEqual(Scenes.Select(s => s.Scene)) || !_show.Groups.SequenceEqual(Groups)) SetShow();
+        else
+        {
+            ShowName = _document.Name;
+            Validate();
+        }
+    }
 
     /// <summary>Leaving the screen stops the output and switches the lights off.</summary>
     public override Task LeaveAsync() => Stop();
@@ -198,11 +213,17 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private async Task NewShow()
     {
         await Stop();
-        SetShow(BlankShow(), "Show 1");
+        _document.New(); // comes back through SetShow
+        Seed();
     }
 
-    private Show BlankShow() =>
-        new() { Scenes = [new Scene { Name = "Scene 1", Layers = [new Layer { Content = SelectedEffect.Create() }] }] };
+    /// <summary>Gives a show that is still empty one layer to start with.</summary>
+    private void Seed()
+    {
+        if (_show is not { Scenes: [{ Layers.Count: 0 } scene], Timelines: [] or [{ Tracks: [] or [{ Clips.Count: 0 }] }], Groups.Count: 0 }) return;
+        scene.Layers.Add(new Layer { Content = SelectedEffect.Create() });
+        RebuildLayers();
+    }
 
     [RelayCommand]
     private async Task LoadShow()
@@ -211,7 +232,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         await Stop();
         try
         {
-            SetShow(_workspace.LoadShow(name), name);
+            _document.Open(name); // comes back through SetShow
             Status = $"Opened '{name}'.";
         }
         catch (Exception e) { Status = e.Message; }
@@ -222,25 +243,31 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         try
         {
-            _workspace.SaveShow(ShowName.Trim(), _show);
+            _document.Save();
             if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
             Status = $"Saved '{ShowName.Trim()}'.";
         }
         catch (Exception e) { Status = e.Message; }
     }
 
-    private void SetShow(Show show, string name)
+    partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
+
+    /// <summary>Shows the open show (again): its scenes and groups. What was selected stays selected if it is still there.</summary>
+    private void SetShow()
     {
+        var show = _document.Show;
+        var selectedScene = SelectedScene?.Scene;
+        var selectedGroup = SelectedGroup;
         _show = _ctx.Show = show;
-        ShowName = name;
+        ShowName = _document.Name;
         if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
         Scenes.Clear();
         foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene));
         Groups.Clear();
         foreach (var group in show.Groups) Groups.Add(group);
-        SelectedGroup = Groups.FirstOrDefault();
+        SelectedGroup = Groups.FirstOrDefault(g => g == selectedGroup) ?? Groups.FirstOrDefault();
         if (SelectedGroup == null) PreviewGroup = false;
-        SelectedScene = Scenes[0];
+        SelectedScene = Scenes.FirstOrDefault(s => s.Scene == selectedScene) ?? Scenes[0];
         Validate();
     }
 

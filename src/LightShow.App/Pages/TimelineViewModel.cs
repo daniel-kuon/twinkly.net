@@ -176,8 +176,6 @@ public sealed partial class OverrideViewModel : ObservableObject
 /// Plays on an installation's real lights and/or in the 3D view through the <see cref="OutputEngine"/>, in step with
 /// the music if the timeline has one and by a clock of its own otherwise. No error leaves this class; they end up
 /// in <see cref="Status"/>.</summary>
-// ponytail: this screen and the Effects screen each hold their own copy of a show: save here, open there. Give both
-// one shared current show when that gets in the way.
 public sealed partial class TimelineViewModel : PageViewModel
 {
     public const double MinClipSeconds = 0.05;
@@ -203,6 +201,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     private readonly TimeProvider? _time;
     private readonly Action<Action>? _post;
     private readonly EditorContext _ctx;
+    private readonly ShowDocument _document;
     private readonly TimelineClock _clock;
     private readonly EngineClock _engineClock;
     private OutputEngine? _view;   // plays for the 3D view only, on virtual devices
@@ -220,14 +219,18 @@ public sealed partial class TimelineViewModel : PageViewModel
     private object? _lastStep;     // what the newest undo step was taken for: more of the same joins it
     private int _operation;        // > 0 inside an operation: it is one undo step
     private bool _restoring;
+    private bool _away;            // another screen is showing
 
     /// <param name="music">Reads and analyses music files (and loads them into <paramref name="player"/>); without it
     /// timelines play without sound.</param>
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for the 3D view and the
     /// playhead; tests pass their own.</param>
+    /// <param name="document">The open show, shared with the Effects screen; null gives this screen one of its own.</param>
     public TimelineViewModel(Workspace workspace, AppSettings settings, OutputEngine output, MusicViewModel? music = null,
-        IAudioPlayer? player = null, IFilePicker? picker = null, TimeProvider? time = null, Action<Action>? post = null) : base("Timeline")
+        IAudioPlayer? player = null, IFilePicker? picker = null, TimeProvider? time = null, Action<Action>? post = null,
+        ShowDocument? document = null) : base("Timeline")
     {
+        _document = document ?? new ShowDocument(workspace);
         (_workspace, _settings, _output, _music, _player, _picker, _time, _post) = (workspace, settings, output, music, player, picker, time, post);
         _active = output;
         _clock = new TimelineClock(time ?? TimeProvider.System);
@@ -249,7 +252,8 @@ public sealed partial class TimelineViewModel : PageViewModel
             BuildEditor();
         };
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
-        SetShow(new Show(), "Show 1");
+        _document.Changed += SetShow;
+        SetShow();
         Refresh();
     }
 
@@ -416,7 +420,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
-            foreach (string name in _workspace.ShowNames()) ShowNames.Add(name);
+            foreach (string name in _document.SavedNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
         var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
@@ -427,7 +431,16 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     public override void Entered()
     {
+        _away = false;
         Refresh();
+        // The Effects screen edits the same show: read again what it may have changed.
+        if (!ReferenceEquals(_show, _document.Show) || !_show.Timelines.SequenceEqual(Timelines) || !_show.Groups.SequenceEqual(Groups.Select(g => g.Definition))) SetShow();
+        else
+        {
+            ShowName = _document.Name;
+            RebuildScenes();
+            Validate();
+        }
         _ = AttachMusic(); // the Music screen may have put another song into the player
         _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Tick());
         _timer.Start();
@@ -436,6 +449,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>Leaving the screen stops playback and switches off the lights this screen lit.</summary>
     public override Task LeaveAsync()
     {
+        _away = true;
         _timer?.Stop();
         return Stop();
     }
@@ -464,7 +478,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     private async Task NewShow()
     {
         await Stop();
-        SetShow(new Show(), "Show 1");
+        _document.New(); // comes back through SetShow
     }
 
     [RelayCommand]
@@ -474,9 +488,8 @@ public sealed partial class TimelineViewModel : PageViewModel
         await Stop();
         try
         {
-            var show = _workspace.LoadShow(name);
             Status = $"Opened '{name}'.";
-            SetShow(show, name); // may have more to say, e.g. about the timeline's music
+            _document.Open(name); // comes back through SetShow, which may have more to say, e.g. about the timeline's music
         }
         catch (Exception e) { Status = e.Message; }
     }
@@ -486,18 +499,23 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         try
         {
-            _workspace.SaveShow(ShowName.Trim(), _show);
+            _document.Save();
             if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
             Status = $"Saved '{ShowName.Trim()}'.";
         }
         catch (Exception e) { Status = e.Message; }
     }
 
-    private void SetShow(Show show, string name)
+    partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
+
+    /// <summary>Shows the open show (again), from its first timeline.</summary>
+    private void SetShow()
     {
-        ForgetUndo();
+        var show = _document.Show;
+        if (!ReferenceEquals(show, _show)) ForgetUndo();
         _show = _ctx.Show = show;
-        ShowName = name;
+        ShowName = _document.Name;
+        RebuildScenes();
         if (show.Timelines.Count == 0) show.Timelines.Add(NewTimeline(1));
         Timelines.Clear();
         foreach (var timeline in show.Timelines) Timelines.Add(timeline);
@@ -526,7 +544,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (newValue == null) return; // the list is being rebuilt
         TargetChanged();
         OnPropertyChanged(nameof(MusicName));
-        if (!_restoring) _ = AttachMusic();
+        if (!_restoring && !_away) _ = AttachMusic(); // while another screen shows, the player is that screen's
     }
 
     partial void OnEditingGroupChanged(GroupDefinition? value) => TargetChanged();
@@ -751,9 +769,15 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (!add)
             foreach (var c in Clips) c.IsSelected = false;
         if (clip != null) clip.IsSelected = !add || !clip.IsSelected;
+        ShowSelected(clip is { IsSelected: true } ? clip : Clips.LastOrDefault(c => c.IsSelected));
+    }
+
+    /// <summary>Makes <paramref name="clip"/> (one of the selected ones, or null) the clip the side panel shows.</summary>
+    private void ShowSelected(ClipViewModel? clip)
+    {
         _selecting = true;
-        SelectedClip = clip is { IsSelected: true } ? clip : Clips.LastOrDefault(c => c.IsSelected);
-        if (SelectedClip is { } now) SelectedTrack = Tracks[now.TrackIndex];
+        SelectedClip = clip;
+        if (clip != null) SelectedTrack = Tracks[clip.TrackIndex];
         _selecting = false;
         BuildEditor();
         Changed?.Invoke();
@@ -848,6 +872,55 @@ public sealed partial class TimelineViewModel : PageViewModel
         Edit(() => track.Clips.Add(clip));
         Rebuild();
         Select(Clips.First(c => c.Clip == clip));
+    });
+
+    /// <summary>The show's scenes (made on the Effects screen), for <see cref="PlaceSceneCommand"/>.</summary>
+    public ObservableCollection<Scene> Scenes { get; } = [];
+    [ObservableProperty] public partial Scene? SelectedScene { get; set; }
+
+    private void RebuildScenes()
+    {
+        var selected = SelectedScene;
+        Scenes.Clear();
+        foreach (var scene in _document.Show.Scenes) Scenes.Add(scene);
+        SelectedScene = Scenes.FirstOrDefault(s => s == selected) ?? Scenes.FirstOrDefault();
+    }
+
+    /// <summary>Places the selected scene at the playhead, four seconds long (to the beat): every layer that is
+    /// switched on becomes a clip on a new track with the layer's blending and masks. The clips are copies of the
+    /// layers and are left selected, ready to be grouped.</summary>
+    [RelayCommand]
+    private void PlaceScene() => Operation(null, () =>
+    {
+        if (Current is not { } current || SelectedScene is not { } scene) return;
+        // Not a copy of the group that is being edited: a group cannot contain itself.
+        var layers = scene.Layers.Where(l => l.Enabled && !(l.Content is GroupInstanceEffect copy && copy.DefinitionId == EditingGroup?.Id)).ToList();
+        if (layers.Count == 0)
+        {
+            Status = $"'{scene.Name}' has no layers to place.";
+            return;
+        }
+        double start = Math.Max(0, Snap(Position)), end = Snap(start + 4);
+        var (from, duration) = Fit(start, end - start >= MinClipSeconds ? end - start : 4, moved: true);
+        var tracks = layers.Select((layer, i) => new Track
+        {
+            Name = layers.Count == 1 ? scene.Name : $"{scene.Name} {i + 1}",
+            Blend = layer.Blend, Opacity = layer.Opacity, Priority = layer.Priority, Mask = layer.Mask,
+            Clips =
+            [
+                new Clip
+                {
+                    Start = from, Duration = duration,
+                    Content = System.Text.Json.JsonSerializer.Deserialize<Effect>(System.Text.Json.JsonSerializer.Serialize(layer.Content, Json), Json)!,
+                },
+            ],
+        }).ToList();
+        Edit(() => current.Tracks.AddRange(tracks));
+        Rebuild();
+        var placed = tracks.Select(t => t.Clips[0]).ToHashSet();
+        foreach (var clip in Clips) clip.IsSelected = placed.Contains(clip.Clip);
+        ShowSelected(Clips.Last(c => c.IsSelected));
+        Status = $"Placed '{scene.Name}' as {tracks.Count} clip(s) on tracks of their own. They are copies: later changes to the scene do not reach them.";
     });
 
     /// <summary>Removes the selected clips.</summary>

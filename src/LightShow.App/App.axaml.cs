@@ -68,14 +68,17 @@ public partial class App : Application
                 : throw new NotSupportedException($"No driver for '{driver}' devices."))
             .AddSingleton<DeviceSession>()
             .AddSingleton<OutputEngine>()
+            .AddSingleton<ShowDocument>()
             .AddSingleton<PageViewModel, DevicesViewModel>()
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
             .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>(),
                 s.GetRequiredService<DeviceSession>(), s.GetRequiredService<OutputEngine>()))
-            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>()))
+            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+                document: s.GetRequiredService<ShowDocument>()))
             .AddSingleton<PageViewModel>(s => new TimelineViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
-                s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<IFilePicker>()))
+                s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<IFilePicker>(),
+                document: s.GetRequiredService<ShowDocument>()))
             .AddSingleton<IAudioPlayer, SoundFlowAudioPlayer>() // loads nothing native before its first use
             .AddSingleton<IFilePicker, StorageFilePicker>()
             .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),

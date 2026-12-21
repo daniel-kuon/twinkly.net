@@ -67,6 +67,19 @@
             <Button Content="No music" Command="{Binding RemoveMusicCommand}" />
           </StackPanel>
 
+          <TextBlock Classes="h" Text="Scenes" />
+          <TextBlock Classes="hint" Text="Scenes are made on the Effects screen. Placing one puts a copy of each of its layers at the playhead." />
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Place scene" Command="{Binding PlaceSceneCommand}" Margin="6,0,0,0" />
+            <ComboBox ItemsSource="{Binding Scenes}" SelectedItem="{Binding SelectedScene}" HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="fx:Scene">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </DockPanel>
+
           <TextBlock Classes="h" Text="Groups" />
           <TextBlock Classes="hint" Text="A group is a piece of timeline to reuse. Its copies all follow it." />
           <ListBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" MaxHeight="140">

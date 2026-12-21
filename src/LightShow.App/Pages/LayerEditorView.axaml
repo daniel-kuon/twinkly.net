@@ -5,7 +5,7 @@
              xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.Pages.LayerEditorView"
              x:DataType="p:LayerViewModel">
-  <!-- An effect with its blending, parameters and masks. Generated as a copy of the layer template in EffectTestView.axaml, which should use this view instead. -->
+  <!-- An effect with its blending, parameters and masks: the selected layer on the Effects screen, the selected clip and its track on the Timeline screen. -->
   <UserControl.Styles>
     <Style Selector="TextBlock.h">
       <Setter Property="FontSize" Value="16" />

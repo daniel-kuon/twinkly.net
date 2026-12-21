@@ -604,6 +604,68 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact]
+    public async Task The_Effects_and_Timeline_screens_edit_one_show_without_saving_in_between()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var effects = shell.Pages.OfType<EffectTestViewModel>().Single();
+        var timeline = shell.Pages.OfType<TimelineViewModel>().Single();
+
+        // A scene made on the Effects screen ...
+        shell.NavigateCommand.Execute("Effects");
+        effects.AddSceneCommand.Execute(null);
+        effects.SelectedScene!.Name = "Glow";
+        effects.SelectedEffect = effects.Effects.First(e => e.TypeName == "solid");
+        effects.AddLayerCommand.Execute(null);
+        effects.SelectedLayer!.Blend = BlendMode.Add;
+        effects.AddLayerCommand.Execute(null);
+        effects.ShowName = "Shared";
+
+        // ... is there on the Timeline screen, to be placed and grouped.
+        shell.NavigateCommand.Execute("Timeline");
+        Assert.Equal("Shared", timeline.ShowName);
+        timeline.SelectedScene = timeline.Scenes.Single(s => s.Name == "Glow");
+        timeline.PlaceSceneCommand.Execute(null);
+        Assert.Equal(2, timeline.Clips.Count);
+        Assert.All(timeline.Clips, c => Assert.True(c.IsSelected));
+        Assert.Equal(new[] { 0.0, 4.0 }, new[] { timeline.Clips[0].Start, timeline.Clips[0].Duration });
+        Assert.Equal(BlendMode.Add, timeline.Tracks[timeline.Clips[0].TrackIndex].Track.Blend);
+        Assert.NotSame(effects.SelectedLayer.Layer.Content, timeline.Clips[1].Clip.Content); // a copy
+        timeline.GroupSelectionCommand.Execute(null);
+
+        // The group made there is there on the Effects screen, and the scene is still selected.
+        shell.NavigateCommand.Execute("Effects");
+        Assert.Equal("Group 1", Assert.Single(effects.Groups).Name);
+        Assert.Equal("Glow", effects.SelectedScene.Name);
+        Assert.Null(effects.Notice);
+
+        // Undo on the Timeline screen leaves the scenes alone.
+        effects.SelectedScene.Name = "Glow 2";
+        shell.NavigateCommand.Execute("Timeline");
+        timeline.UndoCommand.Execute(null);
+        timeline.UndoCommand.Execute(null);
+        Assert.Empty(timeline.Clips);
+        Assert.Contains(timeline.Scenes, s => s.Name == "Glow 2");
+
+        // Saved on one screen, opened on the other; a new show is new on both.
+        timeline.RedoCommand.Execute(null);
+        timeline.SaveShowCommand.Execute(null);
+        Assert.Contains("Shared", _ws.ShowNames());
+        await timeline.NewShowCommand.ExecuteAsync(null);
+        Assert.Empty(timeline.Clips);
+        shell.NavigateCommand.Execute("Effects");
+        Assert.Equal("Show 1", effects.ShowName);
+        Assert.Equal("Scene 1", Assert.Single(effects.Scenes).Name);
+        effects.SelectedShowName = "Shared";
+        await effects.LoadShowCommand.ExecuteAsync(null);
+        Assert.Equal(2, effects.Scenes.Count);
+        shell.NavigateCommand.Execute("Timeline");
+        Assert.Equal("Shared", timeline.ShowName);
+        Assert.Equal(2, timeline.Clips.Count);
+        Assert.False(timeline.CanUndo); // another show: its history is not this one's
+        await shell.ShutdownAsync();
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_screen_renders_and_a_clip_is_dragged_and_resized_in_the_lanes()
     {
         var shell = App.CreateShell(_ws, _settings);
