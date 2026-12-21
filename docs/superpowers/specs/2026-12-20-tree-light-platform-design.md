@@ -639,3 +639,29 @@ play pause button next to the timeline and add controls to step forward backward
 - Everything the replaced screens could do (each control finds a new home; nothing dropped silently), the existing
   tests (adapted to the new places), autosave/undo/dirty, lights-off guarantees, de-DE number entry, Android head
   (narrow window: left/right panels collapse behind buttons — basic, not polished).
+
+## Additions round 8 (2026-12-22): designed effects, expression editor
+
+User's words: "let me save presets as effects. These can be configured on a separate screen or popup. A preset can
+have defined parameters that can be used in its expressions. When using the presets the user can set the parameters
+except for the properties. Add syntax highlighting and autocomplete to the text boxes where expression can be used.
+Auto show completions and allow ctrl space to show a list of all available parameters with description".
+User accepted my picks: a designed effect is a **layer stack** (several effects + modifiers), uses are **linked**
+(editing the design updates every use, like groups), parameter types are **number, color and palette**.
+
+- Designed effect: name, description, family "My effects", a layer stack, and a list of defined parameters
+  (name — identifier, unique; label; description; type number/color/palette; default; number: min, max, unit, step).
+  Stored in the show (like groups) and exportable/importable through packages; listed in the effect library.
+- Editing: an Effect designer (page section of the Show screen or a popup window — builder's call) shows the layer
+  stack, the property panel of the selected layer, a parameter list editor and a live loop on the view/lights.
+- Inner expressions and formula params may use the defined parameters by name; a number parameter is a float, a
+  color parameter is usable as `name.r/.g/.b`, a palette parameter is usable where a palette is chosen (palette
+  field picks "parameter: name").
+- Using it: a clip / layer of a designed effect shows only the defined parameters (with their own mode switch:
+  fixed, keys, music, formula); inner properties are not editable there ("Edit design…" opens the designer).
+- Saving an existing preset or a scene "as effect" creates a designed effect from it.
+- Expression boxes (layer expression channels, formula params, ExposableParams): syntax highlighting (names,
+  numbers, operators, functions, unknown names / errors), completion popup that opens automatically while typing a
+  name, Ctrl+Space lists everything available with a one-line description: position/time variables, music inputs,
+  functions, constants, the designed effect's parameters (when inside one). Enter/Tab accepts, Esc closes.
+- Old shows and presets keep loading; a designed effect missing from a show renders dark and says so.
