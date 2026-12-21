@@ -14,6 +14,26 @@ public sealed class GrayImageView : Control
     public static readonly StyledProperty<GrayImage?> SourceProperty = AvaloniaProperty.Register<GrayImageView, GrayImage?>(nameof(Source));
     public GrayImage? Source { get => GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
 
+    /// <summary>Run with the picture's pixel (a <see cref="System.Numerics.Vector2"/>) the user clicked.</summary>
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> ClickCommandProperty =
+        AvaloniaProperty.Register<GrayImageView, System.Windows.Input.ICommand?>(nameof(ClickCommand));
+    public System.Windows.Input.ICommand? ClickCommand { get => GetValue(ClickCommandProperty); set => SetValue(ClickCommandProperty, value); }
+
+    /// <summary>The picture's pixel under a point of the control, or null outside the picture.</summary>
+    public System.Numerics.Vector2? PixelAt(Point p)
+    {
+        if (Source is not { Width: > 0, Height: > 0 } src) return null;
+        double scale = Math.Min(Bounds.Width / src.Width, Bounds.Height / src.Height);
+        double x = (p.X - (Bounds.Width - src.Width * scale) / 2) / scale, y = (p.Y - (Bounds.Height - src.Height * scale) / 2) / scale;
+        return x >= 0 && y >= 0 && x < src.Width && y < src.Height ? new System.Numerics.Vector2((float)x - 0.5f, (float)y - 0.5f) : null;
+    }
+
+    protected override void OnPointerPressed(Avalonia.Input.PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (PixelAt(e.GetPosition(this)) is { } pixel && ClickCommand is { } command && command.CanExecute(pixel)) command.Execute(pixel);
+    }
+
     private WriteableBitmap? _bitmap;
     private byte[] _bgra = [];
 

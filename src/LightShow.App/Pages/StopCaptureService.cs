@@ -238,22 +238,8 @@ public sealed class StopCaptureService
     }
 
     /// <summary>The least-squares similarity (turn, scale, shift) that takes these LEDs from b's picture to a's.</summary>
-    private static Similarity2D Fit(int[] ids, IReadOnlyDictionary<int, Observation> a, IReadOnlyDictionary<int, Observation> b)
-    {
-        Vector2 from = Vector2.Zero, to = Vector2.Zero;
-        foreach (int id in ids) (from, to) = (from + b[id].Pixel / ids.Length, to + a[id].Pixel / ids.Length);
-        double dot = 0, cross = 0, norm = 0;
-        foreach (int id in ids)
-        {
-            Vector2 p = b[id].Pixel - from, q = a[id].Pixel - to;
-            dot += p.X * q.X + p.Y * q.Y;
-            cross += p.X * q.Y - p.Y * q.X;
-            norm += p.LengthSquared();
-        }
-        if (norm == 0) return Similarity2D.Identity with { Translation = to - from };
-        var turn = new Similarity2D((float)(Math.Sqrt(dot * dot + cross * cross) / norm), (float)Math.Atan2(cross, dot), Vector2.Zero);
-        return turn with { Translation = to - turn.Apply(from) };
-    }
+    private static Similarity2D Fit(int[] ids, IReadOnlyDictionary<int, Observation> a, IReadOnlyDictionary<int, Observation> b) =>
+        Similarity2D.Fit([.. ids.Select(id => (b[id].Pixel, a[id].Pixel))]);
 
     /// <summary>Without the LEDs that sit more than <paramref name="factor"/> times the median neighbour distance from a
     /// neighbour on their string. Of such a pair the one that is also far from its other neighbour goes; if that does
@@ -271,7 +257,7 @@ public sealed class StopCaptureService
         return byId.Where(o => !drop.Contains(o.Key)).ToDictionary();
     }
 
-    private static async Task<GrayImage> AfterHold(ICameraSource camera, TimeSpan hold, CancellationToken ct)
+    internal static async Task<GrayImage> AfterHold(ICameraSource camera, TimeSpan hold, CancellationToken ct)
     {
         await Task.Delay(hold, ct);
         await camera.NextFrameAsync(ct); // may have been exposed before the change

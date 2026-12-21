@@ -27,6 +27,17 @@ public sealed class FakeCameraSource : ICameraSource
         _sensor = new StopCapture(Raw(frames.AllOnStart), Raw(frames.AllOff), [.. frames.PatternFrames.Select(Raw)], Raw(frames.AllOnEnd));
     }
 
+    /// <summary>A camera that sees whatever is lit: <paramref name="render"/> gets which LEDs are on (all devices, one
+    /// after the other) and gives the upright frame. For lights that show something else than scan patterns.</summary>
+    public FakeCameraSource(IReadOnlyList<VirtualDevice> devices, Func<IReadOnlyList<bool>, GrayImage> render)
+    {
+        (_devices, _render, _codes) = (devices, render, CodeBook.Create(1));
+        _sensor = new StopCapture(Empty, Empty, [], Empty);
+    }
+
+    private static readonly GrayImage Empty = new(0, 0, []);
+    private readonly Func<IReadOnlyList<bool>, GrayImage>? _render;
+
     /// <summary>The frames of a camera 2 m in front of the LEDs laid out as a flat grid, the string running back and forth:
     /// up to 96 LEDs 8 per row and 10 cm apart, more in a grid 1.6 m wide (640 x 480).</summary>
     public static StopCapture WallFrames(int leds, CodeBook codes, double shakePx = 0, int seed = 1)
@@ -67,6 +78,8 @@ public sealed class FakeCameraSource : ICameraSource
 
     private GrayImage Current()
     {
+        if (_render != null)
+            return _render([.. _devices.SelectMany(d => d.IsOff || d.SentFrames.Count == 0 ? new Rgb[d.PixelCount] : d.SentFrames[^1]).Select(c => c != Rgb.Black)]);
         if (_devices.Any(d => d.IsOff || d.SentFrames.Count == 0)) { _patternSeen = false; return _sensor.AllOff; }
         var lit = _devices.SelectMany(d => d.SentFrames[^1]).Select(c => c != Rgb.Black).ToArray();
         if (lit.Length != _codes.Count || !lit.Contains(true)) return _sensor.AllOff;

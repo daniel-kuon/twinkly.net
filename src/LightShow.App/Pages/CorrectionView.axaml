@@ -55,6 +55,20 @@
         <Button Content="Interpolate from neighbours" Command="{Binding InterpolateCommand}" HorizontalAlignment="Stretch" />
         <Button Content="Mark as correct" Command="{Binding MarkCorrectCommand}" HorizontalAlignment="Stretch" />
 
+        <TextBlock Classes="h" Text="LEDs the scan did not see" />
+        <TextBlock Classes="hint" Text="Fill gaps lights every red LED alone and looks for it with the camera. Leave the camera where it sees the lights (a wall: as for the scan)." />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Content="Fill gaps" Command="{Binding FillGapsCommand}" />
+          <Button Content="Cancel" Command="{Binding FillGapsCancelCommand}" />
+        </StackPanel>
+        <TextBlock Classes="hint" Text="Or by hand: find the camera, then click the blinking LED in its picture. A tree needs the LED clicked from two sides." />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Content="Find camera" Command="{Binding LocateCameraCommand}" />
+          <Button Content="Stop" Command="{Binding StopPlacingCommand}" IsEnabled="{Binding IsPlacing}" />
+        </StackPanel>
+        <CheckBox Content="Freeze the picture with the LED lit" IsChecked="{Binding Freeze}" IsEnabled="{Binding IsPlacing}" />
+        <Button Content="Place roughly at the neighbours' distance" Command="{Binding PlaceByDepthCommand}" IsVisible="{Binding IsTree}" HorizontalAlignment="Stretch" />
+
         <TextBlock Classes="h" Text="Slice check" />
         <TextBlock Classes="hint" Text="Lights the LEDs the scan puts inside a slice. Move it through: a light that is on ahead of or behind the slice is misplaced. Tap it to fix it." />
         <ToggleSwitch IsChecked="{Binding Slice.IsOn}" OnContent="Slice on" OffContent="Slice off" />
@@ -94,6 +108,9 @@
                  IsVisible="{Binding Verification.Issues.Count}" />
       </StackPanel>
     </ScrollViewer>
+    <Border DockPanel.Dock="Left" Width="520" Background="Black" Margin="0,0,8,0" IsVisible="{Binding IsPlacing}">
+      <p:GrayImageView Source="{Binding CameraImage}" ClickCommand="{Binding PlaceClickCommand}" Cursor="Cross" />
+    </Border>
     <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
                       SlicePlane="{Binding Slice.Plane}" DisplayUnit="{Binding DisplayUnit}" DragCommand="{Binding DragCommand}"
                       Glow="False" Background="#101216" />

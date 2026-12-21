@@ -123,6 +123,25 @@ public static class SyntheticFrames
     /// then translation uniform in ±<paramref name="shakePx"/> per axis.
     /// </para>
     /// </summary>
+    /// <summary>One frame with a blob (as in <see cref="Render(SyntheticTree, SimCamera, CodeBook, double, double, int)"/>)
+    /// at each of these pixels, on a flat background without noise.</summary>
+    public static GrayImage Lit(int width, int height, IEnumerable<Vector2> pixels)
+    {
+        var img = new byte[width * height];
+        Array.Fill(img, (byte)Background);
+        foreach (var p in pixels)
+        {
+            int x0 = (int)Math.Round(p.X), y0 = (int)Math.Round(p.Y);
+            for (var y = Math.Max(0, y0 - BlobRadius); y <= Math.Min(height - 1, y0 + BlobRadius); y++)
+                for (var x = Math.Max(0, x0 - BlobRadius); x <= Math.Min(width - 1, x0 + BlobRadius); x++)
+                {
+                    var d2 = (x - p.X) * (x - p.X) + (y - p.Y) * (y - p.Y);
+                    img[y * width + x] = (byte)Math.Min(255, img[y * width + x] + (Peak - Background) * Math.Exp(-d2 / (2 * Sigma * Sigma)) + 0.5);
+                }
+        }
+        return new GrayImage(width, height, img);
+    }
+
     public static StopCapture Render(SyntheticTree tree, SimCamera cam, CodeBook codes, double shakePx, double shakeDeg, int seed) =>
         Render(tree, cam, codes, shakePx, shakeDeg, seed, out _);
 

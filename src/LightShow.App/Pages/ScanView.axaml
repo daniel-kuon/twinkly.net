@@ -44,6 +44,8 @@
           <Button Content="Save" Command="{Binding SaveCommand}" Classes="accent" />
           <Button Content="Compute positions" Command="{Binding SolveCommand}" />
         </StackPanel>
+        <Button Content="Fill gaps" Command="{Binding FillGapsCommand}"
+                ToolTip.Tip="Lights every LED the scan did not see (red) alone and looks for it with the camera. Leave the camera where it sees the lights." />
         <TextBlock Text="Unsaved stops" Foreground="Orange" IsVisible="{Binding Unsaved}" />
         <ItemsControl ItemsSource="{Binding Stops}" />
         <StackPanel Orientation="Horizontal" Spacing="8">

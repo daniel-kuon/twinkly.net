@@ -18,6 +18,25 @@ public readonly record struct Similarity2D(float Scale, float Rotation, Vector2 
         var inverse = new Similarity2D(1 / Scale, -Rotation, Vector2.Zero);
         return inverse with { Translation = -inverse.Apply(Translation) };
     }
+
+    /// <summary>The least-squares similarity that takes each <c>From</c> to its <c>To</c>. One pair, or pairs that all
+    /// start at one point, give a plain shift.</summary>
+    public static Similarity2D Fit(IReadOnlyList<(Vector2 From, Vector2 To)> pairs)
+    {
+        Vector2 from = Vector2.Zero, to = Vector2.Zero;
+        foreach (var (p, q) in pairs) (from, to) = (from + p / pairs.Count, to + q / pairs.Count);
+        double dot = 0, cross = 0, norm = 0;
+        foreach (var pair in pairs)
+        {
+            Vector2 p = pair.From - from, q = pair.To - to;
+            dot += p.X * q.X + p.Y * q.Y;
+            cross += p.X * q.Y - p.Y * q.X;
+            norm += p.LengthSquared();
+        }
+        if (norm == 0) return Identity with { Translation = to - from };
+        var turn = new Similarity2D((float)(Math.Sqrt(dot * dot + cross * cross) / norm), (float)Math.Atan2(cross, dot), Vector2.Zero);
+        return turn with { Translation = to - turn.Apply(from) };
+    }
 }
 
 public static class FrameAligner

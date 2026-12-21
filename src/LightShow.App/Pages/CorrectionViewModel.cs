@@ -291,17 +291,30 @@ public sealed partial class VerificationViewModel : ObservableObject
 /// <summary>Correcting a scan: the LEDs in 3D colored by status and in a list filtered by status; the selected one can be
 /// dragged, nudged, interpolated from its neighbours on the string or marked correct (it becomes <see cref="LedStatus.Manual"/>),
 /// with undo. With <see cref="OnLights"/> the selected LED blinks on the real lights and the slice check lights its slice.
+/// LEDs the scan did not see can be looked for one by one (<see cref="FillGapsCommand"/>) or clicked in the camera
+/// picture (<see cref="LocateCameraCommand"/>, <see cref="PlaceClickCommand"/>).
 /// Changes are saved by <see cref="SaveCommand"/>, and on leaving the screen or changing the installation.</summary>
 public sealed partial class CorrectionViewModel : PageViewModel
 {
     private const double BlinkHz = 2, OutputFps = 10;
     private static readonly Show NoShow = new();
 
-    private readonly record struct Snapshot(int Index, Vector3 Position, LedStatus Status, float Confidence);
+    private static readonly TimeSpan CameraStartTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly record struct Snapshot(int Index, Vector3 Position, LedStatus Status, float Confidence, int Observations);
 
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly OutputEngine _output;
+    private readonly DeviceSession _session;
+    private readonly ICameraSource? _camera;
+    private readonly Action<Action> _post;
+    private readonly Dictionary<int, List<LedRay>> _rays = []; // lines of sight to LEDs, from gap passes and clicks
+    private readonly HashSet<int> _clickedHere = [];            // LEDs clicked from where the camera stands now
+    private CameraFix? _fix;
+    private bool _startedCamera;
+    private volatile bool _steady, _frozen;
+    private int _previewPending, _freezeRun;
     private readonly Stack<Snapshot[]> _undo = new();
     private Installation? _inst;
     private string? _id;
@@ -314,7 +327,9 @@ public sealed partial class CorrectionViewModel : PageViewModel
     public CorrectionViewModel(Workspace workspace, AppSettings settings, OutputEngine output, DeviceSession session, ICameraSource? camera = null,
         Action<Action>? post = null) : base("Correct")
     {
-        (_workspace, _settings, _output) = (workspace, settings, output);
+        (_workspace, _settings, _output, _session, _camera) = (workspace, settings, output, session, camera);
+        _post = post ?? (a => Dispatcher.UIThread.Post(a));
+        if (camera != null) camera.FrameArrived += OnFrame;
         Slice = new SliceCheckViewModel(settings);
         Slice.Changed += () =>
         {
@@ -427,6 +442,9 @@ public sealed partial class CorrectionViewModel : PageViewModel
     private void Load()
     {
         OnLights = false; // what is lit belongs to the installation that was open
+        FillGapsCancelCommand.Execute(null);
+        StopPlacing();
+        _rays.Clear();
         _undo.Clear();
         (_inst, _id, IsDirty) = (null, null, false);
         SelectedIndex = -1;
@@ -438,6 +456,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { Status = e.Message; }
         Verification.SetInstallation(_inst);
+        OnPropertyChanged(nameof(IsTree));
         Display(rows: true);
     }
 
@@ -482,8 +501,9 @@ public sealed partial class CorrectionViewModel : PageViewModel
         SelectedRow = Rows.FirstOrDefault(r => r.Index == value);
         _syncingRows = false;
         OnPropertyChanged(nameof(SelectedText));
-        foreach (var c in new IRelayCommand[] { NudgeCommand, InterpolateCommand, MarkCorrectCommand, DragCommand }) c.NotifyCanExecuteChanged();
+        foreach (var c in new IRelayCommand[] { NudgeCommand, InterpolateCommand, MarkCorrectCommand, DragCommand, PlaceClickCommand, PlaceByDepthCommand }) c.NotifyCanExecuteChanged();
         _ = SyncOutputAsync();
+        if (Freeze) _ = RefreezeAsync();
     }
 
     partial void OnIsDirtyChanged(bool value) => SaveCommand.NotifyCanExecuteChanged();
@@ -498,7 +518,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     {
         if (_inst is not { } inst || indices.Count == 0) return;
         if (!merge || _undo.Count == 0)
-            _undo.Push([.. indices.Select(i => new Snapshot(i, inst.Leds[i].Position, inst.Leds[i].Status, inst.Leds[i].Confidence))]);
+            _undo.Push([.. indices.Select(i => new Snapshot(i, inst.Leds[i].Position, inst.Leds[i].Status, inst.Leds[i].Confidence, inst.Leds[i].Observations))]);
         bool rows = false;
         foreach (int i in indices)
         {
@@ -562,7 +582,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     {
         var step = _undo.Pop();
         foreach (var s in step)
-            (_inst!.Leds[s.Index].Position, _inst.Leds[s.Index].Status, _inst.Leds[s.Index].Confidence) = (s.Position, s.Status, s.Confidence);
+            (_inst!.Leds[s.Index].Position, _inst.Leds[s.Index].Status, _inst.Leds[s.Index].Confidence, _inst.Leds[s.Index].Observations) = (s.Position, s.Status, s.Confidence, s.Observations);
         IsDirty = true;
         Display(rows: true);
         SelectedIndex = step[0].Index;
@@ -581,6 +601,194 @@ public sealed partial class CorrectionViewModel : PageViewModel
             Status = "Saved.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Status = $"Not saved: {e.Message}"; }
+    }
+
+    // ---- Gaps: LEDs the scan did not see ----
+
+    /// <summary>The knobs of a gap pass (tests shorten its waits).</summary>
+    public GapFillService GapFill { get; init; } = new();
+
+    /// <summary>A tree: placing by camera needs the LED clicked from two sides (or <see cref="PlaceByDepthCommand"/>).</summary>
+    public bool IsTree => _inst?.Mode == ScanMode.Tree3D;
+    /// <summary>The camera picture to click the selected LED in, while <see cref="IsPlacing"/>.</summary>
+    [ObservableProperty] public partial GrayImage? CameraImage { get; private set; }
+    /// <summary>The camera's place is known (<see cref="LocateCameraCommand"/>): a click in <see cref="CameraImage"/> places the selected LED.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(PlaceClickCommand), nameof(PlaceByDepthCommand))]
+    public partial bool IsPlacing { get; private set; }
+    /// <summary>Show one picture with the selected LED lit instead of the live picture with the LED blinking.</summary>
+    [ObservableProperty] public partial bool Freeze { get; set; }
+
+    private bool CanPlace => IsPlacing && HasSelection;
+
+    private void OnFrame(GrayImage frame)
+    {
+        if (!IsPlacing || _frozen) return;
+        // Drop frames while the UI is still busy with the last one.
+        if (Interlocked.Exchange(ref _previewPending, 1) == 0)
+            _post(() => { if (IsPlacing && !_frozen) CameraImage = frame; _previewPending = 0; });
+    }
+
+    /// <summary>Stops whatever lights the string from this screen and hands the lights to <paramref name="what"/>.</summary>
+    private async Task<(IDisposable Lease, IReadOnlyDictionary<string, ILightDevice> Devices)> TakeLightsAsync(Installation inst, string what, CancellationToken ct)
+    {
+        OnLights = false;
+        await SyncOutputAsync();
+        Status = "Connecting…";
+        await _output.StopAsync();
+        var lease = await _session.AcquireAsync(what, ct);
+        try { return (lease, await _session.ConnectAsync(inst, ct)); }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    private async Task StopCameraAsync()
+    {
+        if (!_startedCamera || _camera == null) return;
+        _startedCamera = false;
+        try { await _camera.StopAsync().WaitAsync(CameraStartTimeout, CancellationToken.None); }
+        catch (Exception) { /* a camera that does not stop is not this screen's failure */ }
+    }
+
+    /// <summary>Lights every LED without a measured position alone and looks for it in the camera picture
+    /// (<see cref="GapFillService"/>). What is found is one step for <see cref="UndoCommand"/>. The lights are off afterwards.</summary>
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task FillGaps(CancellationToken ct)
+    {
+        if (_inst is not { } inst) return;
+        try
+        {
+            if (GapFillService.Gaps(inst.Leds).Count == 0)
+            {
+                Status = "Every LED has a measured position: there are no gaps to fill.";
+                return;
+            }
+            var (lease, devices) = await TakeLightsAsync(inst, "filling the gaps", ct);
+            using var _ = lease;
+            bool started = await GapFillService.StartCameraAsync(_camera, Verification.Cameras, Verification.CameraIndex, CameraStartTimeout, ct);
+            _startedCamera |= started;
+            try
+            {
+                var result = await GapFill.FillAsync(inst, devices, _camera!, _rays, s => _post(() => Status = s), ct);
+                if (_inst != inst) return; // another installation was opened meanwhile
+                var found = result.Placed.ToDictionary(p => inst.Leds[p.Key], p => p.Value);
+                Apply([.. result.Placed.Keys], led => GapFillService.Apply(led, found[led]));
+                Status = result.Summary + (result.Placed.Count > 0 ? " Undo takes it back; save to keep it." : "");
+            }
+            finally
+            {
+                if (started && !IsPlacing) await StopCameraAsync();
+            }
+        }
+        catch (OperationCanceledException) { Status = "Cancelled. The lights are off."; }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>Works out where the camera stands (by flashing known LEDs) and shows its picture: from then on the
+    /// selected LED blinks and a click on it in the picture places it. Again after the camera was moved.</summary>
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task LocateCamera(CancellationToken ct)
+    {
+        if (_inst is not { } inst) return;
+        try
+        {
+            CameraFix fix;
+            var (lease, devices) = await TakeLightsAsync(inst, "placing by camera", ct);
+            using (lease)
+            {
+                _startedCamera |= await GapFillService.StartCameraAsync(_camera, Verification.Cameras, Verification.CameraIndex, CameraStartTimeout, ct);
+                fix = await GapFill.LocateAsync(inst, devices, _camera!, s => _post(() => Status = s), ct);
+            }
+            if (_inst != inst) return;
+            _clickedHere.Clear();
+            (_fix, IsPlacing) = (fix, true);
+            if (!HasSelection) SelectNextGap(-1);
+            OnLights = true; // the selected LED blinks
+            await SyncOutputAsync();
+            if (OnLights) Status = "Click the blinking LED in the camera picture. Keep the camera where it is.";
+        }
+        catch (OperationCanceledException) { Status = "Cancelled. The lights are off."; }
+        catch (Exception e) { Status = e.Message; }
+        finally
+        {
+            if (!IsPlacing) await StopCameraAsync();
+        }
+    }
+
+    /// <summary>Ends placing by camera and frees the camera.</summary>
+    [RelayCommand]
+    private void StopPlacing()
+    {
+        LocateCameraCancelCommand.Execute(null);
+        (IsPlacing, _fix, CameraImage, Freeze) = (false, null, null, false);
+        _ = StopCameraAsync();
+    }
+
+    partial void OnFreezeChanged(bool value) => _ = RefreezeAsync();
+
+    /// <summary>Frozen: lights the selected LED without blinking and holds the first picture that shows it.</summary>
+    private async Task RefreezeAsync()
+    {
+        (_steady, _frozen) = (Freeze, false);
+        int run = ++_freezeRun;
+        if (!Freeze || !IsPlacing || _camera is not { IsRunning: true } camera) return;
+        try
+        {
+            var frame = await StopCaptureService.AfterHold(camera, GapFill.Hold, CancellationToken.None);
+            if (run != _freezeRun || !IsPlacing) return;
+            _frozen = true;
+            _post(() => CameraImage = frame);
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>The user clicked the selected LED in the camera picture. Wall: that is its place. Tree: its place is
+    /// where this line of sight crosses one from another camera position (an earlier click, or a gap pass); until
+    /// there is one the click is only kept. A placed LED is <see cref="LedStatus.Manual"/>.</summary>
+    /// <param name="pixel">In the camera picture.</param>
+    [RelayCommand(CanExecute = nameof(CanPlace))]
+    private void PlaceClick(Vector2 pixel)
+    {
+        if (_fix is not { } fix || _inst is not { } inst) return;
+        int index = SelectedIndex;
+        if (!_rays.TryGetValue(index, out var lines)) _rays[index] = lines = [];
+        if (_clickedHere.Add(index)) lines.Add(fix.Ray(pixel));
+        else lines[^1] = fix.Ray(pixel); // clicked again from the same place: the new click counts
+        if (LedPlacer.Place(inst.Leds, index, lines, fix.IsWall) is (var position, true))
+        {
+            Correct(_ => position);
+            Status = "Placed.";
+            SelectNextGap(index);
+        }
+        else
+            Status = (lines.Count > 1 ? "The clicks are from nearly the same side. " : "Noted. ") +
+                     "Move the camera to another side, find the camera again and click the LED once more — or place it roughly from this one click with the neighbours' distance.";
+    }
+
+    /// <summary>Tree: puts the selected LED on the line of sight of its last click, as far out as its string
+    /// neighbours. A guess: the LED is <see cref="LedStatus.Uncertain"/>.</summary>
+    [RelayCommand(CanExecute = nameof(CanPlace))]
+    private void PlaceByDepth()
+    {
+        if (!_rays.TryGetValue(SelectedIndex, out var lines) || lines.Count == 0)
+            Status = "Click the LED in the camera picture first.";
+        else if (LedPlacer.Place(_inst!.Leds, SelectedIndex, [lines[^1]], wall: false) is not var (position, _))
+            Status = "There is no measured LED on this one's string to take the distance from.";
+        else
+        {
+            Apply([SelectedIndex], led => (led.Position, led.Status, led.Confidence) = (position, LedStatus.Uncertain, 0.4f));
+            Status = "Placed roughly (uncertain).";
+        }
+    }
+
+    /// <summary>Selects the next LED without a measured position after <paramref name="index"/> (or the first), if there is one.</summary>
+    private void SelectNextGap(int index)
+    {
+        var gaps = GapFillService.Gaps(_inst!.Leds);
+        if (gaps.Count > 0) SelectedIndex = gaps.FirstOrDefault(g => g > index, gaps[0]);
     }
 
     // ---- Real lights ----
@@ -617,7 +825,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
                         {
                             if (_sliceFrame is { } slice && slice.Length == buffer.Length) slice.CopyTo(buffer, 0);
                             else Array.Clear(buffer);
-                            if (_blink is >= 0 and var blink && blink < buffer.Length) buffer[blink] = t * BlinkHz % 1 < 0.5 ? Rgb.White : Rgb.Black;
+                            if (_blink is >= 0 and var blink && blink < buffer.Length) buffer[blink] = _steady || t * BlinkHz % 1 < 0.5 ? Rgb.White : Rgb.Black;
                             return buffer;
                         });
                         _mine = true;
@@ -645,6 +853,8 @@ public sealed partial class CorrectionViewModel : PageViewModel
         try
         {
             Verification.CaptureCancelCommand.Execute(null);
+            FillGapsCancelCommand.Execute(null);
+            StopPlacing();
             SaveIfDirty(); // first: switching the lights off can take seconds, and the app may be closing
             OnLights = false;
             await SyncOutputAsync();

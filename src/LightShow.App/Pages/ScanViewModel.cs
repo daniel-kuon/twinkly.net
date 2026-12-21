@@ -37,6 +37,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private List<double?> _angles = []; // one per stop
     private string[] _chain = [];       // the devices (ScanSolver.Chain) the stops in memory count their LEDs through
     private ScanSolution? _solution;
+    private readonly Dictionary<int, List<LedRay>> _gapRays = []; // lines of sight of gap passes, in the shown result's coordinates
     private int _previewPending;
     private bool _loading;
     private string? _opened;
@@ -346,6 +347,7 @@ public sealed partial class ScanViewModel : PageViewModel
     {
         Cancel();
         await (AddStopCommand.ExecutionTask ?? Task.CompletedTask); // never faults; the lights are off when it ends
+        await (FillGapsCommand.ExecutionTask ?? Task.CompletedTask);
         try { if (_camera != null) await _camera.StopAsync().WaitAsync(CameraStartTimeout); }
         catch (Exception e) { _post(() => Status = e.Message); }
     }
@@ -362,6 +364,7 @@ public sealed partial class ScanViewModel : PageViewModel
     {
         StartCameraCancelCommand.Execute(null);
         AddStopCancelCommand.Execute(null);
+        FillGapsCancelCommand.Execute(null);
     }
 
     [RelayCommand(IncludeCancelCommand = true)]
@@ -536,6 +539,43 @@ public sealed partial class ScanViewModel : PageViewModel
         if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
     });
 
+    /// <summary>The knobs of a gap pass (tests shorten its waits).</summary>
+    public GapFillService GapFill { get; init; } = new();
+
+    /// <summary>Lights every LED without a measured position alone and looks for it with the camera
+    /// (<see cref="GapFillService"/>): in the result that is showing if there is one (saved with it), else in the
+    /// saved scan, which is saved again at once. Tree: run it from two sides to measure an LED.</summary>
+    // ponytail: what a gap pass placed is not in the stops: saving a later solve (a stop added) computes the positions
+    // from the stops alone and the gaps are open again. Keep the passes as stops of their own if that hurts.
+    [RelayCommand(IncludeCancelCommand = true)]
+    private Task FillGaps(CancellationToken ct) => IsBusy ? Task.CompletedTask : Busy(async () =>
+    {
+        if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (make one on the Installations screen).");
+        if (Demo) throw new InvalidOperationException("Filling gaps needs the real lights and camera: switch demo mode off.");
+        var inst = _workspace.LoadInstallation(choice.Id);
+        if (!StopsFit(inst)) return;
+        var solution = _solution;
+        var work = solution == null ? inst
+            : new Installation { Devices = inst.Devices, Leds = solution.Leds, Mode = solution.Mode, Calibration = solution.Calibration };
+        if (work.Leds.Count != inst.Leds.Count || !work.Leds.Any(l => l.Status == LedStatus.Measured))
+            throw new InvalidOperationException("There is no scan to fill gaps in yet: capture a stop first.");
+        if (GapFillService.Gaps(work.Leds).Count == 0)
+        {
+            Status = "Every LED has a measured position: there are no gaps to fill.";
+            return;
+        }
+        await EnsureCameraAsync(restart: false, ct);
+        _post(() => Status = "Connecting…");
+        if (_output != null) await _output.StopAsync();
+        GapFillResult result;
+        using (await _session.AcquireAsync(Title, ct))
+            result = await GapFill.FillAsync(work, await _session.ConnectAsync(inst, ct), _camera!, _gapRays, s => _post(() => Status = s), ct);
+        foreach (var (led, placement) in result.Placed) GapFillService.Apply(work.Leds[led], placement);
+        Show(work.Leds);
+        if (solution == null && result.Placed.Count > 0) _workspace.SaveInstallation(choice.Id, inst);
+        _post(() => Status = result.Summary + (result.Placed.Count == 0 ? "" : solution == null ? " Saved." : " Not saved yet."));
+    });
+
     /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved. If it fails,
     /// the stops keep where the last solve placed them.</summary>
     private async Task SolveAsync(Installation inst, ScanMode mode, float size, CancellationToken ct)
@@ -574,6 +614,7 @@ public sealed partial class ScanViewModel : PageViewModel
     private void SetSolution(ScanSolution? solution)
     {
         _solution = solution;
+        _gapRays.Clear(); // another solve, other coordinates
         HasResult = solution != null;
         Warning = solution?.Result.Warning;
         Frustums = solution is { Calibration: { } c }

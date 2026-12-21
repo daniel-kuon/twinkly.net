@@ -26,6 +26,18 @@ internal static class Program
                 args.Length > 6 && args[6] == "auto" ? null : (int)Arg(args, 6, -8)).GetAwaiter().GetResult();
         }
 
+        // Fill the gaps of a saved scan (the LEDs it did not see) without the window:
+        //   --fill-gaps <installation name or id> [camera index] [exposure, default -8, or "auto"] [hold ms] [--save]
+        // Without --save nothing is written. With it the installation is saved (the old file is kept beside it as
+        // <id>.json.before-gaps) if what was placed lies where its string neighbours are.
+        if (args is ["--fill-gaps", var installation, ..])
+        {
+            bool save = args.Contains("--save");
+            args = [.. args.Where(a => a != "--save")];
+            return FillGapsAsync(installation, (int)Arg(args, 2, 0), args.Length > 3 && args[3] == "auto" ? null : (int)Arg(args, 3, GapFillService.DarkExposure),
+                Arg(args, 4, 400), save).GetAwaiter().GetResult();
+        }
+
         if (args is ["--off", var ip]) // switch a device off, e.g. after a scan that was killed
             return OffAsync(ip).GetAwaiter().GetResult();
 
@@ -119,6 +131,61 @@ internal static class Program
         {
             Console.WriteLine("Switching off failed: " + e.Message);
             return 1;
+        }
+    }
+
+    private static async Task<int> FillGapsAsync(string installation, int cameraIndex, int? exposure, double holdMs, bool save)
+    {
+        var camera = new FlashCapCameraSource();
+        try
+        {
+            var workspace = Workspace.Open(Workspace.DefaultRoot);
+            string id = InstallationChoice.Load(workspace).FirstOrDefault(c => c.Id == installation || c.Name == installation)?.Id
+                        ?? throw new InvalidOperationException($"No installation '{installation}' in {workspace.Root}.");
+            var inst = workspace.LoadInstallation(id);
+            int gaps = GapFillService.Gaps(inst.Leds).Count;
+            Console.WriteLine($"{inst.Name}: {inst.Leds.Count} LEDs ({inst.Mode}), {gaps} without a measured position.");
+            if (gaps == 0) return 0;
+
+            var access = new DeviceAccess();
+            await using var session = new DeviceSession((driver, address) => access.Open(new DeviceInfo("", driver, address, address, 0, ColorFormat.Rgb)));
+            using var lease = await session.AcquireAsync("fill gaps");
+            var devices = await session.ConnectAsync(inst);
+            Console.WriteLine("Cameras: " + string.Join(", ", camera.ListCameras()));
+            await camera.StartAsync(cameraIndex);
+            await camera.NextFrameAsync();
+            if (exposure is { } e) Console.WriteLine($"Exposure {e} (range {camera.ExposureRange}): {(camera.SetExposure(e) ? "set" : "NOT set")}");
+            await Task.Delay(2000); // let the camera's exposure settle
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = await new GapFillService { Hold = TimeSpan.FromMilliseconds(holdMs) }
+                .FillAsync(inst, devices, camera, new Dictionary<int, List<LedRay>>(), Console.WriteLine);
+            foreach (var (led, placement) in result.Placed) GapFillService.Apply(inst.Leds[led], placement);
+            Console.WriteLine($"Pass took {sw.Elapsed.TotalSeconds:0.0} s. {result.Summary}");
+            Console.WriteLine("Placed: " + string.Join(' ', result.Placed.Keys.Order()));
+            Console.WriteLine("Left: " + string.Join(' ', result.Left));
+            var away = GapFillService.AwayFromNeighbours(inst.Leds, result.Placed.Keys, new GapFillService().NeighbourFitFactor);
+            Console.WriteLine($"Neighbour check: {away.Count} of {result.Placed.Count} placed LEDs are farther from a string neighbour than usual" +
+                              (away.Count > 0 ? ": " + string.Join(' ', away) : "."));
+            if (!save || result.Placed.Count == 0) Console.WriteLine("Nothing saved.");
+            else if (away.Count > 0) Console.WriteLine("Not saved: the placed LEDs do not all lie where their neighbours are.");
+            else
+            {
+                string file = Path.Combine(workspace.InstallationsFolder, id + ".json");
+                File.Copy(file, file + ".before-gaps", overwrite: true);
+                workspace.SaveInstallation(id, inst);
+                Console.WriteLine($"Saved '{inst.Name}'; the file as it was is {file}.before-gaps.");
+            }
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("Filling gaps failed: " + e.Message);
+            return 1;
+        }
+        finally
+        {
+            await camera.StopAsync();
         }
     }
 
