@@ -37,6 +37,11 @@ public partial class App : Application
         var services = ConfigureServices(Workspace.Open(Workspace.DefaultRoot));
         RegisterPlatformServices?.Invoke(services);
         Services = services.BuildServiceProvider();
+
+        // Best effort for the ways out that skip the window's close hook: lights off before the process ends.
+        var output = Services.GetRequiredService<OutputEngine>();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => output.StopAsync().Wait(TimeSpan.FromSeconds(3));
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => output.StopAsync().Wait(TimeSpan.FromSeconds(3));
         return Services.GetRequiredService<ShellViewModel>();
     }
 
@@ -62,11 +67,12 @@ public partial class App : Application
                 ? new TwinklyDevice(address, DeviceHttp)
                 : throw new NotSupportedException($"No driver for '{driver}' devices."))
             .AddSingleton<DeviceSession>()
+            .AddSingleton<OutputEngine>()
             .AddSingleton<PageViewModel, DevicesViewModel>()
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
             .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>()))
-            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>()))
+            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton(_ => new PageViewModel("Timeline"))
             .AddSingleton(_ => new PageViewModel("Music"))
             .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))

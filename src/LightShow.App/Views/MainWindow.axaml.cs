@@ -9,13 +9,13 @@ public partial class MainWindow : Window
 
     public MainWindow() => InitializeComponent();
 
-    /// <summary>Closing the window while a screen is sending to the lights first lets that screen stop (which switches
+    /// <summary>Closing the window while something is sending to the lights first lets it stop (which switches
     /// the lights off), for at most 5 s, and closes then.</summary>
     protected override async void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
         if (_left || e.Cancel || DataContext is not ShellViewModel shell) return;
-        var leave = shell.CurrentPage.LeaveAsync();
+        var leave = shell.ShutdownAsync();
         if (leave.IsCompleted) return;
 
         e.Cancel = true;

@@ -7,10 +7,12 @@ namespace LightShow.App.ViewModels;
 public sealed partial class ShellViewModel : ObservableObject
 {
     private readonly StartupInfo _startup;
+    private readonly OutputEngine? _output;
 
     /// <param name="pages">The screens in navigation order (from the service container); the first one shows at the start.</param>
-    public ShellViewModel(IEnumerable<PageViewModel> pages, StartupInfo startup)
+    public ShellViewModel(IEnumerable<PageViewModel> pages, StartupInfo startup, OutputEngine? output = null)
     {
+        _output = output;
         _startup = startup;
         startup.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Notice));
         Pages = [.. pages];
@@ -31,6 +33,10 @@ public sealed partial class ShellViewModel : ObservableObject
         // The devices screen may have changed the registry since the installations were read.
         (newValue as InstallationsViewModel)?.Refresh();
     }
+
+    /// <summary>The app is closing: the current screen stops what it does and the live output ends, lights off.
+    /// Never faults.</summary>
+    public Task ShutdownAsync() => Task.WhenAll(CurrentPage.LeaveAsync(), _output?.StopAsync() ?? Task.CompletedTask);
 
     /// <summary>Shows the screen with this title; an unknown title changes nothing.</summary>
     [RelayCommand]

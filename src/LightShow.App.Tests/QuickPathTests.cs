@@ -92,7 +92,7 @@ public sealed class QuickPathTests : IDisposable
         var device = new VirtualDevice("dev", Leds);
         var access = new VirtualAccess(device);
         ws.SaveInstallation("a", Installation.CreateUnscanned([await access.ProbeAsync("x", TestContext.Current.CancellationToken)]));
-        var vm = new EffectTestViewModel(ws, new AppSettings(), access, a => a()) { Fps = 60 };
+        var vm = new EffectTestViewModel(ws, new AppSettings(), new OutputEngine(new DeviceSession((_, _) => device), post: a => a())) { Fps = 60 };
         Assert.NotEmpty(vm.Params);
         Assert.Empty(device.SentFrames);
 
@@ -136,7 +136,7 @@ public sealed class QuickPathTests : IDisposable
         var device = new VirtualDevice("dev", Leds);
         var access = new VirtualAccess(device);
         ws.SaveInstallation("a", Installation.CreateUnscanned([await access.ProbeAsync("x", TestContext.Current.CancellationToken)]));
-        var effects = new EffectTestViewModel(ws, new AppSettings(), access);
+        var effects = new EffectTestViewModel(ws, new AppSettings(), new OutputEngine(new DeviceSession((_, _) => device)));
         var shell = new ViewModels.ShellViewModel([effects], new StartupInfo());
         var window = new Views.MainWindow { DataContext = shell };
         window.Show();
