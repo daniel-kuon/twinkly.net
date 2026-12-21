@@ -750,6 +750,22 @@ public sealed class MusicTests : IDisposable
     }
 
     [Fact]
+    public async Task The_calibration_says_when_the_music_volume_is_zero()
+    {
+        var calibration = Calibration();
+        var inst = _workspace.LoadInstallation("tree");
+        await calibration.StartAsync(inst);
+        Assert.DoesNotContain("volume", calibration.Status);
+        await calibration.StopAsync();
+
+        _player.Volume = 0;
+        await calibration.StartAsync(inst);
+        Assert.True(calibration.IsRunning, calibration.Status);
+        Assert.Contains("volume is at 0 %", calibration.Status);
+        await calibration.StopAsync();
+    }
+
+    [Fact]
     public async Task After_the_calibration_the_song_is_back_in_the_player()
     {
         var music = Music();

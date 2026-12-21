@@ -1421,7 +1421,12 @@ public sealed partial class TimelineViewModel : PageViewModel
             {
                 if (UsesAudio && !_player!.IsPlaying) _player.Play(); // the song had ended inside the selection
             }
-            catch (Exception e) { Status = e.Message; }
+            catch (Exception e)
+            {
+                // The sound cannot start again: no going round and failing 30 times a second. The lights hold the frame.
+                Pause();
+                Status = e.Message;
+            }
             return;
         }
         Position = Math.Min(now, Length);

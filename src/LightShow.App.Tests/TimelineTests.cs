@@ -35,7 +35,8 @@ public sealed class TimelineTests : IDisposable
             (IsPlaying, PositionSeconds) = (false, 0);
         }
 
-        public void Play() => IsPlaying = true;
+        public string? PlayFails;
+        public void Play() => IsPlaying = PlayFails == null ? true : throw new InvalidOperationException(PlayFails);
         public void Pause() => IsPlaying = false;
         public void Seek(double seconds) => PositionSeconds = seconds;
 
@@ -864,6 +865,14 @@ public sealed class TimelineTests : IDisposable
         Assert.True(_player.IsPlaying);
         Assert.Equal(from, _player.PositionSeconds);
         Assert.True(_vm.IsOutputOn);
+
+        // The sound device went away: the loop ends and says why, once.
+        (_player.IsPlaying, _player.PlayFails) = (false, "The sound device is gone.");
+        var said = new List<string>();
+        _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(_vm.Status)) said.Add(_vm.Status); };
+        for (int i = 0; i < 5; i++) _vm.Tick();
+        Assert.False(_vm.IsPlaying);
+        Assert.Equal(["The sound device is gone."], said);
     }
 
     [Fact]
@@ -915,6 +924,14 @@ public sealed class TimelineTests : IDisposable
         Assert.Empty(vm.Clips);
         AvaloniaHeadlessPlatform.ForceRenderTimerTick(); // the lanes draw it
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        // Esc in a text box is the text box's: the selection stays.
+        var lanesFocus = window.FocusManager!.GetFocusedElement();
+        var name = window.GetVisualDescendants().OfType<TimelineView>().Single().GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().First(t => t.IsEffectivelyVisible);
+        Assert.True(name.Focus());
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Assert.NotNull(vm.LoopRange);
+        Assert.True(lanesFocus!.Focus());
 
         // Esc clears it (the focus is in the lanes), and so does a right click.
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);

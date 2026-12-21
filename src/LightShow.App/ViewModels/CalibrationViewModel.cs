@@ -127,7 +127,8 @@ public sealed partial class CalibrationViewModel : ObservableObject
             Array.Fill(on, Rgb.White);
             _output.PlayFrames(_ => LightsOn(_player.PositionSeconds - _output.LatencySeconds) ? on : off);
             _player.Play();
-            Status = "High beep: lights on. Low beep: lights off. Move the slider until they agree, then save.";
+            Status = "High beep: lights on. Low beep: lights off. Move the slider until they agree, then save."
+                     + (_player.Volume <= 0 ? " The music volume is at 0 %: turn it up to hear the beeps." : "");
         }
         catch (Exception e)
         {

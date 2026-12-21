@@ -20,7 +20,7 @@
     <!-- A text box that has the focus keeps Ctrl+Z for its own text. -->
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
     <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
-    <KeyBinding Gesture="Escape" Command="{Binding ClearLoopRangeCommand}" />
+    <!-- Esc (clear the loop selection) is in the code-behind: not while a text box has the focus. -->
   </UserControl.KeyBindings>
   <!-- ponytail: three fixed columns, made for a desktop window, like the effect editor. -->
   <DockPanel>
