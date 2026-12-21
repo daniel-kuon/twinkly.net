@@ -28,9 +28,12 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private readonly Action<Action>? _post;
     private readonly EditorContext _ctx;
     private OutputEngine? _view; // plays for the 3D view only, on virtual devices
+    private DeviceSession? _viewSession;
+    private Action? _unwatchView;
     private OutputEngine _active; // the engine this screen played on last
     private Show _show = new();
     private bool _connecting, _looping, _playingScene;
+    private string? _loadedId; // the installation the editor shows
 
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
     public EffectTestViewModel(Workspace workspace, AppSettings settings, OutputEngine output, TimeProvider? time = null,
@@ -41,7 +44,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         _output = _active = output;
         _time = time;
         _post = post;
-        _ctx = new EditorContext(settings, Edit);
+        _ctx = new EditorContext(settings, Edit) { MasksChanged = Validate };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -107,18 +110,39 @@ public sealed partial class EffectTestViewModel : PageViewModel
             else change();
     }
 
-    private void Watch(OutputEngine engine)
+    /// <returns>Stops watching.</returns>
+    private Action Watch(OutputEngine engine)
     {
-        engine.StatusChanged += () =>
+        void Status()
         {
             if (engine != _active || !IsPlaying || _connecting) return; // another screen's output, or the engine stopping what played before
-            Status = engine.StatusText;
+            this.Status = engine.StatusText;
             if (engine.Status == OutputStatus.Stopped) IsPlaying = _looping = _playingScene = false; // it stopped by itself
-        };
-        engine.FrameRendered += frame =>
+        }
+        void Frame(Rgb[] frame)
         {
             if (IsPlaying && engine == _active && In3D) Colors = frame;
+        }
+        engine.StatusChanged += Status;
+        engine.FrameRendered += Frame;
+        return () =>
+        {
+            engine.StatusChanged -= Status;
+            engine.FrameRendered -= Frame;
         };
+    }
+
+    /// <summary>Lets go of the engine that played for the 3D view only (it has stopped by now) and its stand-in devices.</summary>
+    private async Task DropViewEngine()
+    {
+        if (_view is not { } old) return;
+        _unwatchView?.Invoke();
+        var session = _viewSession;
+        Edit(() => _view = null);
+        (_viewSession, _unwatchView) = (null, null);
+        if (_active == old) _active = _output;
+        await old.DisposeAsync();
+        if (session != null) await session.DisposeAsync();
     }
 
     [RelayCommand]
@@ -149,7 +173,12 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private void LoadSelected()
     {
         if (IsPlaying) return; // the view must keep matching the frames; Play reads it again
-        try { SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null); }
+        _loadedId = null;
+        try
+        {
+            SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null);
+            _loadedId = Selected?.Id;
+        }
         catch (Exception e) { Status = e.Message; }
     }
 
@@ -232,6 +261,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         SelectedScene = Scenes[at == 0 ? 1 : at - 1]; // first, so a scene that plays is replaced before it goes
         _show.Scenes.Remove(scene.Scene);
         Scenes.Remove(scene);
+        Validate();
     }
 
     partial void OnSelectedSceneChanged(SceneViewModel? value)
@@ -300,6 +330,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         Edit(() => scene.Scene.Layers.Add(layer));
         Layers.Add(new LayerViewModel(layer, _ctx));
         SelectedLayer = Layers[^1];
+        Validate();
     }
 
     [RelayCommand]
@@ -310,6 +341,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         Edit(() => scene.Scene.Layers.Remove(layer.Layer));
         Layers.RemoveAt(at);
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Min(at, Layers.Count - 1)];
+        Validate();
     }
 
     /// <summary>Moves the selected layer one place towards the top ("1") or the bottom ("-1").</summary>
@@ -319,8 +351,10 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
         int at = Layers.IndexOf(layer), to = at + int.Parse(direction, System.Globalization.CultureInfo.InvariantCulture);
         if (to < 0 || to >= Layers.Count) return;
-        var layers = scene.Scene.Layers;
+        // Layers are drawn by priority, then by place in the list: both are swapped, so the two always change places.
+        var (layers, other) = (scene.Scene.Layers, Layers[to]);
         Edit(() => (layers[at], layers[to]) = (layers[to], layers[at]));
+        (layer.Priority, other.Priority) = (other.Priority, layer.Priority);
         Layers.Move(at, to);
         SelectedLayer = layer;
     }
@@ -337,20 +371,26 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
             if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
-            var inst = _workspace.LoadInstallation(choice.Id);
-            SetInstallation(inst);
+            if (_loadedId != choice.Id) // picked while the last run played; otherwise it was read when it was picked
+            {
+                SetInstallation(_workspace.LoadInstallation(choice.Id));
+                _loadedId = choice.Id;
+            }
+            var inst = _ctx.Installation!;
             Status = "Connecting…";
-            if (OnLights) _active = _output;
-            else
+            await DropViewEngine(); // the one of the last run
+            _active = _output;
+            if (!OnLights)
             {
                 // The same engine on stand-in devices: what the 3D view shows is rendered exactly as for the lights.
-                _active = new OutputEngine(new DeviceSession((_, address) =>
+                _viewSession = new DeviceSession((_, address) =>
                 {
                     var d = inst.Devices.First(d => d.Address == address);
                     return new VirtualDevice(d.Id, d.PixelCount, d.Format);
-                }, _time), _time, _post);
-                Watch(_active);
-                Edit(() => _view = _active);
+                }, _time);
+                var view = _active = new OutputEngine(_viewSession, _time, _post);
+                _unwatchView = Watch(view);
+                Edit(() => _view = view);
             }
             await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
             if (!IsPlaying) // stopped or left while connecting
@@ -380,6 +420,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         if (SelectedScene is not { } scene || !await EnsureStarted()) return;
         _playingScene = true;
+        _looping = false; // Play shows the scene: a preview that was running ends
+        _active.StopPreview();
         _active.Play((SelectedScene ?? scene).Scene);
     }
 

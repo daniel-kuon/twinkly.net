@@ -219,6 +219,140 @@ public sealed class EffectEditorTests : IDisposable
     }
 
     [Fact]
+    public async Task Moving_a_layer_changes_what_is_drawn_on_top_whatever_the_priorities()
+    {
+        _vm.RemoveLayerCommand.Execute(null); // the layer a new show starts with
+        var red = Add("solid", Red);
+        var blue = Add("solid", Blue);
+        await _vm.PlayCommand.ExecuteAsync(null);
+        Assert.Equal(Blue, await Step());
+
+        _vm.MoveLayerCommand.Execute("-1"); // blue, selected, goes below red
+        Assert.Equal([blue, red], _vm.Layers);
+        Assert.Equal([blue.Layer, red.Layer], _vm.SelectedScene!.Scene.Layers);
+        Assert.Equal(Red, await Step());
+
+        red.Priority = 5; // on top by priority as well
+        _vm.SelectedLayer = red;
+        _vm.MoveLayerCommand.Execute("-1");
+        Assert.Equal((0, 5, 0, 5), (red.Priority, blue.Priority, red.Layer.Priority, blue.Layer.Priority));
+        Assert.Equal([red.Layer, blue.Layer], _vm.SelectedScene.Scene.Layers);
+        Assert.Equal(Blue, await Step());
+
+        _vm.MoveLayerCommand.Execute("-1"); // already at the bottom
+        Assert.Equal(Blue, await Step());
+    }
+
+    [Fact]
+    public async Task Pressing_play_ends_a_looping_preview()
+    {
+        _vm.RemoveLayerCommand.Execute(null);
+        var red = Add("solid", Red);
+        Add("solid", Blue);
+        _vm.SelectedLayer = red;
+        await _vm.PreviewCommand.ExecuteAsync(null);
+        Assert.Equal(Red, await Step());
+
+        await _vm.PlayCommand.ExecuteAsync(null);
+        Assert.Equal(Blue, await Step());
+        _vm.SelectedLayer = _vm.Layers[1];
+        _vm.SelectedLayer = red; // no longer followed by a preview
+        Assert.Equal(Blue, await Step());
+    }
+
+    [Fact]
+    public async Task Keyframes_and_a_music_binding_are_saved_with_the_show_and_come_back_when_it_is_opened()
+    {
+        Add("sparkle");
+        var density = Param("density");
+        density.Kind = ParamKind.Keyframes;
+        density.AddKeyCommand.Execute(null);
+        (density.Keys[1].Time, density.Keys[1].Value) = (2.5, 0.75);
+        var duration = Param("duration");
+        duration.Kind = ParamKind.Music;
+        (duration.Input, duration.MusicMin, duration.MusicMax) = (MusicInput.Bass, 0.25, 1.5);
+        _vm.ShowName = "moving";
+        _vm.SaveShowCommand.Execute(null);
+
+        var saved = _ws.LoadShow("moving").Scenes[0].Layers[^1].Content.Params;
+        Assert.Equal([new Keyframe(0, 0.1f), new Keyframe(2.5, 0.75f)], Assert.IsType<KeyframeParam>(saved["density"]).Keys);
+        Assert.Equal(new MusicParam(MusicInput.Bass, 0.25f, 1.5f), saved["duration"]);
+
+        await _vm.NewShowCommand.ExecuteAsync(null);
+        _vm.SelectedShowName = "moving";
+        await _vm.LoadShowCommand.ExecuteAsync(null);
+        _vm.SelectedLayer = _vm.Layers[^1];
+        Assert.Equal((ParamKind.Keyframes, 2, 2.5, 0.75), (Param("density").Kind, Param("density").Keys.Count, Param("density").Keys[1].Time, Param("density").Keys[1].Value));
+        Assert.Equal((ParamKind.Music, MusicInput.Bass, 0.25, 1.5), (Param("duration").Kind, Param("duration").Input, Param("duration").MusicMin, Param("duration").MusicMax));
+
+        Param("density").RemoveKeyCommand.Execute(Param("density").Keys[0]);
+        Assert.Equal([new Keyframe(2.5, 0.75f)], ((KeyframeParam)_vm.SelectedLayer.Layer.Content.Params["density"]).Keys);
+    }
+
+    [Fact]
+    public void A_shell_keeps_its_softness_above_zero_for_keyframes_and_music_too()
+    {
+        var layer = Add("sphere");
+        var softness = Param("softness");
+        softness.Value = 0;
+        softness.Kind = ParamKind.Keyframes; // one key at 0
+        softness.AddKeyCommand.Execute(null);
+        softness.Keys[1].Value = 0.5;
+
+        layer.Shell = true;
+        Assert.Equal([new Keyframe(0, 0.05f), new Keyframe(1, 0.5f)], ((KeyframeParam)layer.Layer.Content.Params["softness"]).Keys);
+        softness.Keys[1].Value = -1;
+        Assert.Equal(0.05, softness.Keys[1].Value);
+
+        softness.Kind = ParamKind.Music;
+        (softness.MusicMin, softness.MusicMax) = (0, 0.01);
+        Assert.Equal(new MusicParam(MusicInput.Bass, 0.05f, 0.05f), layer.Layer.Content.Params["softness"]);
+
+        layer.Shell = false;
+        softness.MusicMin = 0;
+        Assert.Equal(new MusicParam(MusicInput.Bass, 0f, 0.05f), layer.Layer.Content.Params["softness"]);
+    }
+
+    [Fact]
+    public void The_axis_of_a_sweep_and_the_center_of_a_pulse_are_edited_in_the_display_unit()
+    {
+        var sweep = Add("planeSweep");
+        Assert.True(sweep.HasAxis);
+        Assert.Null(sweep.CenterFields);
+        sweep.Axis = Axis.X;
+        Assert.Equal(Axis.X, ((PlaneSweep)sweep.Layer.Content).Axis);
+
+        foreach (string effect in new[] { "spherePulse", "ripples", "beatBurst" })
+        {
+            var layer = Add(effect);
+            Assert.False(layer.HasAxis);
+            var fields = layer.CenterFields!;
+            Assert.Equal((1.0, "m", "Center X"), (fields[0].Value, fields[0].Unit, fields[0].Label)); // 50 % of 2 m
+            fields[0].Value = 0.5;
+            fields[2].Value = 1;
+            dynamic content = layer.Layer.Content;
+            Vector3 center = content.Center;
+            Assert.Equal((0.25f, 1f), (center.X, center.Z));
+            Assert.Equal(effect == "ripples" ? 1f : 0.5f, center.Y); // untouched
+        }
+
+        _settings.DisplayUnit = CoordinateUnit.Percent;
+        Assert.Equal((25.0, "%"), (_vm.SelectedLayer!.CenterFields![0].Value, _vm.SelectedLayer.CenterFields[0].Unit));
+    }
+
+    [Fact]
+    public void The_notice_follows_mask_edits()
+    {
+        var layer = Add("solid");
+        Assert.Null(_vm.Notice);
+        layer.NewMaskKind = MaskKind.DeviceGroup; // the installation has no groups
+        layer.AddMaskCommand.Execute(null);
+        Assert.Contains("no device group", _vm.Notice);
+        layer.RemoveMaskCommand.Execute(layer.Masks[0]);
+        Assert.Null(_vm.Notice);
+    }
+
+    [Fact]
     public async Task An_expression_that_does_not_compile_shows_its_error_and_the_show_still_saves_and_opens()
     {
         var layer = Add("expression");

@@ -34,6 +34,9 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Runs a change to the show while no frame is being rendered.</summary>
     public void Edit(Action change) => edit(change);
 
+    /// <summary>Called after a layer's masks changed, e.g. to check again which devices the show refers to.</summary>
+    public Action? MasksChanged { get; set; }
+
     public IReadOnlyList<string> PaletteNames =>
         [.. Show.Palettes.Select(p => p.Name).Concat(Palette.BuiltIn.Select(p => p.Name)).Distinct()];
 
@@ -164,7 +167,8 @@ public sealed partial class ParamViewModel : ObservableObject
 
     /// <summary>The constant value.</summary>
     [ObservableProperty] public partial double Value { get; set; }
-    /// <summary>The lowest constant value allowed; anything below is raised to it.</summary>
+    /// <summary>The lowest value allowed (constant, keyframes and both ends of the music range); anything below is
+    /// raised to it when it is stored.</summary>
     public double Floor { get; set; } = double.NegativeInfinity;
 
     public ObservableCollection<KeyframeViewModel> Keys { get; } = [];
@@ -175,11 +179,7 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>The value at full music input.</summary>
     [ObservableProperty] public partial double MusicMax { get; set; }
 
-    partial void OnValueChanged(double value)
-    {
-        if (value < Floor) Value = Floor; // comes back here and stores
-        else Store();
-    }
+    partial void OnValueChanged(double value) => Store();
 
     partial void OnKindChanged(ParamKind value)
     {
@@ -211,6 +211,12 @@ public sealed partial class ParamViewModel : ObservableObject
     public void Store()
     {
         if (_loading) return;
+        // Raising a number comes back here and stores; the store below then repeats it with everything raised.
+        if (Value < Floor) Value = Floor;
+        foreach (var key in Keys)
+            if (key.Value < Floor) key.Value = Floor;
+        if (MusicMin < Floor) MusicMin = Floor;
+        if (MusicMax < Floor) MusicMax = Floor;
         _store(Kind switch
         {
             ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value)))]),
@@ -455,6 +461,14 @@ public sealed partial class LayerViewModel : ObservableObject
             PaletteName = palette.PaletteName;
         }
         if (effect is SphereEffect sphere) (Shell, StoredUnit) = (sphere.Shell, sphere.Unit);
+        if (effect is PlaneSweep sweep) Axis = sweep.Axis;
+        if (CenterOf(effect) is { } center)
+        {
+            _center = [center.X, center.Y, center.Z];
+            CenterFields = [.. "XYZ".Select(axis => new NumberField($"Center {axis}", CenterChanged))];
+            for (int i = 0; i < 3; i++)
+                (CenterFields[i].Value, CenterFields[i].Unit) = (ctx.ToDisplay(_center[i], CoordinateUnit.Percent, Dim.X + i), ctx.UnitLabel(CoordinateUnit.Percent, Dim.X + i));
+        }
         if (effect is ExpressionEffect expression)
             (Mode, Channel1, Channel2, Channel3) = (expression.Mode, expression.Channel1, expression.Channel2, expression.Channel3);
         foreach (var mask in Flatten(layer.Mask)) Masks.Add(new MaskItemViewModel(mask, ctx, MasksChanged));
@@ -541,7 +555,43 @@ public sealed partial class LayerViewModel : ObservableObject
     {
         if (Params.FirstOrDefault(p => p.Name == "softness") is not { } softness) return;
         softness.Floor = Shell ? 0.05 : double.NegativeInfinity;
-        if (softness.IsConstant && softness.Value < softness.Floor) softness.Value = softness.Floor;
+        if (Shell) softness.Store(); // raises what is below the floor, whatever kind of value it is
+    }
+
+    /// <summary>The direction a Plane Sweep moves along.</summary>
+    public bool HasAxis => Layer.Content is PlaneSweep;
+    public IReadOnlyList<Axis> Axes => Enum.GetValues<Axis>();
+    [ObservableProperty] public partial Axis Axis { get; set; }
+    partial void OnAxisChanged(Axis value) => Set(() => ((PlaneSweep)Layer.Content).Axis = value);
+
+    /// <summary>Where Sphere Pulse, Ripples and Beat Burst start from, in the display unit; null for other effects.
+    /// It is saved in percent, so only the number that was edited is converted.</summary>
+    public List<NumberField>? CenterFields { get; }
+    private readonly float[] _center = [];
+
+    private static Vector3? CenterOf(Effect effect) => effect switch
+    {
+        SpherePulse e => e.Center,
+        Ripples e => e.Center,
+        BeatBurst e => e.Center,
+        _ => null,
+    };
+
+    private void CenterChanged(NumberField field)
+    {
+        if (_loading) return;
+        int i = CenterFields!.IndexOf(field);
+        _center[i] = _ctx.FromDisplay(field.Value, CoordinateUnit.Percent, Dim.X + i);
+        var center = new Vector3(_center[0], _center[1], _center[2]);
+        _ctx.Edit(() =>
+        {
+            switch (Layer.Content)
+            {
+                case SpherePulse e: e.Center = center; break;
+                case Ripples e: e.Center = center; break;
+                case BeatBurst e: e.Center = center; break;
+            }
+        });
     }
 
     public bool IsExpression => Layer.Content is ExpressionEffect;
@@ -586,6 +636,7 @@ public sealed partial class LayerViewModel : ObservableObject
     {
         Mask[] masks = [.. Masks.Select(m => m.Build())];
         Set(() => Layer.Mask = masks.Length switch { 0 => null, 1 => masks[0], _ => new AllMask(masks) });
+        if (!_loading) _ctx.MasksChanged?.Invoke();
     }
 
     private void Set(Action change)

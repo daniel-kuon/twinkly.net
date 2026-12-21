@@ -164,6 +164,23 @@
                   <TextBlock Classes="hint" Text="Percent carries over to other installations. The sphere is round in the room in either unit; a shell is as thick as the softness." />
                 </StackPanel>
 
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasAxis}">
+                  <TextBlock Text="Moves along" VerticalAlignment="Center" />
+                  <ComboBox ItemsSource="{Binding Axes}" SelectedItem="{Binding Axis}" Width="70" />
+                </StackPanel>
+
+                <ItemsControl ItemsSource="{Binding CenterFields}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="p:NumberField">
+                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
+                        <TextBlock Text="{Binding Label}" Width="90" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding Value}" Width="90" />
+                        <TextBlock Text="{Binding Unit}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
                 <StackPanel IsVisible="{Binding IsExpression}" Spacing="4">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock Text="Channels are" VerticalAlignment="Center" />
