@@ -30,6 +30,14 @@ public class ExpressionTests
     [InlineData("mix(10, 20, 0.25)", 12.5f)]
     [InlineData("step(0.5, 0.4) + step(0.5, 0.6)", 1f)]
     [InlineData("smoothstep(0, 2, 1)", 0.5f)]
+    [InlineData("atan2(1, 1) * 4 / pi", 1f)]   // (y, x): 45 degrees
+    [InlineData("atan2(1, -1) * 4 / pi", 3f)]  // the quadrant counts: 135 degrees
+    [InlineData("atan2(-1, 0) * 2 / pi", -1f)] // straight down, no division by zero
+    [InlineData("atan2(0, 0)", 0f)]
+    [InlineData("hypot(3, 4)", 5f)]
+    [InlineData("hypot(-3, 4) + hypot(0, 0)", 5f)]
+    [InlineData("frac(hypot(x-0.5, y-0.5)*4 - t)", 0.8284271f)] // the user guide's rings and spiral on a wall, at its corner
+    [InlineData("frac(atan2(y-0.5, x-0.5)/(2*pi) + hypot(x-0.5, y-0.5)*3 - t)", 0.7463203f)]
     public void Evaluates(string expression, float expected) => Assert.Equal(expected, Eval(expression), 1e-5f);
 
     [Fact]

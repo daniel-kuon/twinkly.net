@@ -28,7 +28,8 @@ public struct ExprVars
 /// <summary>Compiles math expressions over <see cref="ExprVars"/> to delegates.
 /// Operators, loosest first: comparisons (<c>&lt; &gt; &lt;= &gt;= == !=</c>, giving 0 or 1), <c>+ -</c>, <c>* / %</c>,
 /// unary <c>-</c>, <c>^</c> (right-associative). Constant <c>pi</c>. Functions: sin cos tan abs min max pow sqrt floor frac
-/// clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x) smoothstep(edge0,edge1,x).</summary>
+/// clamp(x,lo,hi) mix(a,b,t) noise(x,y,z) step(edge,x) smoothstep(edge0,edge1,x) atan2(y,x) (the angle of the point
+/// (x, y), -π..π) hypot(x,y) (its distance from 0).</summary>
 public static class ExpressionCompiler
 {
     public const int MaxLength = 4096;
@@ -209,6 +210,8 @@ public static class ExpressionCompiler
         public static float max(float a, float b) => MathF.Max(a, b);
         public static float pow(float x, float y) => MathF.Pow(x, y);
         public static float sqrt(float x) => MathF.Sqrt(x);
+        public static float atan2(float y, float x) => MathF.Atan2(y, x);
+        public static float hypot(float x, float y) => MathF.Sqrt(x * x + y * y);
         public static float floor(float x) => MathF.Floor(x);
         public static float frac(float x) => x - MathF.Floor(x);
         public static float clamp(float x, float lo, float hi) => MathF.Min(MathF.Max(x, lo), hi);
