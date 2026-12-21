@@ -58,8 +58,9 @@ public static class Compositor
                 var rgb = new Rgb(px.R, px.G, px.B);
                 if (layer.WhiteLight)
                 {
-                    // Neutral gray of the same luminance: the encoder then puts it on the white LEDs where there are any.
-                    float y = 0.2126f * rgb.R + 0.7152f * rgb.G + 0.0722f * rgb.B;
+                    // Neutral gray as bright as the brightest channel (HSV value), so a pure red or blue stays at full
+                    // brightness: the encoder then puts it on the white LEDs where there are any.
+                    float y = MathF.Max(rgb.R, MathF.Max(rgb.G, rgb.B));
                     rgb = new Rgb(y, y, y);
                 }
                 bool add = layer.Blend == BlendMode.Add;

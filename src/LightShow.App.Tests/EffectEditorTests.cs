@@ -506,7 +506,7 @@ public sealed class EffectEditorTests : IDisposable
 
         layer.WhiteLight = true;
         Assert.True(layer.Layer.WhiteLight);
-        Assert.Equal(new Rgb(0.2126f, 0.2126f, 0.2126f), await Step());
+        Assert.Equal(Rgb.White, await Step());
 
         _vm.ShowName = "White";
         await _vm.SaveShowCommand.ExecuteAsync(null);

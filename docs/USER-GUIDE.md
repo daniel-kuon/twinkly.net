@@ -269,8 +269,8 @@ and masks. The open show is shared with the Timeline screen.
 - **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades the layer.
 - **Priority**: higher draws on top; equal priorities go by list order.
 - **White light instead of colors**: every LED keeps the brightness the effect gives it but loses its color.
-  Strings with white LEDs (RGBW, AWW) then light those; plain RGB strings mix an even white. Brightness is the
-  perceived one, so a pure blue comes out much dimmer than a pure green.
+  Strings with white LEDs (RGBW, AWW) then light those; plain RGB strings mix an even white. Brightness is that
+  of the brightest color channel, so a full red or blue becomes a full white.
 - **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
 - Each parameter is one of:
   - **Constant**: slider and number box (the box takes values outside the slider's range).

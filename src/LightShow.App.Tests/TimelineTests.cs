@@ -878,7 +878,7 @@ public sealed class TimelineTests : IDisposable
         _vm.Editor!.WhiteLight = true;
         Assert.True(_vm.Current!.Tracks[0].WhiteLight);
         await At(1);
-        Assert.Equal(new Rgb(0.2126f, 0.2126f, 0.2126f), _vm.Colors![0]);
+        Assert.Equal(Rgb.White, _vm.Colors![0]);
         _vm.Select(null);
         Assert.True(_vm.Editor!.WhiteLight); // the track's editor shows it
 
