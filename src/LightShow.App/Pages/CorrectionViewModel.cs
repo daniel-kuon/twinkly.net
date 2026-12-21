@@ -178,6 +178,7 @@ public sealed partial class VerificationViewModel : ObservableObject
 
     public void SetInstallation(Installation? inst)
     {
+        CaptureCancelCommand.Execute(null); // a capture under way belongs to the installation that was open
         _inst = inst;
         (Issues, Status) = ([], "");
         Unavailable = inst switch
@@ -233,6 +234,7 @@ public sealed partial class VerificationViewModel : ObservableObject
             try
             {
                 var stop = await new StopCaptureService().CaptureAsync(inst, devices, _camera, s => _post(() => Status = s), ct);
+                if (_inst != inst) return; // another installation was opened meanwhile: this stop says nothing about it
                 Check(stop.Observations);
                 if (stop.Retake) Status += " The camera moved during the capture; hold it still and check again to be sure.";
             }
@@ -638,9 +640,9 @@ public sealed partial class CorrectionViewModel : PageViewModel
         try
         {
             Verification.CaptureCancelCommand.Execute(null);
+            SaveIfDirty(); // first: switching the lights off can take seconds, and the app may be closing
             OnLights = false;
             await SyncOutputAsync();
-            SaveIfDirty();
         }
         catch (Exception) { /* the shell does not wait for this and must not see it fail */ }
     }

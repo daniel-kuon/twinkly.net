@@ -205,6 +205,33 @@ public sealed class CorrectionTests : IDisposable
         Assert.Empty(vm.Verification.Issues);
     }
 
+    [Fact]
+    public async Task Opening_another_installation_cancels_a_verification_capture_and_nothing_of_it_is_applied()
+    {
+        foreach (string id in new[] { "one", "two" })
+        {
+            var inst = _ws.LoadInstallation("a");
+            inst.Calibration = new ScanCalibration(600, 0, 640, 480, 8);
+            _ws.SaveInstallation(id, inst);
+        }
+        _settings.LastInstallationId = "one";
+        var codes = CodeBook.Create(Leds);
+        var camera = new Platform.FakeCameraSource(_device, Platform.FakeCameraSource.WallFrames(Leds, codes), codes);
+        var vm = new CorrectionViewModel(_ws, _settings, _engine, new DeviceSession((_, _) => _device, _time), camera, post: a => a());
+        Assert.True(vm.Verification.IsAvailable);
+
+        var capture = vm.Verification.CaptureCommand.ExecuteAsync(null); // lights on, then 1.5 s for the camera to settle
+        Assert.False(capture.IsCompleted);
+        vm.Selected = vm.Installations.Single(i => i.Id == "two");
+        await capture.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Cancelled", vm.Verification.Status);
+        Assert.Empty(vm.Verification.Issues);
+        Assert.False(vm.IsDirty);
+        Assert.True(_device.IsOff);
+        Assert.False(camera.IsRunning);
+    }
+
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void Dragging_the_selected_led_in_the_3d_view_moves_it_in_the_screen_plane_as_one_undo_step()
     {
