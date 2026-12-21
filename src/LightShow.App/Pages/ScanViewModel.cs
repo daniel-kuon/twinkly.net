@@ -22,7 +22,7 @@ public sealed record StopItem(int Number, int Decoded, bool? Placed)
 /// one), capture stops, look at the result, save. All devices of the installation are scanned together. The stops are
 /// saved with the installation, so one more can be added later. Nothing lights up before a stop is captured; no error
 /// leaves this class, they end up in <see cref="Status"/>.</summary>
-public sealed partial class ScanViewModel : PageViewModel
+public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
 {
     /// <summary>Stops a walk around a tree should have.</summary>
     public const int SuggestedStops = 8;
@@ -217,11 +217,12 @@ public sealed partial class ScanViewModel : PageViewModel
     [RelayCommand]
     private void Dismiss() => (ConfirmText, _confirmed) = (null, null);
 
-    /// <summary>Reads the installation list again, keeping the selection (or taking the one that was open last).</summary>
+    /// <summary>Reads the installation list again and shows the installation every screen shares. With a capture
+    /// running or stops that are not saved it stays with its own: <see cref="Entered"/> asks before they go.</summary>
     [RelayCommand]
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId;
+        string? shared = IsBusy || Unsaved ? null : _settings.LastInstallationId, current = Selected?.Id; // before the list is emptied: a picker bound to it lets go of the selection
         _loading = true; // rebuilding the list must not throw away the stops captured so far
         try
         {
@@ -230,7 +231,7 @@ public sealed partial class ScanViewModel : PageViewModel
         }
         catch (Exception e) { Status = e.Message; }
         var before = Selected;
-        Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        Selected = InstallationChoice.Pick(Installations, shared, current);
         _loading = false;
         if (Selected?.Id != before?.Id) Load();
         else if (!IsBusy && Selected is { } same)

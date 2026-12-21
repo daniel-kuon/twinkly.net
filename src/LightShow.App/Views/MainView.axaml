@@ -3,6 +3,7 @@
              xmlns:vm="using:LightShow.App.ViewModels"
              xmlns:pages="using:LightShow.App.Pages"
              xmlns:views="using:LightShow.App.Views"
+             xmlns:c="using:LightShow.App.Controls"
              x:Class="LightShow.App.Views.MainView"
              x:DataType="vm:ShellViewModel">
   <UserControl.Styles>
@@ -38,8 +39,32 @@
       </ListBox.ItemTemplate>
     </ListBox>
 
+    <!-- Above every screen: the installation all screens share, the open show's file, whether the lights are on. -->
+    <Border Name="TopBar" DockPanel.Dock="Top" Padding="12,6,12,2" BorderThickness="0,0,0,1"
+            BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,6,0,0">
+          <TextBlock Name="LightsState" Text="{Binding LightsText}" VerticalAlignment="Center" />
+          <c:Help Text="On while a show, a preview or a check plays on the real lights. Scans and device tests light LEDs on their own." />
+        </StackPanel>
+        <!-- Wraps on a narrow window. Not usable while a question is open or the screen before is still stopping. -->
+        <WrapPanel IsEnabled="{Binding CanInteract}">
+          <ComboBox Name="InstallationPicker" ItemsSource="{Binding Installations}" SelectedItem="{Binding InstallationPage.Selected}"
+                    IsVisible="{Binding InstallationPage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    PlaceholderText="Installation" MinWidth="180" Margin="0,0,16,4" ToolTip.Tip="The installation every screen works on" />
+          <StackPanel Name="ShowFile" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding HasShowFile}">
+            <TextBox Text="{Binding ShowFile.ShowName}" PlaceholderText="Show name" MinWidth="140" ToolTip.Tip="The name the show is saved under" />
+            <Button Content="Save" Command="{Binding ShowFile.SaveShowCommand}" />
+            <Button Content="New" Command="{Binding ShowFile.NewShowCommand}" />
+            <ComboBox ItemsSource="{Binding ShowFile.ShowNames}" SelectedItem="{Binding ShowFile.SelectedShowName}" PlaceholderText="Saved shows" MinWidth="140" />
+            <Button Content="Open" Command="{Binding ShowFile.LoadShowCommand}" />
+          </StackPanel>
+        </WrapPanel>
+      </DockPanel>
+    </Border>
+
     <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
-               TextWrapping="Wrap" Margin="12,8" Foreground="OrangeRed" />
+               Classes="error" Margin="12,8" />
 
     <Border DockPanel.Dock="Top" Background="#40FFA000" Padding="8" Margin="12,8"
             IsVisible="{Binding Document.ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">

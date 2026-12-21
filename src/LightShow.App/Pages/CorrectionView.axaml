@@ -4,25 +4,12 @@
              xmlns:c="using:LightShow.App.Controls"
              x:Class="LightShow.App.Pages.CorrectionView"
              x:DataType="p:CorrectionViewModel">
-  <UserControl.Styles>
-    <Style Selector="TextBlock.h">
-      <Setter Property="FontSize" Value="16" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,12,0,0" />
-    </Style>
-    <Style Selector="TextBlock.hint">
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="Opacity" Value="0.7" />
-    </Style>
-  </UserControl.Styles>
   <!-- ponytail: a fixed side column, made for a desktop window; stack it under the 3D view for the phone when it is used there. -->
   <DockPanel>
     <TextBlock DockPanel.Dock="Top" Text="Correct" FontSize="24" Margin="0,0,0,8" />
     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
     <ScrollViewer DockPanel.Dock="Left" Width="320" Margin="0,0,16,0">
       <StackPanel Spacing="6" Margin="0,0,12,0">
-        <TextBlock Text="Installation" />
-        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
         <TextBlock Classes="hint" Text="{Binding Summary}" />
         <TextBlock Classes="hint" Text="Green: measured. Orange: uncertain. Red: interpolated (not seen). Blue: corrected by hand." />
         <ToggleSwitch IsChecked="{Binding OnLights}" OnContent="On the real lights" OffContent="Real lights off" />

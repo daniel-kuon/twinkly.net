@@ -204,6 +204,7 @@ public sealed class BakeTests : IDisposable
 
     // ----- view model -----
 
+    /// <summary>The Bake screen over an installation, with the saved show "Xmas" open (as picked in the top bar).</summary>
     private BakeViewModel ViewModel(Installation inst, IFilePicker? picker = null)
     {
         _ws.SaveInstallation("inst", inst);
@@ -212,7 +213,9 @@ public sealed class BakeTests : IDisposable
             Scenes = [RedScene],
             Timelines = [new Timeline { Name = "Song", Length = 42, Tracks = [new Track { Clips = [new Clip { Duration = 42, Content = new Solid { Color = Red } }] }] }],
         });
-        return new BakeViewModel(_ws, new AppSettings(), _service, picker);
+        var document = new ShowDocument(_ws);
+        document.Open("Xmas");
+        return new BakeViewModel(_ws, new AppSettings(), _service, picker, document);
     }
 
     [Fact]
@@ -259,9 +262,20 @@ public sealed class BakeTests : IDisposable
         document.Name = "Fresh";
         document.Show.Scenes.Add(RedScene);
         vm.Entered();
-        Assert.Contains("Fresh", vm.Shows);
-        vm.SelectedShow = "Fresh";
         Assert.Equal(["Scene: Red"], vm.Sources.Select(s => s.Text));
+    }
+
+    [Fact]
+    public void Bake_follows_the_show_opened_in_the_top_bar()
+    {
+        var vm = ViewModel(Installation("a"));
+        Assert.Equal(["Scene: Red", "Timeline: Song"], vm.Sources.Select(s => s.Text));
+        _ws.SaveShow("Other", new Show { Timelines = [new Timeline { Name = "Song 2", Length = 7 }] });
+
+        vm.Document.Open("Other"); // no Entered: the screen may be the one showing
+
+        Assert.Equal(["Timeline: Song 2"], vm.Sources.Select(s => s.Text));
+        Assert.Equal(7, vm.To);
     }
 
     [Fact]
@@ -604,7 +618,7 @@ public sealed class BakeTests : IDisposable
         _ws.DeleteShow("Xmas");
         await vm.Packages.ImportCommand.ExecuteAsync(null);
         Assert.Equal("Imported:\nShow 'Xmas'.", vm.Packages.Status);
-        Assert.Equal(["Xmas"], vm.Shows); // the screen read the workspace again
+        Assert.Equal(["Xmas"], _ws.ShowNames());
         Assert.False(vm.Packages.Choices[0].IsOn); // and kept what was unticked
 
         picker.Saved = new MemoryStream("junk"u8.ToArray());

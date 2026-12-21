@@ -14,15 +14,40 @@ public sealed class ShowDocumentTests : IDisposable
     private int _autosaves;
     private readonly EffectTestViewModel _effects;
     private readonly TimelineViewModel _timeline;
+    private readonly OutputEngine _engine;
 
     public ShowDocumentTests()
     {
         _ws = Workspace.Open(_root);
         _doc = new ShowDocument(_ws, _time, a => a());
         _doc.Autosaved += () => Interlocked.Increment(ref _autosaves);
-        var engine = new OutputEngine(new DeviceSession((_, _) => new VirtualDevice("dev", 8)), post: a => a());
+        var engine = _engine = new OutputEngine(new DeviceSession((_, _) => new VirtualDevice("dev", 8)), post: a => a());
         _effects = new EffectTestViewModel(_ws, new AppSettings(), engine, post: a => a(), document: _doc);
         _timeline = new TimelineViewModel(_ws, new AppSettings(), engine, post: a => a(), document: _doc);
+    }
+
+    [Fact]
+    public async Task Another_show_becoming_open_switches_off_what_played()
+    {
+        _ws.SaveInstallation("a", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Tree", 8, ColorFormat.Rgb)]));
+        _timeline.Refresh();
+        _effects.ShowName = "Kept";
+        _effects.SaveShowCommand.Execute(null);
+        await _timeline.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_timeline.IsOutputOn && _engine.IsRunning, _timeline.Status);
+
+        // Opened from the top bar, which uses the Effects screen's commands: the timeline that plays is not asked.
+        _effects.SelectedShowName = "Kept";
+        await _effects.LoadShowCommand.ExecuteAsync(null);
+
+        Assert.False(_timeline.IsOutputOn);
+        Assert.False(_timeline.IsPlaying);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (_engine.IsRunning)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Timed out waiting for the engine to stop");
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }

@@ -26,7 +26,7 @@ public sealed partial class SceneViewModel(Scene scene, Action<Action>? edit = n
 /// previewed on an installation's real lights (through the app's <see cref="OutputEngine"/>) and/or in the 3D view.
 /// Nothing lights up before Play or Preview is pressed and Stop switches the lights off; no error leaves this class,
 /// they end up in <see cref="Status"/>.</summary>
-public sealed partial class EffectTestViewModel : PageViewModel
+public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPage
 {
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
@@ -79,7 +79,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
             AddLayer();
         }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info));
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
-        _document.Changed += SetShow;
+        _document.Changed += () =>
+        {
+            _ = Stop(); // what played was of the show before; not awaited: IsPlaying is off at once, the lights follow
+            SetShow();
+        };
         SetShow();
         Seed();
         Refresh();
@@ -229,19 +233,29 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId;
+        string? current = Selected?.Id;
         Installations.Clear();
-        ShowNames.Clear();
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
-            foreach (string name in _document.SavedNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
-        var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        RefreshShowNames();
+        var now = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         bool same = Selected == now;
         Selected = now;
         if (same) LoadSelected(); // it may have been edited on another screen
+    }
+
+    /// <summary>Reads the names of the saved shows again (the top bar offers them on every screen with a show).</summary>
+    public void RefreshShowNames()
+    {
+        ShowNames.Clear();
+        try
+        {
+            foreach (string name in _document.SavedNames()) ShowNames.Add(name);
+        }
+        catch (Exception e) { Status = e.Message; }
     }
 
     public override void Entered()

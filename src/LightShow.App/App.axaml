@@ -4,5 +4,85 @@
              RequestedThemeVariant="Default">
   <Application.Styles>
     <FluentTheme />
+
+    <!-- The app's text and small controls. Views use these classes and keep no copies. -->
+    <!-- Page title -->
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontSize" Value="20" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <!-- Section heading -->
+    <Style Selector="TextBlock.h">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,12,0,4" />
+    </Style>
+    <!-- A short remark under a field, in the secondary color. Explanations go into a c:Help instead. -->
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxWidth" Value="420" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <!-- The unit beside a value box -->
+    <Style Selector="TextBlock.unit">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="4,0,0,0" />
+    </Style>
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="OrangeRed" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <!-- Safety warnings: the only paragraphs that stay visible -->
+    <Style Selector="Border.warning">
+      <Setter Property="Background" Value="#33FFB000" />
+      <Setter Property="BorderBrush" Value="#FFB000" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="MaxWidth" Value="460" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Border.warning TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <!-- Formulas -->
+    <Style Selector="TextBox.mono">
+      <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+    </Style>
+    <Style Selector="TextBlock.mono">
+      <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+    </Style>
+    <!-- A row of choices side by side, one selected -->
+    <Style Selector="ListBox.segmented">
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBox.segmented ListBoxItem">
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="MinWidth" Value="28" />
+    </Style>
+    <!-- The "?" of c:Help -->
+    <Style Selector="Button.help">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Margin" Value="4,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- A button that is one symbol -->
+    <Style Selector="Button.icon">
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="MinWidth" Value="24" />
+    </Style>
   </Application.Styles>
 </Application>

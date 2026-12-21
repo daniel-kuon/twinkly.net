@@ -298,7 +298,7 @@ public sealed partial class VerificationViewModel : ObservableObject
 /// LEDs the scan did not see can be looked for one by one (<see cref="FillGapsCommand"/>) or clicked in the camera
 /// picture (<see cref="LocateCameraCommand"/>, <see cref="PlaceClickCommand"/>).
 /// Changes are saved by <see cref="SaveCommand"/>, and on leaving the screen or changing the installation.</summary>
-public sealed partial class CorrectionViewModel : PageViewModel
+public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPage
 {
     private const double BlinkHz = 2, OutputFps = 10;
     private static readonly Show NoShow = new();
@@ -424,14 +424,14 @@ public sealed partial class CorrectionViewModel : PageViewModel
     /// <summary>Reads the installations again (another screen may have scanned or renamed one).</summary>
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId;
+        string? current = Selected?.Id;
         Installations.Clear();
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
         }
         catch (Exception e) { Status = e.Message; }
-        var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        var now = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         bool same = Selected == now;
         Selected = now;
         if (same && !IsDirty) Load(); // it may have been scanned again on another screen

@@ -176,7 +176,7 @@ public sealed partial class OverrideViewModel : ObservableObject
 /// Plays on an installation's real lights and/or in the 3D view through the <see cref="OutputEngine"/>, in step with
 /// the music if the timeline has one and by a clock of its own otherwise. No error leaves this class; they end up
 /// in <see cref="Status"/>.</summary>
-public sealed partial class TimelineViewModel : PageViewModel
+public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
 {
     public const double MinClipSeconds = 0.05;
     private static readonly Dictionary<Type, string> EffectNames = EffectRegistry.All.ToDictionary(i => i.Create().GetType(), i => i.DisplayName);
@@ -261,7 +261,11 @@ public sealed partial class TimelineViewModel : PageViewModel
             AddClip();
         }, workspace.Presets, () => SelectedClip?.Clip.Content, info => _ = PreviewEffect(info));
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
-        _document.Changed += SetShow;
+        _document.Changed += () =>
+        {
+            _ = Stop(); // what played was of the show before; not awaited: IsOutputOn is off at once, the lights follow
+            SetShow();
+        };
         SetShow();
         Refresh();
     }
@@ -496,7 +500,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     [RelayCommand]
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId;
+        string? current = Selected?.Id;
         Installations.Clear();
         ShowNames.Clear();
         try
@@ -505,7 +509,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             foreach (string name in _document.SavedNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
-        var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        var now = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         bool same = Selected == now;
         Selected = now;
         if (same) LoadSelected(); // it may have been edited on another screen

@@ -5,17 +5,6 @@
              xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.Pages.TimelineView"
              x:DataType="p:TimelineViewModel">
-  <UserControl.Styles>
-    <Style Selector="TextBlock.h">
-      <Setter Property="FontSize" Value="16" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,12,0,0" />
-    </Style>
-    <Style Selector="TextBlock.hint">
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="Opacity" Value="0.7" />
-    </Style>
-  </UserControl.Styles>
   <UserControl.KeyBindings>
     <!-- A text box that has the focus keeps Ctrl+Z for its own text. -->
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
@@ -32,20 +21,6 @@
       <!-- Show, timeline, music, groups, output -->
       <ScrollViewer Grid.Column="0">
         <StackPanel Spacing="6" Margin="0,0,12,0">
-          <TextBlock Text="Installation" />
-          <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
-
-          <TextBlock Classes="h" Text="Show" />
-          <TextBox Text="{Binding ShowName}" PlaceholderText="Name" />
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <Button Content="Save" Command="{Binding SaveShowCommand}" />
-            <Button Content="New" Command="{Binding NewShowCommand}" />
-          </StackPanel>
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Content="Open" Command="{Binding LoadShowCommand}" Margin="6,0,0,0" />
-            <ComboBox ItemsSource="{Binding ShowNames}" SelectedItem="{Binding SelectedShowName}" HorizontalAlignment="Stretch" PlaceholderText="Saved shows" />
-          </DockPanel>
-
           <TextBlock Classes="h" Text="Timeline" />
           <DockPanel>
             <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddTimelineCommand}" Margin="6,0,0,0" />

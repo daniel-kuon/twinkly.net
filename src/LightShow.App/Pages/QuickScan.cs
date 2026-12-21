@@ -69,6 +69,11 @@ public sealed record InstallationChoice(string Id, string Name)
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
         return list;
     }
+
+    /// <summary>The installation a screen shows after reading the list again: the one every screen shares
+    /// (<see cref="AppSettings.LastInstallationId"/>, picked in the top bar), else the one it had, else the first.</summary>
+    public static InstallationChoice? Pick(IEnumerable<InstallationChoice> choices, string? shared, string? current) =>
+        choices.FirstOrDefault(c => c.Id == shared) ?? choices.FirstOrDefault(c => c.Id == current) ?? choices.FirstOrDefault();
 }
 
 /// <summary>The wall (2D) scan from one camera position: light patterns, capture, decode, place.</summary>

@@ -12,14 +12,6 @@
 
       <WrapPanel>
         <StackPanel Margin="0,0,12,8">
-          <TextBlock Text="Installation" />
-          <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" MinWidth="200" />
-        </StackPanel>
-        <StackPanel Margin="0,0,12,8">
-          <TextBlock Text="Show" />
-          <ComboBox ItemsSource="{Binding Shows}" SelectedItem="{Binding SelectedShow}" MinWidth="200" />
-        </StackPanel>
-        <StackPanel Margin="0,0,12,8">
           <TextBlock Text="Scene or timeline" />
           <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" MinWidth="200" />
         </StackPanel>

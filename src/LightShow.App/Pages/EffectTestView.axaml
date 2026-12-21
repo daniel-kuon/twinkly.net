@@ -5,21 +5,6 @@
              xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.Pages.EffectTestView"
              x:DataType="p:EffectTestViewModel">
-  <UserControl.Styles>
-    <Style Selector="TextBlock.h">
-      <Setter Property="FontSize" Value="16" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,12,0,0" />
-    </Style>
-    <Style Selector="TextBlock.hint">
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="Opacity" Value="0.7" />
-    </Style>
-    <Style Selector="TextBlock.error">
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="Foreground" Value="OrangeRed" />
-    </Style>
-  </UserControl.Styles>
   <UserControl.KeyBindings>
     <!-- A text box that has the focus keeps Ctrl+Z for its own text. -->
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
@@ -35,22 +20,12 @@
       <!-- Show, scenes, layers, output -->
       <ScrollViewer Grid.Column="0">
         <StackPanel Spacing="6" Margin="0,0,12,0">
-          <TextBlock Text="Installation" />
-          <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
-
-          <TextBlock Classes="h" Text="Show" />
-          <TextBox Text="{Binding ShowName}" PlaceholderText="Name" />
+          <!-- ponytail: Undo and Redo stay here until the Show screen has them in the top bar. -->
           <StackPanel Orientation="Horizontal" Spacing="6">
-            <Button Content="Save" Command="{Binding SaveShowCommand}" />
-            <Button Content="New" Command="{Binding NewShowCommand}" />
             <Button Content="Undo" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}"
                     ToolTip.Tip="Takes back the last change to the show (Ctrl+Z), up to 50. The Timeline screen shares this history." />
             <Button Content="Redo" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" ToolTip.Tip="Ctrl+Y" />
           </StackPanel>
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Content="Open" Command="{Binding LoadShowCommand}" Margin="6,0,0,0" />
-            <ComboBox ItemsSource="{Binding ShowNames}" SelectedItem="{Binding SelectedShowName}" HorizontalAlignment="Stretch" PlaceholderText="Saved shows" />
-          </DockPanel>
 
           <TextBlock Classes="h" Text="Scenes" />
           <ListBox ItemsSource="{Binding Scenes}" SelectedItem="{Binding SelectedScene}" MaxHeight="140">

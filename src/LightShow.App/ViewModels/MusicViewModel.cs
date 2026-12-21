@@ -12,7 +12,7 @@ namespace LightShow.App.ViewModels;
 /// <summary>Loads a piece of music, analyses it (once per file: the result is kept in the workspace's music folder
 /// under the file's hash), shows and plays it, and plays a show's lights in step with it. Also hosts the latency
 /// <see cref="Calibration"/>. No error leaves this class; they end up in <see cref="Status"/>.</summary>
-public sealed partial class MusicViewModel : PageViewModel
+public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
 {
     /// <summary>The choice in <see cref="Shows"/> that needs no saved show: the lights follow beat and spectrum.</summary>
     public const string BuiltInShow = "Built-in: beat and spectrum";
@@ -138,7 +138,7 @@ public sealed partial class MusicViewModel : PageViewModel
     [RelayCommand]
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId, show = SelectedShow;
+        string? current = Selected?.Id, show = SelectedShow;
         Installations.Clear();
         Shows.Clear();
         Shows.Add(BuiltInShow);
@@ -148,7 +148,7 @@ public sealed partial class MusicViewModel : PageViewModel
             foreach (string name in _workspace.ShowNames()) Shows.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
-        Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        Selected = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         string now = show != null && Shows.Contains(show) ? show : BuiltInShow;
         bool same = SelectedShow == now;
         SelectedShow = now;

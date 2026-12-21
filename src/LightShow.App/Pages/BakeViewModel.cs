@@ -8,7 +8,7 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-/// <summary>A scene or a timeline of the chosen show, as something to bake.</summary>
+/// <summary>A scene or a timeline of the open show, as something to bake.</summary>
 public sealed record BakeSource(string Text, Scene? Scene, Timeline? Timeline)
 {
     public override string ToString() => Text;
@@ -16,37 +16,40 @@ public sealed record BakeSource(string Text, Scene? Scene, Timeline? Timeline)
 
 /// <summary>Stores a scene or a stretch of a timeline on the devices as a movie, backs up the devices' movies and moves
 /// projects between devices as packages. No error leaves this class; they end up in <see cref="Status"/>.</summary>
-public sealed partial class BakeViewModel : PageViewModel
+public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
 {
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly BakeService _service;
-    private readonly ShowDocument? _document;
     private CancellationTokenSource? _running;
-    private Show? _show;
     private string? _source;
 
-    /// <param name="document">The show open on the Effects and Timeline screens: it is baked as it is there, unsaved
-    /// changes included, and can be chosen before it was ever saved.</param>
+    /// <param name="document">The show open on the Effects and Timeline screens (picked in the top bar): it is baked
+    /// as it is there, unsaved changes included, also before it was ever saved. Null gives this screen one of its own.</param>
     public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null, ShowDocument? document = null) : base("Bake")
     {
         _workspace = workspace;
         _settings = settings;
         _service = service;
-        _document = document;
+        Document = document ?? new ShowDocument(workspace);
+        Document.Changed += () =>
+        {
+            _source = null; // another show: its stretch starts over
+            LoadSources();
+        };
         Backup = new BackupViewModel(workspace);
         Packages = new PackageViewModel(workspace, picker, Refresh);
         Refresh();
     }
 
+    /// <summary>The open show: what is baked.</summary>
+    public ShowDocument Document { get; }
     public BackupViewModel Backup { get; }
     public PackageViewModel Packages { get; }
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
-    public ObservableCollection<string> Shows { get; } = [];
-    [ObservableProperty] public partial string? SelectedShow { get; set; }
-    /// <summary>The scenes and timelines of <see cref="SelectedShow"/>.</summary>
+    /// <summary>The scenes and timelines of the open show.</summary>
     public ObservableCollection<BakeSource> Sources { get; } = [];
     [ObservableProperty] public partial BakeSource? SelectedSource { get; set; }
 
@@ -68,45 +71,27 @@ public sealed partial class BakeViewModel : PageViewModel
     [RelayCommand]
     public void Refresh()
     {
-        string? keep = Selected?.Id ?? _settings.LastInstallationId, show = SelectedShow;
+        string? current = Selected?.Id;
         Installations.Clear();
-        Shows.Clear();
         try
         {
             foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
-            foreach (string name in _workspace.ShowNames()) Shows.Add(name);
         }
         catch (Exception e) { Status = e.Message; }
-        if (OpenName is { Length: > 0 } open && !Shows.Contains(open, StringComparer.OrdinalIgnoreCase)) Shows.Add(open); // not saved yet
-        Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
-        string? now = show != null && Shows.Contains(show) ? show : Shows.FirstOrDefault();
-        bool same = SelectedShow == now;
-        SelectedShow = now;
-        if (same) LoadSources(); // it may have been edited on another screen
+        Selected = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
+        LoadSources(); // the show may have been edited on another screen
         Backup.Refresh();
         Packages.Refresh();
     }
 
-    partial void OnSelectedShowChanged(string? value) => LoadSources();
-
-    private string? OpenName => _document?.Name.Trim();
-
+    /// <summary>The open show as it is on the Effects and Timeline screens, not as it was last saved.</summary>
     private void LoadSources()
     {
         string? keep = _source;
         Sources.Clear();
-        _show = null;
-        if (SelectedShow is not { } name) return;
-        try
-        {
-            // The open show as it is on the Effects and Timeline screens, not as it was last saved.
-            bool open = _document != null && string.Equals(name, OpenName, StringComparison.OrdinalIgnoreCase);
-            _show = open ? _document!.Show : _workspace.LoadShow(name);
-            if (open && _document!.IsDirty) Status = $"'{name}' is open with unsaved changes: it is baked as it is now, not as it was saved.";
-            foreach (var s in _show.Scenes) Sources.Add(new BakeSource("Scene: " + s.Name, s, null));
-            foreach (var t in _show.Timelines) Sources.Add(new BakeSource("Timeline: " + t.Name, null, t));
-        }
-        catch (Exception e) { Status = e.Message; }
+        if (Document.IsDirty) Status = $"'{Document.Name.Trim()}' is open with unsaved changes: it is baked as it is now, not as it was saved.";
+        foreach (var s in Document.Show.Scenes) Sources.Add(new BakeSource("Scene: " + s.Name, s, null));
+        foreach (var t in Document.Show.Timelines) Sources.Add(new BakeSource("Timeline: " + t.Name, null, t));
         SelectedSource = Sources.FirstOrDefault(s => s.Text == keep) ?? Sources.FirstOrDefault();
     }
 
@@ -130,7 +115,8 @@ public sealed partial class BakeViewModel : PageViewModel
     [RelayCommand]
     private Task Bake() => Run(async ct =>
     {
-        if (_show is not { } show || SelectedSource is not { } source) throw new InvalidOperationException("Pick a show with a scene or a timeline first.");
+        if (SelectedSource is not { } source) throw new InvalidOperationException("The open show has no scene or timeline to bake.");
+        var show = Document.Show;
         if (string.IsNullOrWhiteSpace(MovieName)) throw new InvalidOperationException("Give the movie a name.");
         var timeline = source.Timeline ?? BakeService.TimelineOf(source.Scene!, To);
         try

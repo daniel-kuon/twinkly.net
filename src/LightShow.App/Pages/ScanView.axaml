@@ -21,8 +21,6 @@
     </StackPanel>
     <ScrollViewer DockPanel.Dock="Left" Width="280" Margin="0,0,16,0">
       <StackPanel Spacing="6">
-        <TextBlock Text="Installation" />
-        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}" />
         <TextBlock Text="{Binding RescanWarning}" TextWrapping="Wrap" Foreground="Orange"
                    IsVisible="{Binding RescanWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
 

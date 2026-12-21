@@ -1,14 +1,19 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Pages;
 
 namespace LightShow.App.ViewModels;
 
-/// <summary>The app frame: the list of screens and the one that is showing.</summary>
+/// <summary>The app frame: the list of screens, the one that is showing, and what the bar above every screen shows
+/// (the installation all screens share, the open show's file, whether the lights are on).</summary>
 public sealed partial class ShellViewModel : ObservableObject
 {
     private readonly StartupInfo _startup;
     private readonly OutputEngine? _output;
     private readonly DeviceSession? _session;
+    private readonly AppSettings? _settings;
     private Task _leaving = Task.CompletedTask;
     private bool _closing, _shutDown;
 
@@ -18,10 +23,18 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <param name="pages">The screens in navigation order (from the service container); the first one shows at the start.</param>
     /// <param name="document">The open show: its question (<see cref="ShowDocument.ConfirmText"/>) is shown above
     /// every screen, and unsaved changes of the last session are offered again.</param>
+    /// <param name="settings">Where the installation picked in the top bar is kept for every screen
+    /// (<see cref="AppSettings.LastInstallationId"/>).</param>
     public ShellViewModel(IEnumerable<PageViewModel> pages, StartupInfo startup, OutputEngine? output = null, ShowDocument? document = null,
-        DeviceSession? session = null)
+        DeviceSession? session = null, AppSettings? settings = null)
     {
-        (_output, _startup, _session, Document) = (output, startup, session, document);
+        (_output, _startup, _session, _settings, Document) = (output, startup, session, settings, document);
+        if (output != null)
+            output.StatusChanged += () =>
+            {
+                OnPropertyChanged(nameof(LightsOn));
+                OnPropertyChanged(nameof(LightsText));
+            };
         startup.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Notice));
         if (document != null)
         {
@@ -32,6 +45,7 @@ public sealed partial class ShellViewModel : ObservableObject
             document.OfferRestore();
         }
         Pages = [.. pages];
+        ShowFile = Pages.OfType<EffectTestViewModel>().FirstOrDefault();
         CurrentPage = Pages[0];
     }
 
@@ -41,7 +55,26 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>Something the user should know whatever screen is showing, e.g. settings that could not be read.</summary>
     public string? Notice => _startup.Notice;
 
-    [ObservableProperty] public partial PageViewModel CurrentPage { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShowFile))]
+    public partial PageViewModel CurrentPage { get; set; }
+
+    /// <summary>The current screen if it works on an installation: the top bar shows its selection. What is picked
+    /// there goes to <see cref="AppSettings.LastInstallationId"/>, which every such screen takes when entered.</summary>
+    [ObservableProperty] public partial IInstallationPage? InstallationPage { get; private set; }
+    /// <summary>The list of <see cref="InstallationPage"/>, for the top bar's picker. Apart from the page so that the
+    /// picker can be moved in steps, see <see cref="OnCurrentPageChanged"/>.</summary>
+    [ObservableProperty] public partial ObservableCollection<InstallationChoice>? Installations { get; private set; }
+
+    /// <summary>Name, Save, Open and New of the open show, for the top bar.</summary>
+    // ponytail: the Effects screen's show commands; the merged Show screen (Task 3) takes this over.
+    public EffectTestViewModel? ShowFile { get; }
+    /// <summary>The current screen works on the open show: the top bar shows <see cref="ShowFile"/>.</summary>
+    public bool HasShowFile => ShowFile != null && CurrentPage is EffectTestViewModel or TimelineViewModel or BakeViewModel;
+
+    /// <summary>The live output runs: a show, a preview or a check plays on the real lights. Scans and device tests
+    /// light LEDs without it.</summary>
+    public bool LightsOn => _output?.IsRunning == true;
+    public string LightsText => LightsOn ? "Lights on" : "Lights off";
 
     /// <summary>The screen that was left is still stopping what it did (e.g. switching its lights off).</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInteract))] public partial bool IsLeaving { get; private set; }
@@ -49,7 +82,32 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>False while the screen must not be used: the one before is still stopping, or a question is open.</summary>
     public bool CanInteract => !IsLeaving && Document?.ConfirmText == null;
 
-    partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue) => _ = SwitchAsync(oldValue, newValue);
+    partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue)
+    {
+        if (oldValue != null) oldValue.PropertyChanged -= OnPageChanged; // null for the first screen
+        // One picker for all screens. A ComboBox drops its selection when its list is replaced and writes that to
+        // what it is bound to: so it lets go of the old screen's selection first, then gets the new list, then the
+        // new screen's selection. Neither screen's selection is cleared on the way.
+        var page = newValue as IInstallationPage;
+        InstallationPage = null;
+        Installations = page?.Installations;
+        InstallationPage = page;
+        _ = SwitchAsync(oldValue, newValue);
+    }
+
+    private void OnPageChanged(object? page, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IInstallationPage.Selected)) Share(page);
+    }
+
+    /// <summary>The screen's installation becomes the one every screen takes. A screen without one (an empty list, or
+    /// the picker in the middle of reading the list again) changes nothing.</summary>
+    private void Share(object? page)
+    {
+        if (_settings == null || page is not IInstallationPage { Selected: { } selected }) return;
+        try { _settings.LastInstallationId = selected.Id; } // saved on change
+        catch (Exception) { /* not saved: it still holds until the app closes */ }
+    }
 
     /// <summary>The screen that was left stops first; only then the new one is entered, so their device commands
     /// never overlap.</summary>
@@ -75,6 +133,12 @@ public sealed partial class ShellViewModel : ObservableObject
         }
         if (CurrentPage != now) return;
         now.Entered();
+        if (HasShowFile) ShowFile!.RefreshShowNames(); // another screen may have saved one
+        // From here on: until now the screen took the shared installation, now it gives what it really has (it falls
+        // back to the first one if the shared one is gone) and what is picked on it.
+        now.PropertyChanged -= OnPageChanged;
+        now.PropertyChanged += OnPageChanged;
+        Share(now);
         // The devices screen may have changed the registry since the installations were read.
         (now as InstallationsViewModel)?.Refresh();
     }

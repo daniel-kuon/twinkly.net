@@ -17,8 +17,8 @@ public sealed class ScanWizardTests : IDisposable
         new DeviceInfo("a", "virtual", "x", "Lower", 90, ColorFormat.Rgb), new DeviceInfo("b", "virtual", "y", "Upper", 70, ColorFormat.Rgb),
     ]);
 
-    private static ScanViewModel Wizard(Workspace ws, ICameraSource? camera = null, DeviceSession? session = null) =>
-        new(ws, new AppSettings(), camera, session ?? NoDevices, post: a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero };
+    private static ScanViewModel Wizard(Workspace ws, ICameraSource? camera = null, DeviceSession? session = null, AppSettings? settings = null) =>
+        new(ws, settings ?? new AppSettings(), camera, session ?? NoDevices, post: a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero };
 
     [Fact]
     public async Task Eight_demo_stops_around_the_tree_save_a_measured_installation_and_a_later_stop_solves_with_them()
@@ -172,13 +172,13 @@ public sealed class ScanWizardTests : IDisposable
     private readonly VirtualDevice _device = new("dev", Few);
 
     /// <summary>A wizard on the real path (device session, camera) for the one-device installation "i".</summary>
-    private ScanViewModel Real(Workspace ws, bool tree)
+    private ScanViewModel Real(Workspace ws, bool tree, AppSettings? settings = null)
     {
         if (!ws.InstallationIds().Contains("i"))
             ws.SaveInstallation("i", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", Few, ColorFormat.Rgb)]));
         var codes = CodeBook.Create(Few);
         var frames = tree ? FakeCameraSource.TreeFrames(Few, codes, 0) : FakeCameraSource.WallFrames(Few, codes);
-        var vm = Wizard(ws, new FakeCameraSource(_device, frames, codes), new DeviceSession((_, _) => _device));
+        var vm = Wizard(ws, new FakeCameraSource(_device, frames, codes), new DeviceSession((_, _) => _device), settings);
         vm.Selected = vm.Installations.Single(i => i.Id == "i");
         if (!tree) vm.ModeIndex = 1;
         return vm;
@@ -205,6 +205,41 @@ public sealed class ScanWizardTests : IDisposable
         var saved = ws.LoadInstallation("i");
         Assert.Equal(1.4f, saved.Leds.Max(l => l.Position.X) - saved.Leds.Min(l => l.Position.X), 3);
         Assert.Equal(1.4f, ws.LoadStops("i")!.Size);
+    }
+
+    [Fact]
+    public async Task Unsaved_stops_keep_their_installation_when_another_one_is_picked_on_another_screen_until_a_yes()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("other", TwoStrings());
+        var settings = new AppSettings();
+        var vm = Real(ws, tree: true, settings);
+        var shell = new ViewModels.ShellViewModel([new ViewModels.PageViewModel("Elsewhere"), vm], new StartupInfo(), settings: settings);
+        async Task Go(string title)
+        {
+            shell.NavigateCommand.Execute(title);
+            for (int i = 0; i < 1000 && shell.IsLeaving; i++) await Task.Delay(5, TestContext.Current.CancellationToken);
+            Assert.False(shell.IsLeaving);
+        }
+        await Go(vm.Title);
+        Assert.Equal("i", settings.LastInstallationId);
+        await vm.AddStopCommand.ExecuteAsync(null);
+        Assert.True(vm.Unsaved, vm.Status);
+
+        await Go("Elsewhere");
+        settings.LastInstallationId = "other"; // picked in the top bar of another screen
+        await Go(vm.Title);
+
+        // The scan stays with its stops and asks; the top bar shows what the screen really has, and so do the other screens.
+        Assert.Equal("i", shell.InstallationPage!.Selected!.Id);
+        Assert.Single(vm.Stops);
+        Assert.Contains("Leave this installation?", vm.ConfirmText);
+        Assert.Equal("i", settings.LastInstallationId);
+
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal("other", vm.Selected!.Id);
+        Assert.Empty(vm.Stops);
+        Assert.Equal("other", settings.LastInstallationId);
     }
 
     [Fact]
