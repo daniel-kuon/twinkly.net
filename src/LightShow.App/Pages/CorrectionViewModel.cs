@@ -685,6 +685,13 @@ public sealed partial class CorrectionViewModel : PageViewModel
         }
         catch (OperationCanceledException) { Status = "Cancelled. The lights are off."; }
         catch (Exception e) { Status = e.Message; }
+        finally { SayIfLightsMayBeOn(); }
+    }
+
+    /// <summary>Adds to the status that a pass could not switch the lights off, if so.</summary>
+    private void SayIfLightsMayBeOn()
+    {
+        if (GapFill.TakeOffWarning() is { Length: > 0 } warning) Status = Status.Replace(" The lights are off.", "") + warning;
     }
 
     /// <summary>Works out where the camera stands (by flashing known LEDs) and shows its picture: from then on the
@@ -718,6 +725,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
         catch (Exception e) { Status = e.Message; }
         finally
         {
+            SayIfLightsMayBeOn();
             if (!IsPlacing) await StopCameraAsync();
         }
     }

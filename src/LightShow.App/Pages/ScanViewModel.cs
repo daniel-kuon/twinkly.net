@@ -548,7 +548,14 @@ public sealed partial class ScanViewModel : PageViewModel
     // ponytail: what a gap pass placed is not in the stops: saving a later solve (a stop added) computes the positions
     // from the stops alone and the gaps are open again. Keep the passes as stops of their own if that hurts.
     [RelayCommand(IncludeCancelCommand = true)]
-    private Task FillGaps(CancellationToken ct) => IsBusy ? Task.CompletedTask : Busy(async () =>
+    private async Task FillGaps(CancellationToken ct)
+    {
+        if (IsBusy) return;
+        await FillGapsAsync(ct);
+        if (GapFill.TakeOffWarning() is { Length: > 0 } warning) _post(() => Status = Status.Replace(" The lights are off.", "") + warning);
+    }
+
+    private Task FillGapsAsync(CancellationToken ct) => Busy(async () =>
     {
         if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (make one on the Installations screen).");
         if (Demo) throw new InvalidOperationException("Filling gaps needs the real lights and camera: switch demo mode off.");

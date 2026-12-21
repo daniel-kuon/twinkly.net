@@ -39,7 +39,9 @@ public sealed class GapFillTests : IDisposable
         /// <summary>Lights that show elsewhere than they are, or twice: LED → pixels instead of its own.</summary>
         public Dictionary<int, Vector2[]> Odd = [];
 
-        public IReadOnlyDictionary<string, ILightDevice> Devices => new Dictionary<string, ILightDevice> { [Device.Id] = Device };
+        /// <summary>The lights as the pass reaches them: <see cref="Device"/>, with what is made to go wrong on the way.</summary>
+        public Troubled Lights => field ??= new Troubled(Device);
+        public IReadOnlyDictionary<string, ILightDevice> Devices => new Dictionary<string, ILightDevice> { [Device.Id] = Lights };
 
         public FakeCameraSource Camera() => new([Device], lit => SyntheticFrames.Lit(Size.Width, Size.Height,
             Enumerable.Range(0, lit.Count).Where(i => lit[i])
@@ -95,6 +97,27 @@ public sealed class GapFillTests : IDisposable
 
         /// <summary>One camera pixel in meters on the wall.</summary>
         public float PixelSize => 1.44f / (Pixels[0].Max(p => p!.Value.X) - Pixels[0].Min(p => p!.Value.X));
+    }
+
+    /// <summary>A device whose sends or switch-offs can be made to fail.</summary>
+    private sealed class Troubled(VirtualDevice inner) : ILightDevice
+    {
+        public volatile bool SendFails;
+        /// <summary>This many switch-offs fail before one works.</summary>
+        public int OffFailures;
+        public string Id => inner.Id;
+        public string Name => inner.Name;
+        public int PixelCount => inner.PixelCount;
+        public ColorFormat ColorFormat => inner.ColorFormat;
+        public DeviceCapabilities Capabilities => inner.Capabilities;
+        public Task ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>
+            SendFails ? Task.FromException(new IOException("no answer")) : inner.SendFrameAsync(frame, ct);
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
+        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
+        public Task SetOffAsync(CancellationToken ct = default) =>
+            Interlocked.Decrement(ref OffFailures) >= 0 ? Task.FromException(new IOException("no answer")) : inner.SetOffAsync(ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
     private static void AssertPlacedRight(Rig rig, GapFillResult result, float within)
@@ -200,6 +223,78 @@ public sealed class GapFillTests : IDisposable
     }
 
     [Fact]
+    public async Task Lights_that_stop_answering_late_in_the_pass_end_it_and_keep_what_was_measured_before()
+    {
+        var rig = Rig.Wall();
+
+        var result = await Fast.FillAsync(rig.Inst, rig.Devices, rig.Camera(), new Dictionary<int, List<LedRay>>(), s =>
+        {
+            if (s.StartsWith("Looking for LED 14 ")) rig.Lights.SendFails = true; // in the second ten
+        }, Ct);
+
+        Assert.Contains("Sending to the lights failed", result.Aborted);
+        Assert.Equal(rig.Gaps[..10], result.Placed.Keys.Order());
+        Assert.Equal(rig.Gaps[10..], result.Left);
+        AssertPlacedRight(rig, result, rig.PixelSize);
+        Assert.True(rig.Device.IsOff);
+    }
+
+    [Fact]
+    public async Task A_failed_switch_off_is_tried_once_more_and_said_if_that_fails_too()
+    {
+        var rig = Rig.Wall();
+        var service = Fast;
+        rig.Lights.OffFailures = 1;
+
+        await service.FillAsync(rig.Inst, rig.Devices, rig.Camera(), new Dictionary<int, List<LedRay>>(), ct: Ct);
+
+        Assert.True(rig.Device.IsOff); // the second try worked
+        Assert.Equal("", service.TakeOffWarning());
+
+        rig.Lights.OffFailures = 2;
+        await service.LocateAsync(rig.Inst, rig.Devices, rig.Camera(), ct: Ct);
+
+        Assert.False(rig.Device.IsOff);
+        Assert.Contains("may still be on", service.TakeOffWarning());
+        Assert.Equal("", service.TakeOffWarning()); // said once
+    }
+
+    [Fact]
+    public async Task Correct_screen_says_when_the_lights_may_still_be_on()
+    {
+        var rig = Rig.Wall();
+        var (vm, _) = Correct(rig, rig.Camera());
+        rig.Lights.OffFailures = 2;
+
+        await vm.FillGapsCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("20 LEDs placed.", vm.Status);
+        Assert.Contains("lights may still be on", vm.Status);
+        Assert.Contains("Devices", vm.Status);
+
+        rig.Lights.OffFailures = 2;
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        Assert.Contains("lights may still be on", vm.Status);
+        await vm.LeaveAsync();
+    }
+
+    [Fact]
+    public async Task Tree_sight_lines_that_do_not_agree_place_nothing_and_only_the_new_one_is_kept()
+    {
+        var rig = Rig.Tree();
+        int led = rig.Gaps[2];
+        // An earlier pass from elsewhere saw another light for this LED.
+        var stale = new LedRay(new Vector3(0, 1, 4), Vector3.Normalize(rig.Truth[led] + new Vector3(0, 0.3f, 0) - new Vector3(0, 1, 4)));
+        var rays = new Dictionary<int, List<LedRay>> { [led] = [stale] };
+
+        var result = await Fast.FillAsync(rig.Inst, rig.Devices, rig.Camera(), rays, ct: Ct);
+
+        Assert.DoesNotContain(led, result.Placed.Keys);
+        Assert.Equal("sightings do not agree", result.Why[led]);
+        Assert.NotEqual(stale, Assert.Single(rays[led]));
+    }
+
+    [Fact]
     public async Task Too_few_known_leds_in_the_picture_says_so_and_places_nothing()
     {
         var rig = Rig.Wall();
@@ -247,7 +342,7 @@ public sealed class GapFillTests : IDisposable
         var ws = Workspace.Open(_root);
         ws.SaveInstallation("a", rig.Inst);
         var time = new FakeTimeProvider();
-        var session = new DeviceSession((_, _) => rig.Device, time);
+        var session = new DeviceSession((_, _) => rig.Lights, time);
         var engine = new OutputEngine(session, time, a => a());
         _engines.Add(engine);
         return (new CorrectionViewModel(ws, new AppSettings(), engine, session, camera, a => a()) { GapFill = Fast }, ws);

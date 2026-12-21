@@ -68,6 +68,19 @@ public sealed class GapFillService
     /// <summary>A single LED at full brightness may bloom far wider than the scan's patterns.</summary>
     public BlobOptions Blobs { get; set; } = new(MaxArea: 20000);
 
+    /// <summary>How long the devices get to switch off when the first try at the end of a pass failed.</summary>
+    public TimeSpan OffRetryLimit { get; set; } = TimeSpan.FromSeconds(6);
+
+    private volatile bool _lightsMayBeOn;
+
+    /// <summary>What to tell the user if a pass since the last call could not switch the lights off (twice); else "".</summary>
+    public string TakeOffWarning()
+    {
+        bool on = _lightsMayBeOn;
+        _lightsMayBeOn = false;
+        return on ? " The lights may still be on: switch them off with Devices → Identify (it ends with off) or the command line's --off." : "";
+    }
+
     private static bool IsPlaced(Led led) => led.Status is LedStatus.Measured or LedStatus.Manual;
 
     /// <summary>The LEDs a pass looks for: not seen by the scan (<see cref="LedStatus.Interpolated"/>), or placed by a
@@ -129,6 +142,7 @@ public sealed class GapFillService
         var gaps = Gaps(inst.Leds);
         var placed = new Dictionary<int, GapPlacement>();
         var seen = new List<(int Led, Vector2 Pixel)>(); // this pass, to catch one light taken for two LEDs
+        var added = new HashSet<int>();                  // LEDs whose last line of sight is this pass's
         var why = new Dictionary<int, string>();
         string? aborted = null;
         int done = 0;
@@ -179,7 +193,8 @@ public sealed class GapFillService
                     foreach (var other in seen.Where(s => Vector2.Distance(s.Pixel, pixel) <= ClaimPixels).ToArray())
                     {
                         taken = true;
-                        if (placed.Remove(other.Led)) rays[other.Led].RemoveAt(rays[other.Led].Count - 1);
+                        placed.Remove(other.Led);
+                        if (added.Remove(other.Led)) rays[other.Led].RemoveAt(rays[other.Led].Count - 1); // also if it was not placed by it
                         why[other.Led] = "on another LED's light";
                     }
                     seen.Add((led, pixel));
@@ -187,20 +202,29 @@ public sealed class GapFillService
                     if (taken) continue;
                     if (!rays.TryGetValue(led, out var lines)) rays[led] = lines = [];
                     lines.Add(pass.Fix.Ray(pixel));
+                    added.Add(led);
                     if (LedPlacer.Place(inst.Leds, led, lines, pass.Fix.IsWall) is var (position, certain))
                         (placed[led], _) = (new GapPlacement(position, certain, lines.Count), why.Remove(led));
+                    else if (LedPlacer.Disagree(lines))
+                    {
+                        // Which sighting was of another light is not known: this pass's is kept for a pass from another side.
+                        lines.RemoveRange(0, lines.Count - 1);
+                        why[led] = "sightings do not agree";
+                    }
                 }
                 done += batch.Length;
             }
         }
-        catch (InvalidOperationException e) { aborted = e.Message; } // the camera's place could not be worked out
+        // The camera's place could not be worked out, or the lights or the camera stopped answering: what was placed
+        // until then is good. (A cancellation is neither.)
+        catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException) { aborted = e.Message; }
         finally { await pass.EndAsync(); }
 
         foreach (int led in AwayFromNeighbours(inst.Leds, placed.Where(p => p.Value.Certain).Select(p => p.Key).ToArray(), NeighbourFitFactor,
                      i => placed.TryGetValue(i, out var p) && p.Certain ? p.Position : null))
         {
             placed.Remove(led);
-            rays[led].RemoveAt(rays[led].Count - 1);
+            if (added.Remove(led)) rays[led].RemoveAt(rays[led].Count - 1);
             why[led] = "away from their neighbours";
         }
         return new GapFillResult(placed, [.. gaps.Where(g => !placed.ContainsKey(g))], aborted) { Why = why };
@@ -248,11 +272,24 @@ public sealed class GapFillService
             await LocateAsync(candidates, wanted);
         }
 
-        /// <summary>Lights off (never throws), camera unlocked.</summary>
+        /// <summary>Lights off (never throws), camera unlocked. A switch-off that fails is tried once more with more
+        /// patience; if that fails too, <see cref="TakeOffWarning"/> says so.</summary>
         public async Task EndAsync()
         {
             try { await _router.StopAsync(turnOff: true); }
-            catch (Exception e) { progress?.Invoke($"The lights could not be switched off: {e.Message}"); }
+            catch (Exception)
+            {
+                try
+                {
+                    using var timeout = new CancellationTokenSource(s.OffRetryLimit);
+                    await Task.WhenAll(devices.Values.Select(d => d.SetOffAsync(timeout.Token))).WaitAsync(s.OffRetryLimit); // also for a device that ignores the token
+                }
+                catch (Exception e)
+                {
+                    s._lightsMayBeOn = true;
+                    progress?.Invoke($"The lights could not be switched off: {e.Message}");
+                }
+            }
             try { camera.UnlockExposureAndWhiteBalance(); }
             catch (Exception e) { progress?.Invoke($"The camera could not be unlocked: {e.Message}"); }
         }
@@ -276,17 +313,19 @@ public sealed class GapFillService
             return picture;
         }
 
-        private List<Blob> Lights(GrayImage lit, GrayImage dark) => [.. BlobDetector.Detect(lit, dark, s.Blobs).OrderByDescending(b => b.Flux)];
+        // Off the caller's (UI) thread: a picture takes a few milliseconds to search, hundreds of times a pass.
+        private Task<List<Blob>> Lights(GrayImage lit, GrayImage dark) =>
+            Task.Run(() => BlobDetector.Detect(lit, dark, s.Blobs).OrderByDescending(b => b.Flux).ToList(), ct);
 
         /// <summary>Where the LED shows when it alone is lit; null if it does not (no lights), or if a second light makes it unclear.</summary>
         public async Task<(Vector2? Pixel, int Lights)> SingleAsync(int led, GrayImage dark)
         {
-            var lights = Lights(await ShotAsync(i => i == led), dark);
+            var lights = await Lights(await ShotAsync(i => i == led), dark);
             if (lights.Count == 0)
             {
                 // Perhaps the frame got lost on the way: once more, by way of dark.
                 await ShowAsync(_ => false);
-                lights = Lights(await ShotAsync(i => i == led), dark);
+                lights = await Lights(await ShotAsync(i => i == led), dark);
             }
             return (lights.Count == 0 || (lights.Count > 1 && lights[1].Flux >= s.AmbiguityRatio * lights[0].Flux) ? null : lights[0].Center, lights.Count);
         }
@@ -303,8 +342,8 @@ public sealed class GapFillService
                 progress?.Invoke($"Finding the camera's place: {seen.Count} known LEDs seen…");
                 if ((await SingleAsync(candidates[i], dark)).Pixel is { } pixel) seen[candidates[i]] = pixel;
             }
-            Fix = CameraFix.From(inst.Leds, inst.Mode, inst.Calibration, seen, dark.Width, dark.Height, out string error)
-                  ?? throw new InvalidOperationException(error);
+            Fix = await Task.Run(() => CameraFix.From(inst.Leds, inst.Mode, inst.Calibration, seen, dark.Width, dark.Height, out string error)
+                                       ?? throw new InvalidOperationException(error), ct);
             _together = await TogetherAsync(dark, Fix.Agreeing.ToDictionary(i => i, i => seen[i]));
             if (_together.Count < CameraFix.MinLeds(inst.Mode))
                 throw new InvalidOperationException("The known LEDs cannot be told apart when they are lit together. Move the camera closer and try again.");
@@ -316,7 +355,7 @@ public sealed class GapFillService
         // instead of being followed. Match the whole pattern (FrameAligner) if that is too strict for a hand-held phone.
         private async Task<Dictionary<int, Vector2>> TogetherAsync(GrayImage dark, IReadOnlyDictionary<int, Vector2> expected)
         {
-            var lights = Lights(await ShotAsync(expected.ContainsKey), dark);
+            var lights = await Lights(await ShotAsync(expected.ContainsKey), dark);
             var nearest = expected.Select(e => (Led: e.Key, Light: lights.Where(l => Vector2.Distance(l.Center, e.Value) <= s.MaxDriftPixels)
                 .MinBy(l => Vector2.Distance(l.Center, e.Value)))).Where(n => n.Light != null).ToArray();
             return nearest.GroupBy(n => n.Light).Where(g => g.Count() == 1).ToDictionary(g => g.Single().Led, g => g.Key!.Center);
