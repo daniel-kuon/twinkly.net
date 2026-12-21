@@ -277,7 +277,7 @@ public sealed class BakeTests : IDisposable
         Assert.Equal([0m, 7.5m, 20m], numbers.Select(n => n.Value));
         numbers[2].Value = 12;
         Assert.Equal(12, vm.Fps);
-        Assert.Equal(3, window.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsChecked == true)); // installation + show for a package, add devices
+        Assert.Equal(2, window.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsChecked == true)); // installation + show for a package; adding devices is opt-in
     }
 
     // ----- packages -----

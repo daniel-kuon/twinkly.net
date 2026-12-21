@@ -243,7 +243,7 @@ public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? p
     [ObservableProperty] public partial bool IncludeMusic { get; set; }
     /// <summary>An import also puts the devices of its installations (with the addresses written in the package) into
     /// the device list. The import's report names them either way.</summary>
-    [ObservableProperty] public partial bool AddDevices { get; set; } = true;
+    [ObservableProperty] public partial bool AddDevices { get; set; }
     [ObservableProperty] public partial string Status { get; private set; } = "";
 
     public void Refresh()
