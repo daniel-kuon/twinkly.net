@@ -20,6 +20,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
     private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(2);
 
     private readonly Lock _sync = new();
+    private readonly Lock _listing = new(); // one device listing at a time; never taken while holding _sync
     private MiniAudioEngine? _engine;
     private AudioPlaybackDevice? _device;
     private SoundPlayer? _player;
@@ -29,9 +30,12 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
     private string? _deviceName;
     private long _stamp;   // when _base was the position; 0 = not playing
     private double _base;
+    private double _last = double.NegativeInfinity; // the position returned last; -inf after a load or seek
 
     public event Action? DeviceChanged;
 
+    /// <remarks>Holds the lock while the output device opens (first load only), so position reads wait that
+    /// long; nothing plays at that moment.</remarks>
     public void Load(Stream audio, bool loop = false)
     {
         lock (_sync)
@@ -80,6 +84,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
         {
             _player?.Seek((float)Math.Clamp(seconds, 0, DurationSeconds));
             _stamp = 0;
+            _last = double.NegativeInfinity;
         }
     }
 
@@ -94,7 +99,8 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
     }
 
     /// <summary>The player's own position moves in steps of one audio buffer (about 20 ms); in between, a stopwatch
-    /// carries it on.</summary>
+    /// carries it on. Never goes back except on a seek, a load or a loop's wrap, so a caller asking for the beats
+    /// between two reads gets each beat once.</summary>
     // ponytail: the estimate is held within 50 ms above the player's position and snaps back when it leaves that
     // band, so a stopwatch running faster than the sound card shows as one small step back every few minutes.
     // Slew the rate instead if that is ever seen.
@@ -109,7 +115,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
                 if (_player.State != PlaybackState.Playing)
                 {
                     _stamp = 0;
-                    return raw;
+                    return Forward(raw);
                 }
                 long now = Stopwatch.GetTimestamp();
                 double estimate = _stamp == 0 ? double.NaN : _base + Stopwatch.GetElapsedTime(_stamp, now).TotalSeconds;
@@ -118,9 +124,17 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
                     _base = estimate = raw;
                     _stamp = now;
                 }
-                return estimate;
+                return Forward(estimate);
             }
         }
+    }
+
+    /// <summary>Holds the last value over a small step back (the estimate snapping to the player's position); a
+    /// large one is a loop's wrap and goes through. Under <see cref="_sync"/>.</summary>
+    private double Forward(double position)
+    {
+        if (position < _last && _last - position < 0.1) return _last;
+        return _last = position;
     }
 
     public string? OutputDeviceName
@@ -129,7 +143,14 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
         {
             try
             {
-                lock (_sync) return _deviceName ??= CurrentDevice();
+                MiniAudioEngine engine;
+                lock (_sync)
+                {
+                    if (_deviceName != null) return _deviceName;
+                    engine = Engine();
+                }
+                string? name = CurrentDevice(engine); // not under _sync: listing devices takes a while
+                lock (_sync) return _deviceName ??= name;
             }
             catch (Exception)
             {
@@ -172,6 +193,7 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
 
     public void Dispose()
     {
+        lock (_listing) // not in the middle of a device listing
         lock (_sync)
         {
             _poll?.Dispose();
@@ -206,18 +228,22 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
         _provider = null;
         _stream = null;
         _stamp = 0;
+        _last = double.NegativeInfinity;
     }
 
-    /// <summary>Under <see cref="_sync"/>.</summary>
-    private string? CurrentDevice()
+    /// <summary>Lists the devices, which can take tens of milliseconds: never call it holding <see cref="_sync"/>,
+    /// or the position reads of a playing show wait for it.</summary>
+    private string? CurrentDevice(MiniAudioEngine engine)
     {
         if (PlatformOutputName is { } platform) return platform();
-        var engine = Engine();
-        engine.UpdateAudioDevicesInfo();
-        var devices = engine.PlaybackDevices;
-        foreach (var d in devices)
-            if (d.IsDefault) return d.Name;
-        return devices.Length > 0 ? devices[0].Name : null;
+        lock (_listing)
+        {
+            engine.UpdateAudioDevicesInfo();
+            var devices = engine.PlaybackDevices;
+            foreach (var d in devices)
+                if (d.IsDefault) return d.Name;
+            return devices.Length > 0 ? devices[0].Name : null;
+        }
     }
 
     // ponytail: asked every two seconds; neither miniaudio nor SoundFlow reports a change of the default device.
@@ -225,15 +251,17 @@ public sealed class SoundFlowAudioPlayer : IAudioPlayer
     {
         try
         {
+            MiniAudioEngine? engine;
+            lock (_sync) engine = _engine;
+            if (engine == null) return; // disposed
+            string? now = CurrentDevice(engine);
             lock (_sync)
             {
-                if (_engine == null) return; // disposed
-                string? now = CurrentDevice();
-                if (now == _deviceName) return;
+                if (_engine != engine || now == _deviceName) return;
                 _deviceName = now;
             }
             DeviceChanged?.Invoke();
         }
-        catch (Exception) { /* the list could not be read this time */ }
+        catch (Exception) { /* the list could not be read this time, or the engine was disposed meanwhile */ }
     }
 }

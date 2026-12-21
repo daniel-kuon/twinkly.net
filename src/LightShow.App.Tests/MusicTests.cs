@@ -36,7 +36,8 @@ public sealed class MusicTests : IDisposable
             PositionSeconds = 0;
         }
 
-        public void Play() => IsPlaying = true;
+        public string? PlayFails;
+        public void Play() => IsPlaying = PlayFails == null ? true : throw new InvalidOperationException(PlayFails);
         public void Pause() => IsPlaying = false;
         public void Seek(double seconds) => PositionSeconds = seconds;
 
@@ -232,6 +233,30 @@ public sealed class MusicTests : IDisposable
         Assert.False(_engine.IsRunning);
         Assert.False(_player.IsPlaying);
         Assert.False(music.WithLights);
+    }
+
+    [Fact]
+    public async Task Lights_do_not_stay_on_when_the_music_cannot_start()
+    {
+        var music = Music();
+        await music.LoadAsync(_song);
+        _player.PlayFails = "No audio output.";
+        await music.PlayWithLightsCommand.ExecuteAsync(null);
+
+        Assert.False(music.WithLights);
+        Assert.False(music.IsPlaying);
+        Assert.False(_engine.IsRunning);
+        Assert.Equal("No audio output.", music.Status);
+    }
+
+    [Fact]
+    public async Task Two_loads_of_one_song_at_the_same_time_both_end_with_its_analysis()
+    {
+        MusicViewModel a = Music(), b = Music();
+        await Task.WhenAll(a.LoadAsync(_song), b.LoadAsync(_song));
+        Assert.NotNull(a.Analysis);
+        Assert.NotNull(b.Analysis);
+        Assert.Single(Directory.GetFiles(_workspace.MusicFolder, "*.analysis.json"));
     }
 
     [Fact]

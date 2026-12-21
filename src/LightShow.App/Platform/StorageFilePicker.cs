@@ -26,7 +26,13 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
         if (file.TryGetLocalPath() is { } path) return path;
 
         // Android hands out content without a path, and only for now: keep a copy in the workspace.
-        string copy = Path.Combine(workspace.MusicFolder, Path.GetFileName(file.Name));
+        // ponytail: every pick makes a new copy (never over a file that may be loaded or playing); picking the same
+        // song again leaves the old copy behind. Name the copy by content hash if that piles up.
+        Directory.CreateDirectory(workspace.MusicFolder);
+        string name = Path.GetFileName(file.Name);
+        string copy = Path.Combine(workspace.MusicFolder, name);
+        for (int n = 2; File.Exists(copy); n++)
+            copy = Path.Combine(workspace.MusicFolder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
         await using var from = await file.OpenReadAsync();
         await using var to = File.Create(copy);
         await from.CopyToAsync(to);

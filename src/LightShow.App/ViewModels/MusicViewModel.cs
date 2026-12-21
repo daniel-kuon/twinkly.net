@@ -161,6 +161,7 @@ public sealed partial class MusicViewModel : PageViewModel
             var analysis = await Task.Run(() =>
             {
                 string cache = Path.Combine(_workspace.MusicFolder, Hash(path) + ".analysis.json");
+                ct.ThrowIfCancellationRequested();
                 if (File.Exists(cache))
                     try { return MusicAnalysisStore.Load(cache); }
                     catch (InvalidDataException) { /* damaged or from another release: analyse again */ }
@@ -170,7 +171,10 @@ public sealed partial class MusicViewModel : PageViewModel
                 Report("Analysing…");
                 var a = MusicAnalyzer.Analyze(mono, rate);
                 ct.ThrowIfCancellationRequested();
-                MusicAnalysisStore.Save(a, cache);
+                // Written through AtomicFile (whole or not at all). Another load of the same song may be writing
+                // the same content right now, or the folder may be read-only: the analysis is good either way.
+                try { MusicAnalysisStore.Save(a, cache); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 return a;
             }, ct);
             if (_loading != cts) return;
@@ -315,6 +319,7 @@ public sealed partial class MusicViewModel : PageViewModel
             _output.Play(timeline, _player, analysis);
             _settings.LastInstallationId = choice.Id;
             if (!IsPlaying) PlayPause();
+            if (!IsPlaying) throw new InvalidOperationException(Status); // the music did not start; PlayPause said why
             Status = _output.StatusText;
         }
         catch (Exception e)
