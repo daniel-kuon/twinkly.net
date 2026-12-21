@@ -49,6 +49,7 @@ adb install -r src/LightShow.App.Android/bin/Release/net10.0-android/net.lightsh
 ```
 dotnet run --project src/LightShow.App.Desktop -- --scan <ip> [width m] [hold ms, 400+] [brightness 0..1] [camera index] [exposure|auto] [--dump <folder>]
 dotnet run --project src/LightShow.App.Desktop -- --decode <dump folder> <led count>
+dotnet run --project src/LightShow.App.Desktop -- --fill-gaps <installation name or id> [camera index] [exposure|auto] [hold ms] [--save]
 dotnet run --project src/LightShow.App.Desktop -- --cameras
 dotnet run --project src/LightShow.App.Desktop -- --off <ip>
 ```
@@ -58,6 +59,7 @@ dotnet run --project src/LightShow.App.Desktop -- --off <ip>
 | `--scan` | A wall (2D) scan of one device, saved as an installation that is just that device (reused if it exists). Defaults: 1.0 m, `400+`, 0.5, camera 0, exposure -8. `400+` = hold 400 ms for the two reference pictures, then take each picture as soon as the camera shows the change; a plain number holds that long for every picture. |
 | `--dump <folder>` | With `--scan`: saves every captured picture and the decoder statistics. |
 | `--decode` | Runs the decoder again on a dump folder (no lights, no camera), prints why LEDs were dropped, writes `decoded.csv`. |
+| `--fill-gaps` | Fills the gaps of a saved scan (see Scan → Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the old file is kept beside it as `<id>.json.before-gaps`. |
 | `--cameras` | Lists the cameras by index. One shown with 0 formats is busy or stuck. |
 | `--off` | Switches a device off, e.g. after a killed scan. |
 
@@ -211,6 +213,38 @@ After a stop:
 Colors in the scan view: green = measured, orange = uncertain, red = not seen (placed between its neighbours on
 the string).
 
+### Filling gaps (the red LEDs)
+
+Red means the scan never identified that LED: it was hidden, too dim, blurred into a neighbour, or its code was
+misread and thrown out. Its position is only a guess between its neighbours. **Fill gaps** (here, and on the
+Correct screen) looks for each of them again, one at a time:
+
+1. Leave the camera where it sees the lights (a wall: where it stood for the scan is best) and keep it still.
+2. Press **Fill gaps**. A few measured LEDs are flashed first to work out where the camera stands, then every red
+   LED is lit alone at full brightness and looked for in the picture. With one LED lit there is no code to misread.
+3. The status line says how many were placed and why the rest was left:
+
+| Left because | Meaning |
+| --- | --- |
+| not seen | No light showed: the LED is hidden from this camera position (or broken). |
+| not clear which light | Two lights of similar brightness showed (the LED and a reflection). |
+| on another LED's light | The light is where a measured LED already is, or two gaps showed as the same light. |
+| away from their neighbours | The light is far from the LED's string neighbours: a reflection of a hidden LED. |
+
+What is left stays red: run it again from another camera position, or place it by hand on the Correct screen
+(click to place). A pass takes about half a second per LED.
+
+- **Wall**: a found LED is measured (green) at once.
+- **Tree**: one camera position gives only a direction. After the first pass the LED is orange (put at its
+  neighbours' distance); move the camera a good way around the tree and press **Fill gaps** again: an LED seen from
+  two sides becomes green. Needs a 3D scan and the same camera, held the same way.
+- The camera is checked after every 10 LEDs. If it moved a little, those LEDs are measured again; if it moved far
+  the pass stops ("The camera moved…") and keeps what it had.
+- On the Scan screen the gaps go into the result that is showing (press **Save**); with no new result showing they
+  go into the saved scan, which is saved at once. Not in demo mode.
+- Saving a later scan (also one with just a stop added) computes all positions from the stops again: gaps filled
+  before are open again. Fill gaps last.
+
 ## 6. Correct
 
 Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
@@ -229,6 +263,23 @@ Status colors (the same as on the Scan screen): **green** measured, **orange** u
    - **Mark as correct** keeps the position and stops flagging it.
    Any of these makes it blue (manual).
 4. **Undo** takes back the last step. **Save** saves; leaving the screen or changing installation saves too.
+
+### LEDs the scan did not see
+
+- **Fill gaps** works as on the Scan screen (see Scan → Filling gaps); here everything it places is one **Undo** step.
+- **Click to place**, for what Fill gaps leaves:
+  1. Point the camera at the lights and press **Find camera**. Known LEDs flash while the camera's place is worked
+     out; then its picture appears beside the 3D view and the selected LED blinks.
+  2. Select a red LED (the first one is selected for you) and click it in the picture. Tick **Freeze the picture
+     with the LED lit** if the blinking makes it hard to hit.
+  3. **Wall**: the click is its place; it turns blue (manual) and the next red LED is selected.
+     **Tree**: the first click is only noted. Move the camera to another side, **Find camera** again, select the LED
+     and click it again: it is placed where the two lines of sight cross. Or press **Place roughly at the
+     neighbours' distance** after one click: orange (uncertain).
+  4. **Stop** closes the picture and frees the camera.
+- Keep the camera still between **Find camera** and the clicks; after moving it, press **Find camera** again.
+- The camera is the one picked under **Automatic check** (the list appears after the first use); the picture is
+  kept dark (exposure -8) so that the lights stand out.
 
 ### Slice check
 
@@ -485,5 +536,8 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 - Only Twinkly devices.
 - The `--scan` command does wall scans only; tree scans need the app.
 - The workspace folder can only be changed with `LIGHTSHOW_WORKSPACE`.
+- Fill gaps is not available in demo mode, and what it places is lost when a later scan is saved (it is not part
+  of the stops). On a tree a light is also refused when any placed LED, even one on the far side, projects within
+  2 pixels of it.
 - The verification stop cannot tell "all fine" from "camera position not found".
 - An adjustable parameter of a group cannot be renamed; remove it and make it adjustable again.
