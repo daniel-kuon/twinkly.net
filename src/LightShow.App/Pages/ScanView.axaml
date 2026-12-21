@@ -63,21 +63,26 @@
 
         <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
                   IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />
-        <Slider Minimum="{Binding ExposureMin}" Maximum="{Binding ExposureMax}" Value="{Binding Exposure}" TickFrequency="1"
-                IsSnapToTickEnabled="True" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}">
-          <Slider.IsEnabled>
+        <DockPanel ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}">
+          <DockPanel.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
               <Binding Path="ManualExposure" />
               <Binding Path="CanSetExposure" />
             </MultiBinding>
-          </Slider.IsEnabled>
-        </Slider>
+          </DockPanel.IsEnabled>
+          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Exposure, Converter={x:Static c:NumberText.Whole}}" />
+          <Slider Minimum="{Binding ExposureMin}" Maximum="{Binding ExposureMax}" Value="{Binding Exposure}" TickFrequency="1"
+                  IsSnapToTickEnabled="True" />
+        </DockPanel>
 
         <TextBlock Text="Hold per pattern (ms)" Margin="0,12,0,0" />
         <TextBox Text="{Binding HoldMs}" />
         <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
         <TextBlock Text="Pattern brightness" />
-        <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+        <DockPanel>
+          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}}" />
+          <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+        </DockPanel>
 
         <CheckBox Content="Save debug frames" IsChecked="{Binding SaveDebugFrames}" />
       </StackPanel>

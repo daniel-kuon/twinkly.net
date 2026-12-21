@@ -243,4 +243,69 @@ public sealed class ShowDocumentTests : IDisposable
         Assert.Equal(1, closed);
         Assert.True(shell.CanClose(() => closed++)); // the close that the yes started
     }
+
+    [Fact]
+    public void Both_screens_share_one_undo_history_which_another_show_clears()
+    {
+        _effects.AddLayerCommand.Execute(null);  // on the Effects screen
+        _timeline.AddTrackCommand.Execute(null); // on the Timeline screen
+        Assert.True(_effects.CanUndo && _timeline.CanUndo);
+        var show = _doc.Show;
+
+        _effects.UndoCommand.Execute(null);      // the track, made on the other screen
+        Assert.Single(show.Timelines[0].Tracks);
+        Assert.True(_effects.CanRedo && _timeline.CanRedo);
+        _timeline.UndoCommand.Execute(null);     // the layer
+        Assert.Single(show.Scenes[0].Layers);
+        Assert.False(_effects.CanUndo || _timeline.CanUndo);
+        _effects.Entered();                      // shows what the other screen brought back
+        Assert.Single(_effects.Layers);
+
+        _timeline.RedoCommand.Execute(null);
+        _timeline.RedoCommand.Execute(null);
+        Assert.Equal((2, 2), (show.Scenes[0].Layers.Count, show.Timelines[0].Tracks.Count));
+        Assert.Equal(2, _timeline.Tracks.Count);
+        Assert.Same(show, _doc.Show);            // the engine and both screens hold this object
+
+        _doc.New();
+        Assert.False(_effects.CanUndo || _effects.CanRedo || _timeline.CanUndo);
+    }
+
+    [Fact]
+    public void An_operation_is_one_undo_step_whatever_happens_inside_it_and_fifty_are_kept()
+    {
+        var show = _doc.Show;
+        _doc.Quiet(() => _doc.Operation(null, () => show.Palettes.Add(new Palette("Built", [])))); // a screen building its editors
+        Assert.False(_doc.CanUndo || _doc.IsDirty);
+
+        _doc.Operation(null, () =>
+        {
+            show.Palettes.Add(new Palette("A", [new Rgb(1, 0, 0)]));
+            _doc.Operation(null, () => show.Palettes.Add(new Palette("B", [])));
+        });
+        Assert.True(_doc.IsDirty);
+        Assert.True(_doc.Undo(a => a()));
+        Assert.Equal(["Built"], show.Palettes.Select(p => p.Name));
+        Assert.False(_doc.Undo(a => a()));
+        Assert.True(_doc.Redo(a => a()));
+        Assert.Equal(["Built", "A", "B"], show.Palettes.Select(p => p.Name));
+        Assert.Equal(new Rgb(1, 0, 0), show.Palettes[1].Stops[0]);
+
+        // Changes that join are one step: always, or only while they follow each other closely.
+        _doc.Operation("drag", () => show.Palettes.RemoveAt(0));
+        _time.Advance(TimeSpan.FromMinutes(1));
+        _doc.Operation("drag", () => show.Palettes.RemoveAt(0));
+        _doc.EndStep();
+        _doc.Operation("drag", () => show.Palettes.RemoveAt(0));
+        _doc.Undo(a => a());
+        Assert.Equal(["B"], show.Palettes.Select(p => p.Name));
+        _doc.Undo(a => a());
+        Assert.Equal(3, show.Palettes.Count);
+
+        for (int i = 0; i < 60; i++) _doc.Operation(null, () => show.Palettes.Add(new Palette($"P{i}", [])));
+        int undone = 0;
+        for (; _doc.Undo(a => a()); undone++) { }
+        Assert.Equal(ShowDocument.UndoSteps, undone);
+        Assert.Equal(50, undone);
+    }
 }

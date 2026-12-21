@@ -640,13 +640,17 @@ public sealed class TimelineTests : IDisposable
         Assert.Equal("Glow", effects.SelectedScene.Name);
         Assert.Null(effects.Notice);
 
-        // Undo on the Timeline screen leaves the scenes alone.
+        // The screens share one undo history: the Timeline screen takes back what was renamed on the Effects screen too.
         effects.SelectedScene.Name = "Glow 2";
         shell.NavigateCommand.Execute("Timeline");
-        timeline.UndoCommand.Execute(null);
-        timeline.UndoCommand.Execute(null);
-        Assert.Empty(timeline.Clips);
         Assert.Contains(timeline.Scenes, s => s.Name == "Glow 2");
+        timeline.UndoCommand.Execute(null); // the name
+        Assert.Contains(timeline.Scenes, s => s.Name == "Glow");
+        Assert.True(Assert.Single(timeline.Clips).IsGroupCopy);
+        timeline.UndoCommand.Execute(null); // the group
+        Assert.Equal(2, timeline.Clips.Count);
+        timeline.UndoCommand.Execute(null); // the scene placed
+        Assert.Empty(timeline.Clips);
 
         // Saved on one screen, opened on the other; a new show is new on both.
         timeline.RedoCommand.Execute(null);

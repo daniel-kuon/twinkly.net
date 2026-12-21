@@ -9,15 +9,16 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-/// <param name="changed">Called after the scene was renamed.</param>
-public sealed partial class SceneViewModel(Scene scene, Action? changed = null) : ObservableObject
+/// <param name="edit">Runs the renaming of the scene, as an edit of the show; null just renames.</param>
+public sealed partial class SceneViewModel(Scene scene, Action<Action>? edit = null) : ObservableObject
 {
     public Scene Scene => scene;
     [ObservableProperty] public partial string Name { get; set; } = scene.Name;
     partial void OnNameChanged(string value)
     {
-        scene.Name = value ?? "";
-        changed?.Invoke();
+        void Rename() => scene.Name = value ?? "";
+        if (edit != null) edit(Rename);
+        else Rename();
     }
 }
 
@@ -58,10 +59,13 @@ public sealed partial class EffectTestViewModel : PageViewModel
         _post = post;
         _ctx = new EditorContext(settings, change =>
         {
-            Edit(change);
-            _document.Touch();
+            Operation(_ctx!.Editing, () => Edit(change));
             UpdateHandles();
         }) { MasksChanged = Validate };
+        _document.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(CanUndo) or nameof(CanRedo)) OnPropertyChanged(e.PropertyName);
+        };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -138,13 +142,43 @@ public sealed partial class EffectTestViewModel : PageViewModel
     // the Timeline places at the playhead.
     private void UpdateHandles() => Handles = PositionHandles.Of(SelectedLayer, _ctx.Geometry, 0);
 
-    /// <summary>A handle was dragged in the view: its position parameters follow.</summary>
+    /// <summary>A handle was dragged in the view: its position parameters follow. A drag is one undo step.</summary>
     [RelayCommand]
     private void MoveHandle(HandleDrag drag)
     {
-        if (SelectedLayer is { } layer && _ctx.Geometry is { } geometry && !PositionHandles.Move(layer, geometry, drag.Index, drag.Position, 0, IsFlat)
-            && drag.Start) // said once per drag
-            Status = PositionHandles.Refused;
+        if (SelectedLayer is not { } layer || _ctx.Geometry is not { } geometry) return;
+        if (drag.Start) _document.EndStep(); // a step of its own, not one with the handle dragged before
+        bool moved = true;
+        _document.Operation(layer.Layer, () => moved = PositionHandles.Move(layer, geometry, drag.Index, drag.Position, 0, IsFlat));
+        if (!moved && drag.Start) Status = PositionHandles.Refused; // said once per drag
+        if (drag.End) _document.EndStep();
+    }
+
+    // ----- undo -----
+
+    /// <summary>The open show has a change to take back: one history, shared with the Timeline screen (<see cref="ShowDocument"/>).</summary>
+    public bool CanUndo => _document.CanUndo;
+    public bool CanRedo => _document.CanRedo;
+
+    /// <summary>Runs a change to the show as one undo step. Changes inside it belong to the step; changes of the same
+    /// <paramref name="joins"/> that follow each other closely (a slider drag, a turn of the wheel) are one step.</summary>
+    private void Operation(object? joins, Action change) => _document.Operation(joins, change, ShowDocument.SameEdit);
+
+    /// <summary>Takes back the last change to the show (up to 50), whichever screen made it.</summary>
+    [RelayCommand]
+    private void Undo() => Restore(_document.Undo);
+
+    [RelayCommand]
+    private void Redo() => Restore(_document.Redo);
+
+    private void Restore(Func<Action<Action>, bool> step)
+    {
+        int scene = SelectedScene is { } s ? Scenes.IndexOf(s) : 0, layer = SelectedLayer is { } l ? Layers.IndexOf(l) : 0;
+        if (!step(Edit)) return;
+        // What came back are new objects: the lists are built again, with the selection where it was. A scene or a
+        // looping preview that plays goes on with them (as after any change of selection).
+        SetShow(scene);
+        if (Layers.Count > 0) SelectedLayer = Layers[Math.Clamp(layer, 0, Layers.Count - 1)];
     }
 
     /// <summary>Changes the show while neither engine renders a frame.</summary>
@@ -300,7 +334,10 @@ public sealed partial class EffectTestViewModel : PageViewModel
     partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
 
     /// <summary>Shows the open show (again): its scenes and groups. What was selected stays selected if it is still there.</summary>
-    private void SetShow()
+    private void SetShow() => SetShow(0);
+
+    /// <param name="sceneAt">The scene to select if the one that was selected is gone.</param>
+    private void SetShow(int sceneAt)
     {
         var show = _document.Show;
         var selectedScene = SelectedScene?.Scene;
@@ -309,23 +346,24 @@ public sealed partial class EffectTestViewModel : PageViewModel
         ShowName = _document.Name;
         if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
         Scenes.Clear();
-        foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene, _document.Touch));
+        foreach (var scene in show.Scenes) Scenes.Add(new SceneViewModel(scene, Rename(scene)));
         Groups.Clear();
         foreach (var group in show.Groups) Groups.Add(group);
         SelectedGroup = Groups.FirstOrDefault(g => g == selectedGroup) ?? Groups.FirstOrDefault();
         if (SelectedGroup == null) PreviewGroup = false;
-        SelectedScene = Scenes.FirstOrDefault(s => s.Scene == selectedScene) ?? Scenes[0];
+        SelectedScene = Scenes.FirstOrDefault(s => s.Scene == selectedScene) ?? Scenes[Math.Clamp(sceneAt, 0, Scenes.Count - 1)];
         Validate();
     }
+
+    private Action<Action> Rename(Scene scene) => change => Operation((scene, nameof(Scene.Name)), change);
 
     [RelayCommand]
     private void AddScene()
     {
         var scene = new Scene { Name = $"Scene {Scenes.Count + 1}" };
-        _show.Scenes.Add(scene);
-        Scenes.Add(new SceneViewModel(scene, _document.Touch));
+        Operation(null, () => _show.Scenes.Add(scene));
+        Scenes.Add(new SceneViewModel(scene, Rename(scene)));
         SelectedScene = Scenes[^1];
-        _document.Touch();
     }
 
     [RelayCommand]
@@ -334,9 +372,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (SelectedScene is not { } scene || Scenes.Count < 2) return; // a show keeps one scene to edit
         int at = Scenes.IndexOf(scene);
         SelectedScene = Scenes[at == 0 ? 1 : at - 1]; // first, so a scene that plays is replaced before it goes
-        _show.Scenes.Remove(scene.Scene);
+        Operation(null, () => _show.Scenes.Remove(scene.Scene));
         Scenes.Remove(scene);
-        _document.Touch();
         Validate();
     }
 
@@ -388,7 +425,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         int keep = SelectedLayer is { } selected ? Layers.IndexOf(selected) : 0;
         Layers.Clear();
-        foreach (var layer in SelectedScene?.Scene.Layers ?? []) Layers.Add(new LayerViewModel(layer, _ctx));
+        // What an editor sets while it is built (a shell's softness is kept above zero) is no undo step and no edit.
+        _document.Quiet(() =>
+        {
+            foreach (var layer in SelectedScene?.Scene.Layers ?? []) Layers.Add(new LayerViewModel(layer, _ctx));
+        });
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Clamp(keep, 0, Layers.Count - 1)];
     }
 
@@ -404,9 +445,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         if (SelectedScene is not { } scene || SelectedEffect is not { } info) return;
         var layer = new Layer { Content = info.Create() };
-        Edit(() => scene.Scene.Layers.Add(layer));
-        _document.Touch();
-        Layers.Add(new LayerViewModel(layer, _ctx));
+        Operation(null, () =>
+        {
+            Edit(() => scene.Scene.Layers.Add(layer));
+            Layers.Add(new LayerViewModel(layer, _ctx));
+        });
         SelectedLayer = Layers[^1];
         Validate();
     }
@@ -416,8 +459,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
         int at = Layers.IndexOf(layer);
-        Edit(() => scene.Scene.Layers.Remove(layer.Layer));
-        _document.Touch();
+        Operation(null, () => Edit(() => scene.Scene.Layers.Remove(layer.Layer)));
         Layers.RemoveAt(at);
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Min(at, Layers.Count - 1)];
         Validate();
@@ -432,11 +474,13 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (to < 0 || to >= Layers.Count) return;
         // Layers are drawn by priority, then by place in the list: both are swapped, so the two always change places.
         var (layers, other) = (scene.Scene.Layers, Layers[to]);
-        Edit(() => (layers[at], layers[to]) = (layers[to], layers[at]));
-        (layer.Priority, other.Priority) = (other.Priority, layer.Priority);
+        Operation(null, () =>
+        {
+            Edit(() => (layers[at], layers[to]) = (layers[to], layers[at]));
+            (layer.Priority, other.Priority) = (other.Priority, layer.Priority);
+        });
         Layers.Move(at, to);
         SelectedLayer = layer;
-        _document.Touch();
     }
 
     // ----- output -----
@@ -580,11 +624,16 @@ public sealed partial class EffectTestViewModel : PageViewModel
         }
         await _stopping; // also a stop begun earlier: done means the lights are off
 
+        // Never faults: a stop that failed must not make every later start and stop fail with it.
         async Task SwitchOff()
         {
-            var engine = _active;
-            await engine.StopAsync();
-            Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
+            try
+            {
+                var engine = _active;
+                await engine.StopAsync();
+                Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
+            }
+            catch (Exception e) { Status = e.Message; }
         }
     }
 }

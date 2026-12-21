@@ -1,7 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Data.Converters;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightShow.Core;
@@ -33,7 +37,18 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     public LedGeometry? Geometry { get; set; }
 
     /// <summary>Runs a change to the show while no frame is being rendered.</summary>
-    public void Edit(Action change) => edit(change);
+    /// <param name="what">The value that changes, if changing it again shortly after belongs to the same undo step
+    /// (a slider drag): it is <see cref="Editing"/> meanwhile.</param>
+    public void Edit(Action change, object? what = null)
+    {
+        var before = Editing;
+        Editing = what;
+        try { edit(change); }
+        finally { Editing = before; }
+    }
+
+    /// <summary>What the edit that is running changes; null outside one and for a change that stands alone.</summary>
+    public object? Editing { get; private set; }
 
     /// <summary>Called after a layer's masks changed, e.g. to check again which devices the show refers to.</summary>
     public Action? MasksChanged { get; set; }
@@ -41,8 +56,9 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Called after an effect got or lost parameters (a ball was added or removed).</summary>
     public Action? ParamsChanged { get; set; }
 
-    public IReadOnlyList<string> PaletteNames =>
-        [.. Show.Palettes.Select(p => p.Name).Concat(Palette.BuiltIn.Select(p => p.Name)).Distinct()];
+    /// <summary>The show's palettes, then the built-in ones a show palette does not replace.</summary>
+    public IReadOnlyList<PaletteChoice> Palettes =>
+        [.. Show.Palettes.Concat(Palette.BuiltIn).DistinctBy(p => p.Name).Select(p => new PaletteChoice(p.Name, p.Stops))];
 
     public CoordinateUnit DisplayUnit(CoordinateUnit stored) => Geometry == null ? stored : settings.DisplayUnit;
 
@@ -99,6 +115,23 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
             _ => (0, MathF.Max(size.X, MathF.Max(size.Y, size.Z))),
         };
     }
+}
+
+/// <summary>A palette to pick, with its colors to show beside the name.</summary>
+/// <param name="Stops">Empty for a name the show has no palette for.</param>
+public sealed record PaletteChoice(string Name, IReadOnlyList<Rgb> Stops)
+{
+    /// <summary>The stops from left to right, evenly spaced as <see cref="Palette.Sample"/> spaces them; null without stops.</summary>
+    public IBrush? Swatch => Stops.Count switch
+    {
+        0 => null,
+        1 => new ImmutableSolidColorBrush(ColorText.Of(Stops[0])),
+        _ => new ImmutableLinearGradientBrush(
+            [.. Stops.Select((stop, i) => new ImmutableGradientStop(i / (Stops.Count - 1.0), ColorText.Of(stop)))],
+            startPoint: new RelativePoint(0, 0.5, RelativeUnit.Relative), endPoint: new RelativePoint(1, 0.5, RelativeUnit.Relative)),
+    };
+
+    public override string ToString() => Name;
 }
 
 public enum ParamKind { Constant, Keyframes, Music, Formula }
@@ -321,8 +354,15 @@ public sealed partial class ParamViewModel : ObservableObject
 }
 
 /// <summary>#RRGGBB text for a color of three 0..1 channels.</summary>
-internal static class ColorText
+public static class ColorText
 {
+    /// <summary>The brush for a swatch of a color written as #RRGGBB; none for other text.</summary>
+    public static FuncValueConverter<string?, IBrush?> ToBrush { get; } = new(text =>
+        TryParse(text, out var c) ? new ImmutableSolidColorBrush(Color.FromRgb((byte)Byte(c.R), (byte)Byte(c.G), (byte)Byte(c.B))) : null);
+
+    /// <summary>The color as the screen shows it.</summary>
+    public static Color Of(Rgb c) => Color.FromRgb((byte)Byte(c.R), (byte)Byte(c.G), (byte)Byte(c.B));
+
     public static string Hex(double r, double g, double b) => $"#{Byte(r):X2}{Byte(g):X2}{Byte(b):X2}";
 
     /// <summary>False for text that is not such a color.</summary>
@@ -604,7 +644,7 @@ public sealed partial class LayerViewModel : ObservableObject
         if (effect is ColorEffect color) (Red, Green, Blue) = (Math.Round(color.Color.R, 3), Math.Round(color.Color.G, 3), Math.Round(color.Color.B, 3));
         if (effect is PaletteEffect palette)
         {
-            Palettes = [.. ctx.PaletteNames.Append(palette.PaletteName).Distinct()];
+            Palettes = [.. ctx.Palettes.Append(new PaletteChoice(palette.PaletteName, [])).DistinctBy(p => p.Name)];
             PaletteName = palette.PaletteName;
         }
         if (effect is SphereEffect sphere) (Shell, StoredUnit) = (sphere.Shell, sphere.Unit);
@@ -663,8 +703,18 @@ public sealed partial class LayerViewModel : ObservableObject
     private void StoreColor() => Set(() => ((ColorEffect)Layer.Content).Color = new Rgb((float)Red, (float)Green, (float)Blue));
 
     /// <summary>The show's palettes, then the built-in ones; null if the effect takes no palette.</summary>
-    public IReadOnlyList<string>? Palettes { get; }
-    [ObservableProperty] public partial string? PaletteName { get; set; }
+    public IReadOnlyList<PaletteChoice>? Palettes { get; }
+    /// <summary>The name of the effect's palette, as it is saved.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(SelectedPalette))] public partial string? PaletteName { get; set; }
+    /// <summary>The entry of <see cref="Palettes"/> for <see cref="PaletteName"/>.</summary>
+    public PaletteChoice? SelectedPalette
+    {
+        get => Palettes?.FirstOrDefault(p => p.Name == PaletteName);
+        set
+        {
+            if (value != null) PaletteName = value.Name; // null: the list is being rebuilt
+        }
+    }
     partial void OnPaletteNameChanged(string? value)
     {
         if (value != null) Set(() => ((PaletteEffect)Layer.Content).PaletteName = value); // null: the list is being rebuilt
@@ -681,8 +731,11 @@ public sealed partial class LayerViewModel : ObservableObject
     partial void OnShellChanged(bool value)
     {
         if (_loading) return;
-        _ctx.Edit(() => ((SphereEffect)Layer.Content).Shell = value);
-        FloorSoftness();
+        _ctx.Edit(() =>
+        {
+            ((SphereEffect)Layer.Content).Shell = value;
+            FloorSoftness(); // with the tick, one change to the show
+        });
     }
 
     /// <summary>The numbers stay as shown, so the sphere or ball stays where it is: they are stored in the new unit.
@@ -702,8 +755,8 @@ public sealed partial class LayerViewModel : ObservableObject
             if (Layer.Content is SphereEffect sphere) sphere.Unit = value;
             else ((Balls)Layer.Content).Unit = value;
             foreach (var change in changes) change();
+            BuildParams(); // unit labels; what that stores (a shell's softness) is part of this change
         });
-        BuildParams(); // unit labels
     }
 
     /// <summary>While set, parameter values are collected here instead of going to the show one by one.</summary>
@@ -774,7 +827,7 @@ public sealed partial class LayerViewModel : ObservableObject
     private void SetChannel(Action<ExpressionEffect> set, string error)
     {
         if (_loading) return;
-        _ctx.Edit(() => set((ExpressionEffect)Layer.Content));
+        _ctx.Edit(() => set((ExpressionEffect)Layer.Content), (Layer, error));
         OnPropertyChanged(error);
     }
 
@@ -786,25 +839,30 @@ public sealed partial class LayerViewModel : ObservableObject
     private void AddMask()
     {
         Masks.Add(new MaskItemViewModel(MaskItemViewModel.Default(NewMaskKind, _ctx.Installation), _ctx, MasksChanged));
-        MasksChanged();
+        StoreMasks(null);
     }
 
     [RelayCommand]
     private void RemoveMask(MaskItemViewModel mask)
     {
-        if (Masks.Remove(mask)) MasksChanged();
+        if (Masks.Remove(mask)) StoreMasks(null);
     }
 
-    private void MasksChanged()
+    /// <summary>A mask was edited.</summary>
+    private void MasksChanged() => StoreMasks(nameof(Masks));
+
+    private void StoreMasks(string? what)
     {
         Mask[] masks = [.. Masks.Select(m => m.Build())];
-        Set(() => Layer.Mask = masks.Length switch { 0 => null, 1 => masks[0], _ => new AllMask(masks) });
+        Set(() => Layer.Mask = masks.Length switch { 0 => null, 1 => masks[0], _ => new AllMask(masks) }, what);
         if (!_loading) _ctx.MasksChanged?.Invoke();
     }
 
-    private void Set(Action change)
+    /// <param name="what">The property that changed: changing it again shortly after is the same undo step. Null for a
+    /// change that is always a step of its own.</param>
+    private void Set(Action change, [CallerMemberName] string? what = "")
     {
-        if (!_loading) _ctx.Edit(change);
+        if (!_loading) _ctx.Edit(change, what == null ? null : (Layer, what));
     }
 
     private void BuildParams()
@@ -816,7 +874,7 @@ public sealed partial class LayerViewModel : ObservableObject
             for (int k = 1; k <= balls.Colors.Count; k++)
             {
                 int index = k - 1;
-                var ball = new BallViewModel(k, balls.Colors[index], color => _ctx.Edit(() => balls.Colors[index] = color));
+                var ball = new BallViewModel(k, balls.Colors[index], color => _ctx.Edit(() => balls.Colors[index] = color, (balls, index)));
                 foreach (string name in Effects.Balls.ParamNames) ball.Params.Add(Param($"{k}.{name}", name));
                 Balls.Add(ball);
             }
@@ -838,7 +896,7 @@ public sealed partial class LayerViewModel : ObservableObject
             {
                 void Change() => effect.Params[name] = v;
                 if (_batch is { } batch) batch.Add(Change);
-                else _ctx.Edit(Change);
+                else _ctx.Edit(Change, (effect, name));
             }
             // What a new effect of this kind has there (a ball's: what the first ball of a new one has).
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())

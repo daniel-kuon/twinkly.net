@@ -13,6 +13,10 @@ Rules that hold everywhere:
 - Leaving a screen stops what that screen lit and switches the lights off. Closing the window does the same
   (it can take a few seconds). Killing the process does not: use `--off`.
 - Errors do not pop up; they appear in the status line at the bottom of the screen or in red/orange at the top.
+- Every slider shows its value as a number beside it; type there for an exact value. The mouse wheel over a slider
+  changes it instead of scrolling the page: up (or the tilt wheel to the right) raises it, down (or left) lowers
+  it, one notch a hundredth of the slider's range, or one step on sliders that move in steps (frames per second,
+  exposure).
 
 ## 1. Build and run
 
@@ -323,6 +327,13 @@ and masks. The open show is shared with the Timeline screen.
   **New**, **Open** and closing the window ask first (the question appears above the screen, with **Yes** and
   **No**), and so does saving under the name of another saved show. Every change is also kept in an autosave: if
   the app closes without a save, the next start offers to restore it.
+- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) take back any change to the show: scenes, layers (add,
+  remove, order, on/off, blend, opacity, priority, white light), colors, palettes, parameters (keys, formulas,
+  balls), masks and a ring dragged in the view. One slider drag or one turn of the wheel is one step: changes of
+  the same value less than half a second apart count as one. The history belongs to the open show and is shared
+  with the Timeline screen, so Undo here also takes back what was last changed there. **New** and **Open** clear
+  it. A text box that has the focus keeps Ctrl+Z for its own text. What plays follows: a scene or a looping
+  preview shows the result in the next frame. The selection stays at the same place in the lists.
 - **Scenes**: **Add scene**, rename, **Remove**.
 - **Layers (bottom first)**: the tick box switches a layer off without removing it. **Up** / **Down** reorder,
   **Remove** deletes.
@@ -352,7 +363,9 @@ and masks. The open show is shared with the Timeline screen.
 - **White light instead of colors**: every LED keeps the brightness the effect gives it but loses its color.
   Strings with white LEDs (RGBW, AWW) then light those; plain RGB strings mix an even white. Brightness is that
   of the brightest color channel, so a full red or blue becomes a full white.
-- **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
+- **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them. A small
+  swatch beside the color shows it as it is now. The **Palette** list shows each palette's colors as a strip in
+  front of its name: the show's own palettes first, then the built-in ones.
 - Each parameter is one of:
   - **Constant**: slider and number box (the box takes values outside the slider's range; the slider then grows to reach them).
   - **Keyframes**: "at N s: value" entries, **Add key**. Each key also says how the value gets from it to the next
@@ -472,8 +485,10 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
   clip's start or end is set. One drag is one **Undo** step.
 - **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
   layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
-- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups. A text box that has the
-  focus keeps Ctrl+Z for its own text.
+- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups, and what was changed on
+  the Effects screen: the two screens share one history for the open show, so Undo here can take back a scene or
+  layer change made there. A text box that has the focus keeps
+  Ctrl+Z for its own text.
 - **Play** / pause, **Stop (lights off)**. While paused the lights hold the playhead's frame and follow it when
   dragged. Playback stops at the end (or starts over at the start of the loop selection).
 - **Save** the show (left column); the timeline is part of it.

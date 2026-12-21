@@ -20,6 +20,11 @@
       <Setter Property="Foreground" Value="OrangeRed" />
     </Style>
   </UserControl.Styles>
+  <UserControl.KeyBindings>
+    <!-- A text box that has the focus keeps Ctrl+Z for its own text. -->
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+  </UserControl.KeyBindings>
   <!-- ponytail: four fixed columns, made for a desktop window; stack them for the phone when the editor is used there. -->
   <DockPanel>
     <TextBlock DockPanel.Dock="Top" Text="Effects" FontSize="24" Margin="0,0,0,8" />
@@ -38,6 +43,9 @@
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Button Content="Save" Command="{Binding SaveShowCommand}" />
             <Button Content="New" Command="{Binding NewShowCommand}" />
+            <Button Content="Undo" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}"
+                    ToolTip.Tip="Takes back the last change to the show (Ctrl+Z), up to 50. The Timeline screen shares this history." />
+            <Button Content="Redo" Command="{Binding RedoCommand}" IsEnabled="{Binding CanRedo}" ToolTip.Tip="Ctrl+Y" />
           </StackPanel>
           <DockPanel>
             <Button DockPanel.Dock="Right" Content="Open" Command="{Binding LoadShowCommand}" Margin="6,0,0,0" />

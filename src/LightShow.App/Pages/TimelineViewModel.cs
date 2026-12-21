@@ -215,9 +215,6 @@ public sealed partial class TimelineViewModel : PageViewModel
     private Task _stopping = Task.CompletedTask;
     private Action? _unwatchView;  // takes this screen's handlers off _view
     private DeviceSession? _viewSession; // _view's stand-in devices
-    private readonly List<string> _undo = [], _redo = []; // the show's timelines and groups as JSON, newest last
-    private object? _lastStep;     // what the newest undo step was taken for: more of the same joins it
-    private int _operation;        // > 0 inside an operation: it is one undo step
     private bool _restoring;
     private bool _away;            // another screen is showing
     private EffectInfo? _listed;   // the effect list's preview that plays (or is about to)
@@ -247,6 +244,10 @@ public sealed partial class TimelineViewModel : PageViewModel
             Changed?.Invoke();
         }) { ParamsChanged = ListExposable };
         Changed += UpdateHandles;
+        _document.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(CanUndo) or nameof(CanRedo)) OnPropertyChanged(e.PropertyName);
+        };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -380,9 +381,13 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void MoveHandle(LightShow.App.Controls.HandleDrag drag)
     {
         if (SelectedClip == null || Editor is not { } layer || _ctx.Geometry is not { } geometry) return;
-        if (drag.Start) (_lastStep, _handleTime) = (null, ClipTime); // a step of its own, not one with the slider moved before
+        if (drag.Start)
+        {
+            _document.EndStep(); // a step of its own, not one with the slider moved before
+            _handleTime = ClipTime;
+        }
         if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat) && drag.Start) Status = PositionHandles.Refused; // once per drag
-        if (drag.End) _lastStep = null;
+        if (drag.End) _document.EndStep();
     }
 
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
@@ -593,7 +598,6 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void SetShow()
     {
         var show = _document.Show;
-        if (!ReferenceEquals(show, _show)) ForgetUndo();
         _show = _ctx.Show = show;
         ShowName = _document.Name;
         RebuildScenes();
@@ -635,7 +639,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (_restoring) return; // undo and redo show the result themselves, with the playhead where it is
         Pause();
-        _lastStep = null;
+        _document.EndStep();
         LoopRange = null; // it was drawn on what showed before
         foreach (var clip in Clips) clip.IsSelected = false;
         Exposed.Clear();
@@ -847,7 +851,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// null selects nothing.</summary>
     public void Select(ClipViewModel? clip, bool add = false)
     {
-        _lastStep = null;
+        _document.EndStep();
         if (!add)
             foreach (var c in Clips) c.IsSelected = false;
         if (clip != null) clip.IsSelected = !add || !clip.IsSelected;
@@ -900,7 +904,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     });
 
     /// <summary>A drag in the lanes ended: the next one is an undo step of its own.</summary>
-    public void EndDrag() => _lastStep = null;
+    public void EndDrag() => _document.EndStep();
 
     /// <summary>Drags the clip's start (<paramref name="left"/>) or its end to <paramref name="time"/> seconds
     /// (snapped); the other edge stays.</summary>
@@ -1200,9 +1204,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void BuildEditor()
     {
         if (_selecting) return;
-        _operation++; // what the editors set while they are built is no undo step
-        try { BuildEditorCore(); }
-        finally { _operation--; }
+        _document.Quiet(BuildEditorCore); // what the editors set while they are built is no undo step
     }
 
     private void BuildEditorCore()
@@ -1245,14 +1247,10 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     // ----- undo -----
 
-    [ObservableProperty] public partial bool CanUndo { get; private set; }
-    [ObservableProperty] public partial bool CanRedo { get; private set; }
+    /// <summary>The open show has a change to take back: one history, shared with the Effects screen (<see cref="ShowDocument"/>).</summary>
+    public bool CanUndo => _document.CanUndo;
+    public bool CanRedo => _document.CanRedo;
 
-    private const int UndoSteps = 50;
-    private sealed record Snapshot(List<Timeline> Timelines, List<GroupDefinition> Groups);
-
-    // ponytail: a step is the show's timelines and groups as JSON, whole; store differences if shows get big.
-    private string Capture() => System.Text.Json.JsonSerializer.Serialize(new Snapshot(_show.Timelines, _show.Groups), Json);
     private static System.Text.Json.JsonSerializerOptions Json
     {
         get
@@ -1262,58 +1260,29 @@ public sealed partial class TimelineViewModel : PageViewModel
         }
     }
 
-    /// <summary>Runs a change to the timelines or groups as one undo step. Changes inside it belong to the step;
+    /// <summary>Runs a change to the show as one undo step. Changes inside it belong to the step;
     /// a step with the same <paramref name="joins"/> as the one before (a drag, a slider) joins that one.</summary>
     private void Operation(object? joins, Action change)
     {
-        if (_operation == 0 && !_restoring && (joins == null || !Equals(joins, _lastStep)))
-        {
-            _undo.Add(Capture());
-            if (_undo.Count > UndoSteps) _undo.RemoveAt(0);
-            _redo.Clear();
-            (CanUndo, CanRedo) = (true, false);
-        }
-        if (_operation == 0) _lastStep = joins;
-        _operation++;
-        try { change(); }
-        finally { _operation--; }
-        if (_operation == 0 && !_restoring) _document.Touch();
+        if (_restoring) _document.Quiet(change);
+        else _document.Operation(joins, change);
     }
 
-    private void ForgetUndo()
-    {
-        _undo.Clear();
-        _redo.Clear();
-        _lastStep = null;
-        CanUndo = CanRedo = false;
-    }
-
-    /// <summary>Takes back the last change to clips, tracks or groups (up to 50).</summary>
+    /// <summary>Takes back the last change to the show (up to 50), whichever screen made it.</summary>
     [RelayCommand]
-    private void Undo() => Step(_undo, _redo);
+    private void Undo() => Step(_document.Undo);
 
     [RelayCommand]
-    private void Redo() => Step(_redo, _undo);
+    private void Redo() => Step(_document.Redo);
 
-    private void Step(List<string> from, List<string> to)
+    private void Step(Func<Action<Action>, bool> step)
     {
-        if (from.Count == 0) return;
-        to.Add(Capture());
-        var state = System.Text.Json.JsonSerializer.Deserialize<Snapshot>(from[^1], Json)!;
-        from.RemoveAt(from.Count - 1);
         int timeline = SelectedTimeline is { } selected ? Timelines.IndexOf(selected) : 0;
         string? group = EditingGroup?.Id;
         _restoring = true;
         try
         {
-            // Into the same show object: it is what the engine and the Effects screen hold.
-            Edit(() =>
-            {
-                _show.Timelines.Clear();
-                _show.Timelines.AddRange(state.Timelines);
-                _show.Groups.Clear();
-                _show.Groups.AddRange(state.Groups);
-            });
+            if (!step(Edit)) return; // into the same show object: it is what the engine and the Effects screen hold
             if (_show.Timelines.Count == 0) _show.Timelines.Add(NewTimeline(1));
             Timelines.Clear();
             foreach (var t in _show.Timelines) Timelines.Add(t);
@@ -1326,9 +1295,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             _restoring = false;
         }
-        _lastStep = null;
-        _document.Touch();
-        (CanUndo, CanRedo) = (_undo.Count > 0, _redo.Count > 0);
+        RebuildScenes();
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
         Rebuild();
@@ -1550,12 +1517,17 @@ public sealed partial class TimelineViewModel : PageViewModel
         }
         await _stopping; // also a stop begun earlier (the end of the timeline): done means the lights are off
 
+        // Never faults: a stop that failed must not make every later start and stop fail with it.
         async Task SwitchOff()
         {
-            var engine = _active;
-            await engine.StopAsync();
-            Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
-            DropView();
+            try
+            {
+                var engine = _active;
+                await engine.StopAsync();
+                Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
+                DropView();
+            }
+            catch (Exception e) { Status = e.Message; }
         }
     }
 }

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:c="using:LightShow.App.Controls"
              x:Class="LightShow.App.Views.DevicesView"
              x:DataType="vm:DevicesViewModel">
   <DockPanel>
@@ -95,8 +96,12 @@
                       </MultiBinding>
                     </TextBlock.Text>
                   </TextBlock>
-                  <Slider Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                          Value="{Binding Fps}" MaxWidth="600" HorizontalAlignment="Stretch" />
+                  <DockPanel MaxWidth="680" HorizontalAlignment="Stretch">
+                    <TextBlock DockPanel.Dock="Right" Text="fps" VerticalAlignment="Center" Margin="4,0,0,0" />
+                    <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}}" />
+                    <Slider Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
+                            Value="{Binding Fps}" />
+                  </DockPanel>
                   <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" />
                 </StackPanel>
                 <WrapPanel>

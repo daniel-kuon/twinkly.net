@@ -19,6 +19,9 @@ public partial class App : Application
     /// <summary>Available once a window or main view exists.</summary>
     public static IServiceProvider Services { get; private set; } = null!;
 
+    // Every slider of the app takes the mouse wheel.
+    static App() => LightShow.App.Controls.SliderWheel.Register();
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()

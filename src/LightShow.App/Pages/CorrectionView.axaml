@@ -79,14 +79,18 @@
           <NumericUpDown Value="{Binding Slice.Thickness}" Minimum="0" Increment="0.01" FormatString="0.###" Width="120" />
           <TextBlock Text="{Binding Slice.Unit}" VerticalAlignment="Center" />
         </StackPanel>
-        <Slider Minimum="{Binding Slice.Minimum}" Maximum="{Binding Slice.Maximum}" Value="{Binding Slice.Position}" />
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <TextBlock Text="{Binding Slice.Position, StringFormat='Position {0:0.##}'}" />
-          <TextBlock Text="{Binding Slice.Unit}" />
-          <TextBlock Classes="hint" Text="{Binding SliceSummary}" />
-        </StackPanel>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left" Text="Position" VerticalAlignment="Center" Margin="0,0,6,0" />
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Slice.Unit}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <TextBox DockPanel.Dock="Right" Width="72" Margin="6,0,0,0" Text="{Binding Slice.Position, Converter={x:Static c:NumberText.Two}}" />
+          <Slider Minimum="{Binding Slice.Minimum}" Maximum="{Binding Slice.Maximum}" Value="{Binding Slice.Position}" />
+        </DockPanel>
+        <TextBlock Classes="hint" Text="{Binding SliceSummary}" />
         <TextBlock Text="Brightness on the lights" />
-        <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+        <DockPanel>
+          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}}" />
+          <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+        </DockPanel>
 
         <TextBlock Classes="h" Text="Automatic check" />
         <TextBlock Classes="hint" Text="Stand somewhere you did not scan from, point the camera at the lights and capture: every LED seen is compared with where the scan says it should appear." />

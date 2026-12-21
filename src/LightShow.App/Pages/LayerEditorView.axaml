@@ -31,6 +31,7 @@
     </StackPanel>
     <DockPanel>
       <TextBlock DockPanel.Dock="Left" Text="Opacity" VerticalAlignment="Center" Width="60" />
+      <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Opacity, Converter={x:Static c:NumberText.Three}}" />
       <Slider Minimum="0" Maximum="1" Value="{Binding Opacity}" />
     </DockPanel>
     <CheckBox Content="White light instead of colors" IsChecked="{Binding WhiteLight}"
@@ -39,16 +40,37 @@
     <StackPanel IsVisible="{Binding HasColor}" Spacing="2">
       <DockPanel>
         <TextBox DockPanel.Dock="Right" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+        <Border DockPanel.Dock="Right" Width="28" Height="20" Margin="0,0,6,0" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
         <TextBlock Text="Color (red, green, blue)" VerticalAlignment="Center" />
       </DockPanel>
-      <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
-      <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
-      <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+      <DockPanel>
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}}" />
+        <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
+      </DockPanel>
+      <DockPanel>
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}}" />
+        <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
+      </DockPanel>
+      <DockPanel>
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}}" />
+        <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+      </DockPanel>
     </StackPanel>
 
     <DockPanel IsVisible="{Binding Palettes, Converter={x:Static ObjectConverters.IsNotNull}}">
       <TextBlock DockPanel.Dock="Left" Text="Palette" VerticalAlignment="Center" Width="60" />
-      <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding PaletteName}" HorizontalAlignment="Stretch" />
+      <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding SelectedPalette}" HorizontalAlignment="Stretch">
+        <!-- The closed box shows the chosen entry the same way: its colors, then its name. -->
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="p:PaletteChoice">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Border Width="72" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
+              <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+            </StackPanel>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
     </DockPanel>
 
     <StackPanel IsVisible="{Binding HasUnit}" Spacing="6">
@@ -103,11 +125,22 @@
               </DockPanel>
               <DockPanel>
                 <TextBox DockPanel.Dock="Right" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+                <Border DockPanel.Dock="Right" Width="28" Height="20" Margin="0,0,6,0" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                        Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
                 <TextBlock Text="Color (red, green, blue)" VerticalAlignment="Center" />
               </DockPanel>
-              <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
-              <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
-              <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+              <DockPanel>
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}}" />
+                <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
+              </DockPanel>
+              <DockPanel>
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}}" />
+                <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
+              </DockPanel>
+              <DockPanel>
+                <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}}" />
+                <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+              </DockPanel>
               <ItemsControl ItemsSource="{Binding Params}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="p:ParamViewModel">

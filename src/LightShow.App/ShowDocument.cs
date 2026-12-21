@@ -143,6 +143,7 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
     private void Set(Show show, string name, string? savedAs)
     {
         (Show, _name, _savedAs) = (show, name, savedAs);
+        ForgetUndo();
         IsDirty = false;
         DropAutosave();
         Changed?.Invoke();
@@ -202,11 +203,118 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
             {
                 var show = workspace.LoadAutosave();
                 (Show, _name, _savedAs) = (show, name, null); // saving over a show of that name asks first
+                ForgetUndo();
                 IsDirty = true;
                 Changed?.Invoke();
             }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { workspace.DeleteAutosave(); }
             return Task.CompletedTask;
         }, DropAutosave);
+    }
+
+    // ----- undo -----
+
+    /// <summary>How many changes can be taken back.</summary>
+    public const int UndoSteps = 50;
+    /// <summary>Changes of the same value no further apart than this are one undo step (a slider drag, a turn of the wheel).</summary>
+    public static readonly TimeSpan SameEdit = TimeSpan.FromSeconds(0.5);
+
+    private readonly List<string> _undo = [], _redo = []; // the show as JSON, newest last
+    private object? _lastStep; // what the newest undo step was taken for: more of the same joins it
+    private long _lastAt;      // when that was changed last
+    private int _depth;        // > 0 inside an operation: it is one undo step
+
+    /// <summary>There is a change to take back. One history for the open show, whichever screen made the change.</summary>
+    [ObservableProperty] public partial bool CanUndo { get; private set; }
+    [ObservableProperty] public partial bool CanRedo { get; private set; }
+
+    // ponytail: a step is the whole show as JSON; store differences if shows get big.
+    private string Capture() => System.Text.Json.JsonSerializer.Serialize(Show, Json);
+    private static System.Text.Json.JsonSerializerOptions Json
+    {
+        get
+        {
+            EffectRegistry.EnsureRegistered();
+            return EffectJson.Options;
+        }
+    }
+
+    /// <summary>Runs a change to the show as one undo step and marks the show as edited (<see cref="Touch"/>).
+    /// Changes made inside it belong to the step. A step with the same <paramref name="joins"/> as the one before
+    /// joins that one (a drag, a slider): always, or with <paramref name="within"/> only if the last change of it
+    /// was no longer ago than that.</summary>
+    public void Operation(object? joins, Action change, TimeSpan? within = null)
+    {
+        if (_depth == 0)
+        {
+            long now = _time.GetTimestamp();
+            if (joins == null || !Equals(joins, _lastStep) || _time.GetElapsedTime(_lastAt, now) > within)
+            {
+                _undo.Add(Capture());
+                if (_undo.Count > UndoSteps) _undo.RemoveAt(0);
+                _redo.Clear();
+                (CanUndo, CanRedo) = (true, false);
+            }
+            (_lastStep, _lastAt) = (joins, now);
+        }
+        _depth++;
+        try { change(); }
+        finally { _depth--; }
+        if (_depth == 0) Touch();
+    }
+
+    /// <summary>Runs something whose changes to the show are no undo steps and no edits: a screen building its
+    /// editors, or showing what undo brought back.</summary>
+    public void Quiet(Action build)
+    {
+        _depth++;
+        try { build(); }
+        finally { _depth--; }
+    }
+
+    /// <summary>The next change is a step of its own, whatever it joins.</summary>
+    public void EndStep() => _lastStep = null;
+
+    private void ForgetUndo()
+    {
+        _undo.Clear();
+        _redo.Clear();
+        _lastStep = null;
+        CanUndo = CanRedo = false;
+    }
+
+    /// <summary>Takes back the last change (up to <see cref="UndoSteps"/>): the show's scenes, timelines, groups and
+    /// palettes are as they were before it, in the same <see cref="Show"/> object (it is what the screens and the
+    /// engine hold) but as new objects. The screen that asked shows them again.</summary>
+    /// <param name="edit">Runs the replacement while no frame is rendered.</param>
+    /// <returns>False if there was nothing to take back.</returns>
+    public bool Undo(Action<Action> edit) => Step(_undo, _redo, edit);
+
+    /// <summary>Makes the change again that <see cref="Undo"/> took back last.</summary>
+    public bool Redo(Action<Action> edit) => Step(_redo, _undo, edit);
+
+    private bool Step(List<string> from, List<string> to, Action<Action> edit)
+    {
+        if (from.Count == 0) return false;
+        to.Add(Capture());
+        var state = System.Text.Json.JsonSerializer.Deserialize<Show>(from[^1], Json)!;
+        from.RemoveAt(from.Count - 1);
+        edit(() =>
+        {
+            Replace(Show.Palettes, state.Palettes);
+            Replace(Show.Groups, state.Groups);
+            Replace(Show.Scenes, state.Scenes);
+            Replace(Show.Timelines, state.Timelines);
+        });
+        _lastStep = null;
+        (CanUndo, CanRedo) = (_undo.Count > 0, _redo.Count > 0);
+        Touch();
+        return true;
+
+        static void Replace<T>(List<T> list, List<T> with)
+        {
+            list.Clear();
+            list.AddRange(with);
+        }
     }
 }

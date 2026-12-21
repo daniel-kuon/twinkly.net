@@ -100,6 +100,32 @@ public sealed class EffectEditorTests : IDisposable
     }
 
     [Fact]
+    public async Task Undo_and_redo_show_in_the_next_frame_of_a_scene_or_a_preview_that_plays()
+    {
+        _vm.RemoveLayerCommand.Execute(null); // the layer a new show starts with
+        var layer = Add("solid", Red);
+        await _vm.PlayCommand.ExecuteAsync(null);
+        Assert.Equal(Red, await Step());
+        layer.Priority = 1; // something else in between: the color set right after the color would be the same step
+        layer.ColorHex = "#0000FF";
+        Assert.Equal(Blue, await Step());
+
+        _vm.UndoCommand.Execute(null);
+        Assert.Equal(Red, await Step());
+        _vm.RedoCommand.Execute(null);
+        Assert.Equal(Blue, await Step());
+
+        await _vm.PreviewCommand.ExecuteAsync(null); // looping
+        Assert.Equal(Blue, await Step());
+        _vm.UndoCommand.Execute(null);
+        Assert.Equal(Red, await Step());
+        Assert.Equal("#FF0000", _vm.SelectedLayer!.ColorHex);
+
+        await _vm.StopCommand.ExecuteAsync(null);
+        Assert.True(_device.IsOff);
+    }
+
+    [Fact]
     public async Task A_preview_once_gives_way_to_the_scene_and_a_looping_one_runs_until_stopped()
     {
         _vm.RemoveLayerCommand.Execute(null); // the layer a new show starts with
