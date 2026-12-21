@@ -74,7 +74,8 @@ shows the path.
 | `installations/<id>.stops.json` | The camera stops of its saved scan (so a stop can be added later). |
 | `installations/<id>.stops.draft.json` | Stops captured but not saved yet. |
 | `shows/<name>.show.json` | A show: scenes, timelines, groups, palettes. |
-| `music/` | Music analysis (by content hash); `<hash>.wav` copies of m4a/aac/mp4 songs; on Android also copies of the picked music files. |
+| `music/` | Music analysis (by content hash); on Android also copies of the picked music files. |
+| `cache/decoded/` | WAV copies of m4a/aac/mp4 songs (`<hash>.wav` and a note beside each). Safe to delete. |
 | `backup/` | Backup of every movie baked to a device. |
 | `settings.json` | Display unit, audio latency per output, last installation. |
 | `scan-debug/<time>/` | Pictures and `stats.json` of a stop, when **Save debug frames** is ticked. |
@@ -369,7 +370,7 @@ A group cannot contain itself, and clips inside a group are kept within its leng
 - **Open music…** loads and analyses a file (beats, tempo, bass/mid/treble). The analysis is kept in the workspace,
   so the same file loads at once next time. Click the waveform to seek; the meters show what effects get as music input.
 - **File types**: mp3, wav, flac, ogg, and AAC as **m4a, aac, mp4** (of an mp4 video, the sound). AAC files are
-  converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's music folder, about
+  converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's `cache/decoded` folder, about
   10 MB per minute; delete those files to free space, they are made again when needed. The show keeps pointing to
   your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
   Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the

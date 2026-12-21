@@ -180,7 +180,7 @@ public sealed class MusicTests : IDisposable
     public async Task An_aac_file_is_decoded_to_a_wav_once_and_played_and_analysed_from_it(string name)
     {
         string song = Song(name), hash = HashOf(song);
-        string wav = Path.Combine(_workspace.MusicFolder, hash + ".wav");
+        string wav = Path.Combine(DecodedAudio.CacheFolder(_workspace), hash + ".wav");
         var decoder = new FakeDecoder();
         var music = Music(decoder: decoder);
 
@@ -193,7 +193,8 @@ public sealed class MusicTests : IDisposable
         Assert.Equal(wav, _player.DecodedFile);
         Assert.Equal(wav, _player.LoadedFile);
         Assert.True(File.Exists(Path.Combine(_workspace.MusicFolder, hash + ".analysis.json"))); // by the picked file's content
-        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder, "*.part"));
+        Assert.Equal([hash + ".wav", hash + ".wav.source"], Directory.GetFiles(DecodedAudio.CacheFolder(_workspace)).Select(Path.GetFileName).Order());
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder, "*.wav")); // nothing of it where packages and pickers write
 
         // Again, and as after a restart: the WAV and the analysis are there.
         await music.LoadAsync(song);
@@ -229,6 +230,47 @@ public sealed class MusicTests : IDisposable
         Assert.False(music.IsBusy);
         Assert.Equal(0, _player.Loads);
         Assert.Empty(Directory.GetFiles(_workspace.MusicFolder));
+        Assert.Empty(Directory.GetFiles(DecodedAudio.CacheFolder(_workspace)));
+    }
+
+    /// <summary>A WAV that sits where a song's copy would be is not played as that song unless this app's own note
+    /// vouches for it: not one put into the music folder (a package's place), not one in the cache without a note,
+    /// with another song's note, or of another size than the note says.</summary>
+    [Fact]
+    public async Task A_wav_that_only_has_the_name_of_a_songs_copy_is_not_played_for_it()
+    {
+        string song = Song("song.m4a"), hash = HashOf(song), cache = DecodedAudio.CacheFolder(_workspace);
+        string wav = Path.Combine(cache, hash + ".wav"), planted = Path.Combine(_workspace.MusicFolder, hash + ".wav");
+        byte[] other = [.. Enumerable.Repeat((byte)0x55, 500)];
+        var decoder = new FakeDecoder();
+        var music = Music(decoder: decoder);
+
+        File.WriteAllBytes(planted, other); // in the music folder: never looked at
+        await music.LoadAsync(song);
+        Assert.Equal(1, decoder.Calls);
+        Assert.Equal(wav, _player.LoadedFile);
+        Assert.Equal(other, File.ReadAllBytes(planted));
+        string note = File.ReadAllText(wav + ".source");
+        Assert.Equal($"{hash} 4 {WavFile.HeaderSize + 16000}", note);
+
+        File.Delete(wav + ".source"); // in the cache, without a note
+        File.WriteAllBytes(wav, other);
+        await music.LoadAsync(song);
+        Assert.Equal(2, decoder.Calls);
+        Assert.Equal(WavFile.HeaderSize + 16000, new FileInfo(wav).Length);
+
+        File.WriteAllBytes(wav, other); // the note is of the copy that was there before: the size differs
+        await music.LoadAsync(song);
+        Assert.Equal(3, decoder.Calls);
+        Assert.Equal(WavFile.HeaderSize + 16000, new FileInfo(wav).Length);
+
+        File.WriteAllText(wav + ".source", note.Replace(hash, new string('0', 64))); // another song's note
+        await music.LoadAsync(song);
+        Assert.Equal(4, decoder.Calls);
+        Assert.Equal(note, File.ReadAllText(wav + ".source"));
+
+        await music.LoadAsync(song); // and the app's own copy is reused
+        Assert.Equal(4, decoder.Calls);
     }
 
     [Fact]
@@ -285,6 +327,52 @@ public sealed class MusicTests : IDisposable
         var report = LightShow.App.Pages.ProjectPackage.Import(other, package);
         Assert.Contains("Music 'song.m4a'.", report);
         Assert.True(File.Exists(Path.Combine(other.MusicFolder, "song.m4a")));
+    }
+
+    [Theory]
+    [InlineData("music/{0}.wav")]
+    [InlineData("music/{0}.WAV")]
+    [InlineData("cache/decoded/{0}.wav")]
+    [InlineData("cache/x.wav")]
+    public void A_package_that_brings_a_file_named_like_a_wav_copy_is_refused_whole(string entry)
+    {
+        string name = string.Format(entry, new string('a', 32) + new string('B', 32));
+        using var package = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(package, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using (var good = zip.CreateEntry("music/fine.wav").Open()) good.Write("la la"u8);
+            using (var bad = zip.CreateEntry(name).Open()) bad.Write("la la"u8);
+        }
+        package.Position = 0;
+
+        var e = Assert.Throws<InvalidDataException>(() => LightShow.App.Pages.ProjectPackage.Import(_workspace, package));
+        Assert.Contains($"'{name}', which does not belong in a LightShow package", e.Message);
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder));
+        Assert.False(Directory.Exists(DecodedAudio.CacheFolder(_workspace)));
+    }
+
+    [Fact]
+    public void Ffmpeg_reads_the_file_only_as_mp4_or_aac_and_opens_only_local_files()
+    {
+        string song = Song("song.m4a"), wav = Path.Combine(_root, "out.wav");
+        var args = FfmpegAudioDecoder.Arguments(song, wav).ToList();
+
+        int input = args.IndexOf("-i");
+        Assert.Equal("file:" + song, args[input + 1]);
+        // Both limits are input options: they stand before -i.
+        Assert.InRange(args.IndexOf("-protocol_whitelist"), 0, input - 2);
+        Assert.Equal("file", args[args.IndexOf("-protocol_whitelist") + 1]);
+        Assert.InRange(args.IndexOf("-format_whitelist"), 0, input - 2);
+        string[] formats = args[args.IndexOf("-format_whitelist") + 1].Split(',');
+        Assert.Contains("mov", formats);
+        Assert.Contains("aac", formats);
+        Assert.DoesNotContain(formats, f => f is "hls" or "concat" or "dash" or "applehttp" or "image2" or "lavfi" or "sdp" or "rtsp");
+        Assert.Equal("file:" + wav, args[^1]);
+        Assert.Equal("wav", args[args.IndexOf("-f") + 1]);
+
+        // A relative or odd name is made a full local path, never an option or an address.
+        Assert.Equal("file:" + Path.GetFullPath("-y.m4a"), FfmpegAudioDecoder.Arguments("-y.m4a", wav)[input + 1]);
+        Assert.All(FfmpegAudioDecoder.Arguments("-y.m4a", "-o.wav").Where(a => a.Contains(".m4a") || a.Contains(".wav")), a => Assert.StartsWith("file:", a));
     }
 
     [Fact]

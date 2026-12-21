@@ -33,7 +33,7 @@ public static class ProjectPackage
         foreach (string name in showNames)
             zip.CreateEntryFromFile(Path.Combine(ws.ShowsFolder, name + ShowSuffix), $"{Shows}/{name}{ShowSuffix}");
         foreach (string file in Directory.EnumerateFiles(ws.MusicFolder))
-            if (file.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file) && !Platform.DecodedAudio.IsCache(file)) // a WAV copy is made again where it is needed
+            if (file.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file))
                 zip.CreateEntryFromFile(file, $"{Music}/{Path.GetFileName(file)}");
     }
 
@@ -261,7 +261,10 @@ public static class ProjectPackage
     private static InvalidDataException TooBig(long maxBytes) => new($"The package is bigger than {maxBytes >> 20} MB. Nothing was imported.");
 
     /// <summary>The music files a package carries; nothing else gets into the music folder.</summary>
-    private static bool IsMusic(string name) => MusicExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+    /// <remarks>Never a file named like the app's own WAV copies (<c>&lt;hash&gt;.wav</c>): those are made here, not
+    /// carried, and one that came from elsewhere must not pass for the copy of some song.</remarks>
+    private static bool IsMusic(string name) =>
+        MusicExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase) && !Platform.DecodedAudio.IsCache(name);
 
     private static bool Ends(string name, string suffix) => name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
 

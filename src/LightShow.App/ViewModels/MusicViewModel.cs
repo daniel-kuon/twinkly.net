@@ -217,8 +217,7 @@ public sealed partial class MusicViewModel : PageViewModel
                     if (_decoder == null)
                         throw new InvalidOperationException($"{Path.GetExtension(path)} files cannot be read on this device. Use an mp3, wav or flac file.");
                     Report("Converting…");
-                    Directory.CreateDirectory(_workspace.MusicFolder);
-                    play = DecodedAudio.EnsureWav(_decoder, path, Path.Combine(_workspace.MusicFolder, hash + ".wav"), p => Report("Converting…", p), ct);
+                    play = DecodedAudio.EnsureWav(_decoder, path, hash, DecodedAudio.CacheFolder(_workspace), p => Report("Converting…", p), ct);
                 }
                 string cache = Path.Combine(_workspace.MusicFolder, hash + ".analysis.json");
                 ct.ThrowIfCancellationRequested();
