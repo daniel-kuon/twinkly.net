@@ -96,6 +96,34 @@ public class MovieDownloadTests
     }
 
     [Fact]
+    public async Task MovieSpace_ReadsFreeFramesAndSlots()
+    {
+        var (device, fake) = await ConnectAsync();
+
+        Assert.Equal(new MovieSpace(FreeFrames: 3239, MovieCount: 2, MaxMovies: 55), await device.GetMovieSpaceAsync(Ct));
+        Assert.Equal(["GET movies"], fake.Requests);
+    }
+
+    [Fact]
+    public async Task DeleteAllMovies_SwitchesOffThenDeletes()
+    {
+        var (device, fake) = await ConnectAsync();
+
+        await device.DeleteAllMoviesAsync(Ct);
+
+        Assert.Equal(["POST led/mode", "DELETE movies"], fake.Requests);
+    }
+
+    [Fact]
+    public async Task DeleteAllMovies_OldFirmware_IsRefusedWithoutAsking()
+    {
+        var (device, fake) = await ConnectAsync(firmware: "2.4.16");
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => device.DeleteAllMoviesAsync(Ct));
+        Assert.Empty(fake.Requests);
+    }
+
+    [Fact]
     public async Task ListMovies_NotConnected_Throws()
     {
         await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(new FakeTwinkly("2.11.0")));

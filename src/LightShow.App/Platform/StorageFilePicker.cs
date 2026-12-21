@@ -8,15 +8,35 @@ namespace LightShow.App.Platform;
 /// <summary><see cref="IFilePicker"/> through Avalonia's storage provider (desktop dialogs, Android's document picker).</summary>
 public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
 {
+    private static readonly FilePickerFileType Package = new("LightShow package") { Patterns = ["*.lightshow"], MimeTypes = ["application/zip", "application/octet-stream"] };
+
+    private static TopLevel? Top => Application.Current?.ApplicationLifetime switch
+    {
+        IClassicDesktopStyleApplicationLifetime desktop => desktop.MainWindow,
+        ISingleViewApplicationLifetime single => TopLevel.GetTopLevel(single.MainView),
+        _ => null,
+    };
+
+    public async Task<Stream?> OpenPackageAsync()
+    {
+        if (Top is not { } top) return null;
+        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import package", FileTypeFilter = [Package] });
+        return files is [var file] ? await file.OpenReadAsync() : null;
+    }
+
+    public async Task<Stream?> SavePackageAsync(string suggestedName)
+    {
+        if (Top is not { } top) return null;
+        var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export package", SuggestedFileName = suggestedName, DefaultExtension = "lightshow", FileTypeChoices = [Package],
+        });
+        return file == null ? null : await file.OpenWriteAsync();
+    }
+
     public async Task<string?> PickMusicAsync()
     {
-        var top = Application.Current?.ApplicationLifetime switch
-        {
-            IClassicDesktopStyleApplicationLifetime desktop => desktop.MainWindow,
-            ISingleViewApplicationLifetime single => TopLevel.GetTopLevel(single.MainView),
-            _ => null,
-        };
-        if (top == null) return null;
+        if (Top is not { } top) return null;
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open music",

@@ -13,7 +13,7 @@ namespace LightShow.Twinkly;
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>
-public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, ISolidColorOutput
+public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, IMovieLibrary, ISolidColorOutput
 {
     // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
     // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
@@ -171,12 +171,12 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
 
         if (_profile.NewMovieApi)
         {
-            // ponytail: every upload adds an entry and nothing is ever deleted, so the device's movie list fills up
-            // (then movies/new fails with a device error code). Deleting needs DELETE /movies, which also wipes the
-            // user's own movies; decide on that with the user before adding it.
+            // Every upload adds an entry and nothing is deleted here, so the device's movie list fills up (then
+            // movies/new fails with a device error code). Callers check GetMovieSpaceAsync first; only the user
+            // makes room, with DeleteAllMoviesAsync.
             var entry = await _api.PostAsync<MovieReply>("movies/new", new
             {
-                Name = "LightShow",
+                Name = UploadName,
                 UniqueId = Guid.NewGuid().ToString().ToUpperInvariant(),
                 // xled-docs lists rgb_raw for 3-byte (family F) and rgbw_raw for 4-byte devices; AWW is 3-byte.
                 DescriptorType = ColorFormat == ColorFormat.Rgbw ? "rgbw_raw" : "rgb_raw",
@@ -197,6 +197,34 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
                 FramesNumber = frames.Count,
             }, ct);
         }
+    }
+
+    public string UploadName { get; set; } = "LightShow";
+
+    /// <summary>Free frames, movie count and the most movies, from GET <c>movies</c>. Firmware without the movie list
+    /// holds one movie that every upload replaces: all of its capacity counts as free.</summary>
+    public async Task<MovieSpace> GetMovieSpaceAsync(CancellationToken ct = default)
+    {
+        if (!_connected)
+            throw NotConnected();
+        if (!_profile.NewMovieApi)
+            return new MovieSpace(Capabilities.MovieCapacityFrames, 0, 1);
+        var list = await _api.GetAsync<MoviesReply>("movies", ct);
+        return new MovieSpace(list.AvailableFrames, list.Movies.Count, list.Max);
+    }
+
+    /// <summary>Switches the device off and deletes ALL its movies (DELETE <c>movies</c>, xled-docs "Delete movies"),
+    /// also the ones made in the Twinkly app. The firmware has no call that deletes a single movie.</summary>
+    /// <remarks>Not run against real hardware yet (it would wipe the user's movies); the call is the documented one.</remarks>
+    /// <exception cref="NotSupportedException">Firmware without the movie list (before 2.5.6).</exception>
+    public async Task DeleteAllMoviesAsync(CancellationToken ct = default)
+    {
+        if (!_connected)
+            throw NotConnected();
+        if (!_profile.NewMovieApi)
+            throw new NotSupportedException($"Device '{Name}' keeps a single movie, which the next upload replaces; there is nothing to clear.");
+        await SetModeAsync("off", ct); // not while one of them plays
+        await _api.DeleteAsync<Reply>("movies", ct);
     }
 
     /// <summary>The movies stored on the device. Only reads (GET); changes nothing on the device.</summary>

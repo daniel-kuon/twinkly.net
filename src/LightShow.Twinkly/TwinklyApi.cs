@@ -42,6 +42,8 @@ internal sealed class MovieReply : Reply
 internal sealed class MoviesReply : Reply
 {
     public List<MovieEntry> Movies { get; init; } = [];
+    public int AvailableFrames { get; init; }
+    public int Max { get; init; }
 }
 
 internal sealed class MovieEntry
@@ -92,6 +94,8 @@ internal sealed class TwinklyApi(string address, HttpClient http)
     public Task<VersionReply> GetFirmwareVersionAsync(CancellationToken ct) => SendAsync<VersionReply>(HttpMethod.Get, "fw/version", null, ct);
 
     public Task<T> GetAsync<T>(string path, CancellationToken ct) where T : Reply => SendAsync<T>(HttpMethod.Get, path, null, ct);
+
+    public Task<T> DeleteAsync<T>(string path, CancellationToken ct) where T : Reply => SendAsync<T>(HttpMethod.Delete, path, null, ct);
 
     /// <param name="mode">"off", "rt", "movie" or "color".</param>
     public Task SetModeAsync(string mode, CancellationToken ct) => PostAsync<Reply>("led/mode", new { mode }, ct);

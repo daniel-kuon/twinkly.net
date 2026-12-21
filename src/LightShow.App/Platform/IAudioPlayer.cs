@@ -30,4 +30,10 @@ public interface IFilePicker
 {
     /// <summary>The path of the music file chosen, null if none was.</summary>
     Task<string?> PickMusicAsync();
+
+    /// <summary>The chosen <c>.lightshow</c> package, to read; null if none was chosen. The caller closes it.</summary>
+    Task<Stream?> OpenPackageAsync();
+
+    /// <summary>The place the user chose for a new <c>.lightshow</c> package, to write; null if none was. The caller closes it.</summary>
+    Task<Stream?> SavePackageAsync(string suggestedName);
 }

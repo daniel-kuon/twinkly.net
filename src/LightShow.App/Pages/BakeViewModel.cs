@@ -1,0 +1,294 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Platform;
+using LightShow.App.ViewModels;
+using LightShow.Core;
+using LightShow.Effects;
+
+namespace LightShow.App.Pages;
+
+/// <summary>A scene or a timeline of the chosen show, as something to bake.</summary>
+public sealed record BakeSource(string Text, Scene? Scene, Timeline? Timeline)
+{
+    public override string ToString() => Text;
+}
+
+/// <summary>Stores a scene or a stretch of a timeline on the devices as a movie, backs up the devices' movies and moves
+/// projects between devices as packages. No error leaves this class; they end up in <see cref="Status"/>.</summary>
+public sealed partial class BakeViewModel : PageViewModel
+{
+    private readonly Workspace _workspace;
+    private readonly AppSettings _settings;
+    private readonly BakeService _service;
+    private CancellationTokenSource? _running;
+    private Show? _show;
+    private string? _source;
+
+    public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null) : base("Bake")
+    {
+        _workspace = workspace;
+        _settings = settings;
+        _service = service;
+        Backup = new BackupViewModel(workspace);
+        Packages = new PackageViewModel(workspace, picker, Refresh);
+        Refresh();
+    }
+
+    public BackupViewModel Backup { get; }
+    public PackageViewModel Packages { get; }
+
+    public ObservableCollection<InstallationChoice> Installations { get; } = [];
+    [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
+    public ObservableCollection<string> Shows { get; } = [];
+    [ObservableProperty] public partial string? SelectedShow { get; set; }
+    /// <summary>The scenes and timelines of <see cref="SelectedShow"/>.</summary>
+    public ObservableCollection<BakeSource> Sources { get; } = [];
+    [ObservableProperty] public partial BakeSource? SelectedSource { get; set; }
+
+    /// <summary>The stretch to bake, in seconds. A scene starts at 0, so there <see cref="To"/> is how long it plays before it loops.</summary>
+    [ObservableProperty] public partial double From { get; set; }
+    [ObservableProperty] public partial double To { get; set; } = 10;
+    /// <summary>The most frames per second the user wants; devices may allow less, see <see cref="BakeService.Fps"/>.</summary>
+    [ObservableProperty] public partial double Fps { get; set; } = 20;
+    [ObservableProperty] public partial string MovieName { get; set; } = "LightShow";
+
+    [ObservableProperty] public partial bool IsBusy { get; private set; }
+    [ObservableProperty] public partial double Progress { get; private set; }
+    [ObservableProperty] public partial string Status { get; private set; } = "";
+    /// <summary>What the devices said about their room for movies, from the last <see cref="CheckCommand"/> or bake.</summary>
+    [ObservableProperty] public partial string Room { get; private set; } = "";
+
+    public override void Entered() => Refresh();
+
+    [RelayCommand]
+    public void Refresh()
+    {
+        string? keep = Selected?.Id ?? _settings.LastInstallationId, show = SelectedShow;
+        Installations.Clear();
+        Shows.Clear();
+        try
+        {
+            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            foreach (string name in _workspace.ShowNames()) Shows.Add(name);
+        }
+        catch (Exception e) { Status = e.Message; }
+        Selected = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        string? now = show != null && Shows.Contains(show) ? show : Shows.FirstOrDefault();
+        bool same = SelectedShow == now;
+        SelectedShow = now;
+        if (same) LoadSources(); // it may have been edited on another screen
+        Backup.Refresh();
+        Packages.Refresh();
+    }
+
+    partial void OnSelectedShowChanged(string? value) => LoadSources();
+
+    private void LoadSources()
+    {
+        string? keep = _source;
+        Sources.Clear();
+        _show = null;
+        if (SelectedShow is not { } name) return;
+        try
+        {
+            _show = _workspace.LoadShow(name);
+            foreach (var s in _show.Scenes) Sources.Add(new BakeSource("Scene: " + s.Name, s, null));
+            foreach (var t in _show.Timelines) Sources.Add(new BakeSource("Timeline: " + t.Name, null, t));
+        }
+        catch (Exception e) { Status = e.Message; }
+        SelectedSource = Sources.FirstOrDefault(s => s.Text == keep) ?? Sources.FirstOrDefault();
+    }
+
+    partial void OnSelectedSourceChanged(BakeSource? value)
+    {
+        if (value == null || value.Text == _source) return; // the same one, read again: the stretch stays
+        _source = value.Text;
+        From = 0;
+        To = value.Timeline is { Length: > 0 } t ? t.Length : 10;
+    }
+
+    /// <summary>Asks the devices how much room they have and says whether the movie would fit. Stops the live output.</summary>
+    [RelayCommand]
+    private Task Check() => Run(async ct =>
+    {
+        var rooms = await Rooms(ct);
+        return BakeService.Problem(From, To, BakeService.Fps(Fps, rooms), rooms) ?? "The movie fits.";
+    });
+
+    /// <summary>Renders, backs up, uploads and starts the movie. Stops the live output.</summary>
+    [RelayCommand]
+    private Task Bake() => Run(async ct =>
+    {
+        if (_show is not { } show || SelectedSource is not { } source) throw new InvalidOperationException("Pick a show with a scene or a timeline first.");
+        if (string.IsNullOrWhiteSpace(MovieName)) throw new InvalidOperationException("Give the movie a name.");
+        var timeline = source.Timeline ?? BakeService.TimelineOf(source.Scene!, To);
+        try
+        {
+            return await _service.BakeAsync(Installation(), show, timeline, From, To, Fps, MovieName.Trim(), (text, p) => (Status, Progress) = (text, p), ct);
+        }
+        catch (IOException e) { throw new IOException("Nothing more was uploaded, because the backup could not be saved. Try again. " + e.Message, e); }
+        finally { Backup.Refresh(); }
+    });
+
+    /// <summary>Deletes ALL movies on the installation's devices. The view asks the user to confirm first.</summary>
+    [RelayCommand]
+    private Task ClearAllMovies() => Run(async ct =>
+    {
+        string done = await _service.ClearAllMoviesAsync(Installation(), ct);
+        await Rooms(ct);
+        return done;
+    });
+
+    /// <summary>Copies the devices' movies to the backup folder, as far as the devices give them out.</summary>
+    [RelayCommand]
+    private Task BackUp() => Run(async ct => await Backup.RunAsync(await _service.ConnectAsync(Installation(), ct), ct));
+
+    [RelayCommand]
+    private void Cancel() => _running?.Cancel();
+
+    private Installation Installation() => Selected is { } choice
+        ? _workspace.LoadInstallation(choice.Id)
+        : throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+
+    private async Task<IReadOnlyList<DeviceRoom>> Rooms(CancellationToken ct)
+    {
+        var rooms = await _service.ConnectAsync(Installation(), ct);
+        Room = string.Join("\n", rooms.Select(r => r.Text)) + $"\nMovies are stored at {BakeService.Fps(Fps, rooms)} frames per second." +
+               (rooms.Count > 1 ? "\nSeveral devices: each loops its own copy; they are not synchronized and may drift apart." : "");
+        return rooms;
+    }
+
+    /// <summary>One device job at a time, with <see cref="IsBusy"/>, cancel and its outcome in <see cref="Status"/>.</summary>
+    private async Task Run(Func<CancellationToken, Task<string>> job)
+    {
+        if (IsBusy) return;
+        using var cts = _running = new CancellationTokenSource();
+        IsBusy = true;
+        Progress = 0;
+        Status = "Connecting…";
+        try { Status = await job(cts.Token); }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { Status = "Cancelled. A device that already got its movie keeps it."; }
+        catch (Exception e) { Status = e.Message; }
+        finally
+        {
+            _running = null;
+            IsBusy = false;
+        }
+    }
+}
+
+/// <summary>The movie backup: what is in it, and copying the devices' movies into it.</summary>
+public sealed partial class BackupViewModel(Workspace workspace) : ObservableObject
+{
+    /// <summary>Every movie in the backup's index, newest first.</summary>
+    public ObservableCollection<BackupEntry> Entries { get; } = [];
+    [ObservableProperty] public partial string Summary { get; private set; } = "";
+
+    public void Refresh()
+    {
+        Entries.Clear();
+        try
+        {
+            foreach (var e in new MovieBackup(workspace.BackupFolder).Index.OrderByDescending(e => e.LastSeen)) Entries.Add(e);
+            Summary = Entries.Count == 0 ? "No movies are backed up yet." : $"{Entries.Count} movies in '{workspace.BackupFolder}'.";
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { Summary = e.Message; }
+    }
+
+    /// <summary>Backs up the movies of these devices. Says plainly what could not be copied.</summary>
+    /// <exception cref="IOException">Another backup kept the folder locked for too long.</exception>
+    public async Task<string> RunAsync(IReadOnlyList<DeviceRoom> devices, CancellationToken ct = default)
+    {
+        var backup = new MovieBackup(workspace.BackupFolder);
+        var lines = new List<string>();
+        try
+        {
+            foreach (var d in devices)
+            {
+                if (d.Device is not IMovieStorage storage)
+                {
+                    lines.Add($"'{d.Info.Name}' does not list its movies.");
+                    continue;
+                }
+                var r = await backup.BackupAsync(d.Device, storage, ct);
+                lines.Add($"'{d.Info.Name}': {r.Saved} saved, {r.AlreadyPresent} already in the backup, {r.NotDownloadable} not downloadable.");
+                if (r.NotDownloadable > 0)
+                    lines.Add("  This device does not give stored movies back, so they cannot be copied from it. Movies that LightShow " +
+                              "bakes are saved here before they are uploaded; movies made in other apps are not backed up.");
+                lines.AddRange(r.Errors.Select(e => "  " + e));
+            }
+        }
+        finally { Refresh(); }
+        return string.Join("\n", lines);
+    }
+}
+
+/// <summary>An installation or a show that can go into a package.</summary>
+public sealed partial class PackageChoice(bool isShow, string id, string text) : ObservableObject
+{
+    public bool IsShow => isShow;
+    public string Id => id;
+    public string Text => text;
+    [ObservableProperty] public partial bool IsOn { get; set; } = true;
+}
+
+/// <summary>Export and import of <c>.lightshow</c> packages (<see cref="ProjectPackage"/>).</summary>
+/// <param name="imported">Called after an import changed the workspace.</param>
+public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? picker, Action? imported = null) : ObservableObject
+{
+    public ObservableCollection<PackageChoice> Choices { get; } = [];
+    /// <summary>Also pack the music files, not only their analysis.</summary>
+    [ObservableProperty] public partial bool IncludeMusic { get; set; }
+    [ObservableProperty] public partial string Status { get; private set; } = "";
+
+    public void Refresh()
+    {
+        var off = Choices.Where(c => !c.IsOn).Select(c => (c.IsShow, c.Id)).ToHashSet();
+        Choices.Clear();
+        try
+        {
+            foreach (var c in InstallationChoice.Load(workspace)) Choices.Add(new PackageChoice(false, c.Id, "Installation: " + c.Name));
+            foreach (string name in workspace.ShowNames()) Choices.Add(new PackageChoice(true, name, "Show: " + name));
+        }
+        catch (Exception e) { Status = e.Message; }
+        foreach (var c in Choices) c.IsOn = !off.Contains((c.IsShow, c.Id));
+    }
+
+    [RelayCommand]
+    private async Task Export()
+    {
+        try
+        {
+            if (picker == null || await picker.SavePackageAsync("LightShow" + ProjectPackage.Extension) is not { } stream) return;
+            await using (stream) await ExportAsync(stream);
+        }
+        catch (Exception e) { Status = "The package could not be written: " + e.Message; }
+    }
+
+    [RelayCommand]
+    private async Task Import()
+    {
+        try
+        {
+            if (picker == null || await picker.OpenPackageAsync() is not { } stream) return;
+            await using (stream) await ImportAsync(stream);
+        }
+        catch (Exception e) { Status = "The package could not be imported: " + e.Message; }
+    }
+
+    public async Task ExportAsync(Stream to)
+    {
+        var on = Choices.Where(c => c.IsOn).ToList();
+        bool music = IncludeMusic;
+        await Task.Run(() => ProjectPackage.Export(workspace, on.Where(c => !c.IsShow).Select(c => c.Id), on.Where(c => c.IsShow).Select(c => c.Id), music, to));
+        Status = $"Exported {on.Count(c => !c.IsShow)} installations and {on.Count(c => c.IsShow)} shows.";
+    }
+
+    public async Task ImportAsync(Stream from)
+    {
+        var report = await Task.Run(() => ProjectPackage.Import(workspace, from));
+        Status = "Imported:\n" + string.Join("\n", report);
+        imported?.Invoke();
+    }
+}

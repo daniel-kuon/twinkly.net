@@ -1,0 +1,104 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:LightShow.App.Pages"
+             xmlns:core="using:LightShow.Core"
+             x:Class="LightShow.App.Pages.BakeView"
+             x:DataType="pages:BakeViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="10">
+      <TextBlock Text="{Binding Title}" FontSize="24" />
+      <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                 Text="Stores a scene or a stretch of a timeline on the devices as a movie. It then plays without this app, in a loop and without music. Baking stops the live output." />
+
+      <WrapPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Installation" />
+          <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" MinWidth="200" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Show" />
+          <ComboBox ItemsSource="{Binding Shows}" SelectedItem="{Binding SelectedShow}" MinWidth="200" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Scene or timeline" />
+          <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" MinWidth="200" />
+        </StackPanel>
+      </WrapPanel>
+      <WrapPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="From (s)" />
+          <NumericUpDown Value="{Binding From}" Minimum="0" Increment="1" FormatString="0.##" MinWidth="130" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="To (s)" />
+          <NumericUpDown Value="{Binding To}" Minimum="0" Increment="1" FormatString="0.##" MinWidth="130" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Frames per second (at most)" />
+          <NumericUpDown Value="{Binding Fps}" Minimum="1" Maximum="60" Increment="1" FormatString="0" MinWidth="130" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Movie name" />
+          <TextBox Text="{Binding MovieName}" MinWidth="200" MaxLength="32" />
+        </StackPanel>
+      </WrapPanel>
+
+      <WrapPanel>
+        <Button Content="Check room on the devices" Command="{Binding CheckCommand}" Margin="0,0,8,8" />
+        <Button Content="Bake and play" Command="{Binding BakeCommand}" Margin="0,0,8,8" />
+        <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,8,8" />
+        <Button Content="Clear all movies on the devices…" Margin="0,0,8,8">
+          <Button.Flyout>
+            <Flyout>
+              <StackPanel Spacing="8" MaxWidth="360">
+                <TextBlock TextWrapping="Wrap" FontWeight="SemiBold" Text="Delete ALL movies on this installation's devices?" />
+                <TextBlock TextWrapping="Wrap"
+                           Text="The devices can only delete all their movies at once. That includes the movies made in the Twinkly app, which are NOT backed up and cannot be brought back. Only movies baked with LightShow are in the backup. This cannot be undone." />
+                <Button Content="Delete all movies on the devices" Command="{Binding ClearAllMoviesCommand}" Foreground="OrangeRed" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </WrapPanel>
+      <ProgressBar Value="{Binding Progress}" Maximum="1" IsVisible="{Binding IsBusy}" />
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Room}" TextWrapping="Wrap" Opacity="0.7" />
+
+      <TextBlock Text="Movie backup" FontSize="18" Margin="0,12,0,0" />
+      <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                 Text="Every movie baked here is saved on this computer before it is uploaded. Twinkly devices do not give stored movies back, so movies made in other apps cannot be backed up." />
+      <WrapPanel>
+        <Button Content="Back up the devices' movies now" Command="{Binding BackUpCommand}" Margin="0,0,8,8" />
+        <TextBlock Text="{Binding Backup.Summary}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,8" />
+      </WrapPanel>
+      <ItemsControl ItemsSource="{Binding Backup.Entries}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="core:BackupEntry">
+            <WrapPanel>
+              <TextBlock Text="{Binding MovieName}" FontWeight="SemiBold" Margin="0,0,12,2" />
+              <TextBlock Text="{Binding DeviceName}" Margin="0,0,12,2" />
+              <TextBlock Text="{Binding LastSeen, StringFormat='{}{0:g}'}" Opacity="0.7" Margin="0,0,12,2" />
+            </WrapPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <TextBlock Text="Packages" FontSize="18" Margin="0,12,0,0" />
+      <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                 Text="A package (.lightshow) carries installations, shows and music analysis to another device. Importing never overwrites: what clashes comes in under a new name." />
+      <ItemsControl ItemsSource="{Binding Packages.Choices}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="pages:PackageChoice">
+            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Text}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <CheckBox IsChecked="{Binding Packages.IncludeMusic}" Content="Include the music files" />
+      <WrapPanel>
+        <Button Content="Export package…" Command="{Binding Packages.ExportCommand}" Margin="0,0,8,8" />
+        <Button Content="Import package…" Command="{Binding Packages.ImportCommand}" Margin="0,0,8,8" />
+      </WrapPanel>
+      <TextBlock Text="{Binding Packages.Status}" TextWrapping="Wrap" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

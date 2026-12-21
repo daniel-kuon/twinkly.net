@@ -80,6 +80,8 @@ public partial class App : Application
                 s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton<PageViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
                 s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>()))
+            .AddSingleton<BakeService>()
+            .AddSingleton<PageViewModel>(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetService<IFilePicker>()))
             .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))
             .AddSingleton<ShellViewModel>();
     }

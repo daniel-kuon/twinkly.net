@@ -17,3 +17,21 @@ public interface IMovieStorage
     /// <returns>Null if the device's firmware cannot export this movie.</returns>
     Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default);
 }
+
+/// <summary>Room for movies on a device.</summary>
+/// <param name="FreeFrames">Frames (at the device's own pixel count) that still fit.</param>
+/// <param name="MovieCount">Movies stored now.</param>
+/// <param name="MaxMovies">Most movies the device keeps.</param>
+public sealed record MovieSpace(int FreeFrames, int MovieCount, int MaxMovies);
+
+/// <summary>A device that keeps several movies. Unlike <see cref="IMovieStorage"/>, this changes the device.</summary>
+public interface IMovieLibrary
+{
+    /// <summary>The name <see cref="ILightDevice.UploadMovieAsync"/> gives the next movie.</summary>
+    string UploadName { get; set; }
+
+    Task<MovieSpace> GetMovieSpaceAsync(CancellationToken ct = default);
+
+    /// <summary>Deletes every movie on the device, also those made with other apps. Cannot be undone.</summary>
+    Task DeleteAllMoviesAsync(CancellationToken ct = default);
+}
