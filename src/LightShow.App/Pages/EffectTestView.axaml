@@ -131,7 +131,8 @@
         </ContentControl>
       </ScrollViewer>
 
-      <c:PointCloudView Grid.Column="6" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216" />
+      <c:PointCloudView Grid.Column="6" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}" Background="#101216"
+                        Flat="{Binding IsFlat}" Handles="{Binding Handles}" HandleDragCommand="{Binding MoveHandleCommand}" />
     </Grid>
   </DockPanel>
 </UserControl>

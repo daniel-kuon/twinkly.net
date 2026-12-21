@@ -1121,4 +1121,79 @@ public sealed class TimelineTests : IDisposable
         Assert.True(lit > frames / 2);
         Assert.EndsWith("errors 0", report);
     }
+
+    // ---- Placing on the view ----
+
+    private ClipViewModel Ripples(double start)
+    {
+        _vm.SelectedEffect = _vm.Effects.First(e => e.TypeName == "ripples");
+        _vm.SeekCommand.Execute(start);
+        _vm.AddClipCommand.Execute(null);
+        return _vm.SelectedClip!;
+    }
+
+    /// <summary>One drag of the first handle through these places (meters; the LEDs fill a 1 m cube).</summary>
+    private void Drag(params Vector3[] to)
+    {
+        for (int i = 0; i < to.Length; i++) _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, to[i], i == 0, false));
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, to[^1], false, true));
+    }
+
+    private Effect TheClip => _vm.Clips.Single().Clip.Content;
+
+    [Fact]
+    public void Dragging_a_keyframed_position_puts_a_key_at_the_playhead_and_each_drag_is_one_undo_step()
+    {
+        Ripples(2); // 2 to 4 s; x 0.5, y 1, z 0.5
+        Assert.Equal(new Vector3(0.5f, 1, 0.5f), Assert.Single(_vm.Handles!).Position);
+        _vm.Editor!.Params.First(p => p.Name == "x").Kind = ParamKind.Keyframes; // a key at the clip's start
+
+        _vm.SeekCommand.Execute(3.0);
+        Drag(new Vector3(0.25f, 0.5f, 0.5f), new Vector3(0.75f, 0.25f, 0.5f));
+        Assert.Equal([new Keyframe(0, 0.5f), new Keyframe(1, 0.75f)], ((KeyframeParam)TheClip.Params["x"]).Keys);
+        Assert.Equal(new ConstantParam(0.25f), TheClip.Params["y"]);
+        Assert.Equal(new Vector3(0.75f, 0.25f, 0.5f), _vm.Handles![0].Position);
+
+        // The handle is where the effect is at the playhead; before the clip, where it starts.
+        _vm.SeekCommand.Execute(2.5);
+        Assert.Equal(0.625f, _vm.Handles![0].Position.X, 4);
+        _vm.SeekCommand.Execute(0.0);
+        Assert.Equal(0.5f, _vm.Handles![0].Position.X, 4);
+
+        _vm.SeekCommand.Execute(3.5);
+        Drag(new Vector3(0.1f, 0.6f, 0.5f), new Vector3(0.2f, 0.7f, 0.5f), new Vector3(1f, 0.75f, 0.5f));
+        Assert.Equal([new Keyframe(0, 0.5f), new Keyframe(1, 0.75f), new Keyframe(1.5, 1f)], ((KeyframeParam)TheClip.Params["x"]).Keys);
+
+        _vm.UndoCommand.Execute(null); // the second drag
+        Assert.Equal([new Keyframe(0, 0.5f), new Keyframe(1, 0.75f)], ((KeyframeParam)TheClip.Params["x"]).Keys);
+        Assert.Equal(new ConstantParam(0.25f), TheClip.Params["y"]);
+        _vm.UndoCommand.Execute(null); // the first
+        Assert.Equal([new Keyframe(0, 0.5f)], ((KeyframeParam)TheClip.Params["x"]).Keys);
+        Assert.Equal(new ConstantParam(1f), TheClip.Params["y"]);
+        _vm.UndoCommand.Execute(null); // making x keyframes
+        Assert.Equal(new ConstantParam(0.5f), TheClip.Params["x"]);
+    }
+
+    [Fact]
+    public void A_drag_that_starts_while_playing_keeps_its_time_and_a_formula_is_refused()
+    {
+        Ripples(2);
+        var x = _vm.Editor!.Params.First(p => p.Name == "x");
+        x.Kind = ParamKind.Keyframes;
+        _vm.SeekCommand.Execute(3.0);
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, new Vector3(0.25f, 1, 0.5f), true, false));
+        _vm.SeekCommand.Execute(3.5); // the playhead moved on meanwhile
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, new Vector3(1f, 1, 0.5f), false, true));
+        Assert.Equal([new Keyframe(0, 0.5f), new Keyframe(1, 1f)], ((KeyframeParam)TheClip.Params["x"]).Keys);
+
+        x.Kind = ParamKind.Formula;
+        var formula = TheClip.Params["x"];
+        Drag(new Vector3(0f, 0.5f, 0.5f));
+        Assert.Equal("This position follows a formula or the music; change it in the parameters.", _vm.Status);
+        Assert.Equal(formula, TheClip.Params["x"]);
+
+        _vm.Select(null);
+        Assert.Null(_vm.Handles);
+        Assert.False(_vm.IsFlat);
+    }
 }

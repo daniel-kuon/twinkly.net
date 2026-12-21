@@ -244,6 +244,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             }));
             Changed?.Invoke();
         }) { ParamsChanged = ListExposable };
+        Changed += UpdateHandles;
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -351,6 +352,36 @@ public sealed partial class TimelineViewModel : PageViewModel
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
     public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
+    /// <summary>The installation is a wall: the view shows it straight on.</summary>
+    public bool IsFlat => _ctx.Installation?.Mode == ScanMode.Wall2D;
+    /// <summary>The places of the selected clip's effect to drag in the view (<see cref="PositionHandles"/>), where they
+    /// are at the playhead.</summary>
+    [ObservableProperty] public partial IReadOnlyList<LightShow.App.Controls.ViewHandle>? Handles { get; private set; }
+
+    private double _handleTime; // the clip time a handle drag started at: the whole drag sets that moment
+
+    /// <summary>The playhead, in seconds since the selected clip started (kept inside the clip).</summary>
+    private double ClipTime => SelectedClip is { Clip: var clip } ? Math.Clamp(Position - clip.Start, 0, clip.Duration) : 0;
+
+    private void UpdateHandles()
+    {
+        var now = SelectedClip == null ? null : PositionHandles.Of(Editor, _ctx.Geometry, ClipTime);
+        // The playhead moves many times a second: the view is told only when a handle moved.
+        if (now == null ? Handles != null : Handles == null || !now.SequenceEqual(Handles)) Handles = now;
+    }
+
+    partial void OnPositionChanged(double value) => UpdateHandles();
+    partial void OnEditorChanged(LayerViewModel? value) => UpdateHandles();
+
+    /// <summary>A handle was dragged in the view: its position parameters follow, at the playhead. A drag is one undo step.</summary>
+    [RelayCommand]
+    private void MoveHandle(LightShow.App.Controls.HandleDrag drag)
+    {
+        if (SelectedClip == null || Editor is not { } layer || _ctx.Geometry is not { } geometry) return;
+        if (drag.Start) (_lastStep, _handleTime) = (null, ClipTime); // a step of its own, not one with the slider moved before
+        if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat)) Status = PositionHandles.Refused;
+        if (drag.End) _lastStep = null;
+    }
 
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
     [ObservableProperty] public partial GroupViewModel? SelectedGroup { get; set; }
@@ -511,7 +542,9 @@ public sealed partial class TimelineViewModel : PageViewModel
         var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
         _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
         Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
+        OnPropertyChanged(nameof(IsFlat));
         BuildEditor();
+        UpdateHandles(); // also when no editor was built
     }
 
     // ----- show, timelines -----

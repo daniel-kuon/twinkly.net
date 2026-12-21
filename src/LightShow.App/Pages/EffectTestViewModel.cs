@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Controls;
 using LightShow.App.ViewModels;
 using LightShow.Core;
 using LightShow.Effects;
@@ -56,6 +57,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             Edit(change);
             _document.Touch();
+            UpdateHandles();
         }) { MasksChanged = Validate };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
@@ -123,6 +125,23 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
     public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
+    /// <summary>The installation is a wall: the view shows it straight on.</summary>
+    public bool IsFlat => _ctx.Installation?.Mode == ScanMode.Wall2D;
+    /// <summary>The places of the selected layer's effect to drag in the view (<see cref="PositionHandles"/>), where they
+    /// are when the effect starts.</summary>
+    [ObservableProperty] public partial IReadOnlyList<ViewHandle>? Handles { get; private set; }
+
+    // ponytail: this screen keeps no preview time, so handles show and set the start of the effect (local time 0);
+    // the Timeline places at the playhead.
+    private void UpdateHandles() => Handles = PositionHandles.Of(SelectedLayer, _ctx.Geometry, 0);
+
+    /// <summary>A handle was dragged in the view: its position parameters follow.</summary>
+    [RelayCommand]
+    private void MoveHandle(HandleDrag drag)
+    {
+        if (SelectedLayer is { } layer && _ctx.Geometry is { } geometry && !PositionHandles.Move(layer, geometry, drag.Index, drag.Position, 0, IsFlat))
+            Status = PositionHandles.Refused;
+    }
 
     /// <summary>Changes the show while neither engine renders a frame.</summary>
     private void Edit(Action change)
@@ -220,7 +239,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
         var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
         _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
         Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
+        OnPropertyChanged(nameof(IsFlat));
         RebuildLayers();
+        UpdateHandles(); // also when the selection stayed empty or the same
         Validate();
     }
 
@@ -367,6 +388,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
 
     partial void OnSelectedLayerChanged(LayerViewModel? value)
     {
+        UpdateHandles();
         if (value != null && _looping && IsPlaying && !_connecting) StartPreview(); // the preview follows the selection
     }
 

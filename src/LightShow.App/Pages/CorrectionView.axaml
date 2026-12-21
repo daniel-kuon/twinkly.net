@@ -113,6 +113,6 @@
     </Border>
     <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
                       SlicePlane="{Binding Slice.Plane}" DisplayUnit="{Binding DisplayUnit}" DragCommand="{Binding DragCommand}"
-                      Glow="False" Background="#101216" />
+                      Flat="{Binding IsFlat}" Glow="False" Background="#101216" />
   </DockPanel>
 </UserControl>

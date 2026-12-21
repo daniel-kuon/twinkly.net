@@ -38,7 +38,8 @@ public static class Units
     public static Vector3 FromNormalized(Vector3 v, CoordinateUnit u, LedGeometry g) =>
         u == CoordinateUnit.Percent ? v : g.Min + v * (g.Max - g.Min);
 
-    internal static Vector3 ToMeters(Vector3 v, CoordinateUnit u, LedGeometry g) =>
+    /// <summary>Percent (0..1 inside the bounding box) to meters; meters as given.</summary>
+    public static Vector3 ToMeters(Vector3 v, CoordinateUnit u, LedGeometry g) =>
         u == CoordinateUnit.Meters ? v : FromNormalized(v, CoordinateUnit.Meters, g);
 
     internal static float LengthToMeters(float length, CoordinateUnit u, LedGeometry g) =>

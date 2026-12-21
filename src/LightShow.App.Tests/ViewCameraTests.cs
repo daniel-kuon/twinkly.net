@@ -140,4 +140,21 @@ public sealed class ViewCameraTests
         Assert.Equal(Cam, Cam.Fit([]));
         Assert.True(float.IsFinite(Cam.Fit([Vector3.One]).Distance) && Cam.Fit([Vector3.One]).Distance > 0);
     }
+
+    [Fact]
+    public void FitFlat_looks_straight_at_the_wall_and_shows_all_of_it()
+    {
+        Vector3 min = new(-1, 0, 0.2f), max = new(3, 1, 0.2f);
+        foreach (var (w, h) in new[] { (800f, 600f), (200f, 600f) })
+        {
+            var camera = ViewCamera.FitFlat(min, max, w, h);
+            Assert.Equal((0f, 0f), (camera.Yaw, camera.Pitch));
+            var p = camera.Projection(w, h);
+            Assert.True(p.Project(min, out var a, out _));
+            Assert.True(p.Project(max, out var b, out _));
+            Assert.True(a.X >= 0 && b.X <= w && b.Y >= 0 && a.Y <= h, $"{a}..{b} in {w} x {h}");
+            Assert.True(a.X < b.X && a.Y > b.Y); // +X is right, +Y is up
+            Assert.True((b.X - a.X) / w > 0.75f || (a.Y - b.Y) / h > 0.75f);
+        }
+    }
 }

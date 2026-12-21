@@ -456,6 +456,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { Status = e.Message; }
         Verification.SetInstallation(_inst);
         OnPropertyChanged(nameof(IsTree));
+        OnPropertyChanged(nameof(IsFlat));
         Display(rows: true);
     }
 
@@ -609,6 +610,8 @@ public sealed partial class CorrectionViewModel : PageViewModel
 
     /// <summary>A tree: placing by camera needs the LED clicked from two sides (or <see cref="PlaceByDepthCommand"/>).</summary>
     public bool IsTree => _inst?.Mode == ScanMode.Tree3D;
+    /// <summary>The installation is a wall: the view shows it straight on.</summary>
+    public bool IsFlat => _inst?.Mode == ScanMode.Wall2D;
     /// <summary>The camera picture to click the selected LED in, while <see cref="IsPlacing"/>.</summary>
     [ObservableProperty] public partial GrayImage? CameraImage { get; private set; }
     /// <summary>The camera's place is known (<see cref="LocateCameraCommand"/>): a click in <see cref="CameraImage"/> places the selected LED.</summary>

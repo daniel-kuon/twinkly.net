@@ -87,7 +87,7 @@
         <p:GrayImageView Source="{Binding Preview}" />
       </Border>
       <c:PointCloudView Grid.Column="1" Positions="{Binding Positions}" Colors="{Binding Colors}" Frustums="{Binding Frustums}"
-                        Glow="False" Background="#101216" />
+                        Flat="{Binding !IsTree}" Glow="False" Background="#101216" />
     </Grid>
   </DockPanel>
 </UserControl>

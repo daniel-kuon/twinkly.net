@@ -256,6 +256,11 @@ What is left stays red: run it again from another camera position, or place it b
 Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
 tap selects, double tap re-frames.
 
+A **wall** installation (scanned as Wall) is shown flat on every screen with this view (Scan, Correct, Effects,
+Timeline): you look straight at the wall and a drag does not turn it. The view fits the whole wall when it is opened
+and when the window is resized; wheel zooms and right or middle drag pans as usual. Dragging the selected LED moves
+it on the wall.
+
 Status colors (the same as on the Scan screen): **green** measured, **orange** uncertain, **red** interpolated
 (not seen, placed between neighbours), **blue** corrected by hand.
 
@@ -397,6 +402,20 @@ Positions and sizes are shown in the unit chosen under **Settings**. Changing "S
 it where it is and only changes what is stored (a formula is not a number: it stays as written). Before an installation is scanned nothing can be converted and
 numbers are shown as stored.
 
+### Placing an effect on the view
+
+Effects with a place show it in the view as a ring with a label: the **Center** of Sphere Pulse, Ripples, Beat Burst
+and Sphere, and one ring per ball of Balls (**Ball 1**, **Ball 2**, …, in the ball's color). Select the layer, then
+drag a ring.
+
+- In the 3D view the ring moves in the screen plane, at its own depth; turn the view to move it in depth. A drag
+  that starts on a ring does not turn the view.
+- On a wall the ring moves on the wall (x and y). With a single ring, a click anywhere on the wall puts it there.
+- The x, y and z parameters follow as you drag. A plain number just changes. Keyframes: the key at the start of the
+  effect (0 s) is set, or added if there is none. On the Timeline it is the key at the playhead instead.
+- A coordinate that follows a formula or the music is not changed; the status line says so. The other coordinates
+  still move.
+
 ### Play and preview
 
 - **Real lights** and **3D view** choose where it plays (tick at least one). They and **Frames per second** apply
@@ -434,6 +453,11 @@ output; middle = lanes, below them the effect list and the 3D view; right = the 
 - **Snap to beats**: clip starts and ends go to the nearest beat. Without music nothing snaps.
 - Right panel: the **track** carries blend, priority, opacity, white light and masks for all its clips; the **clip** has start,
   length, fade in, fade out and the effect's parameters. Keyframe times count from the clip's start.
+- **Placing on the view**: the selected clip's center or balls show as rings in the view, where they are at the
+  playhead (see Effects, Placing an effect on the view). Drag a ring to move it. A keyframed coordinate gets a key
+  at the playhead (counted from the clip's start), or the key there is changed, so: move the playhead, drag, move
+  the playhead, drag, and the effect travels between those places. With the playhead before or after the clip the
+  clip's start or end is set. One drag is one **Undo** step.
 - **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
   layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
 - **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups. A text box that has the

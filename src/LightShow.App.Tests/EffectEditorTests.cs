@@ -1,3 +1,4 @@
+using LightShow.App.Controls;
 using System.Diagnostics;
 using System.Numerics;
 using LightShow.App.Pages;
@@ -829,5 +830,119 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(2, buttons.Count(b => b == "Remove ball"));
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(vm.SelectedLayer!.Layer.Content, EffectJson.Options)); // showing it stores nothing
         Assert.Equal(Easing.EaseOut, x.Keys[0].Easing);
+    }
+
+    // ---- Placing on the view ----
+
+    /// <summary>A whole drag in one step, as a click on the wall gives it.</summary>
+    private void Drag(Vector3 meters, int index = 0) => _vm.MoveHandleCommand.Execute(new HandleDrag(index, meters, true, true));
+
+    [Fact]
+    public void A_position_shows_as_a_handle_and_dragging_it_sets_x_y_and_z()
+    {
+        Add("solid");
+        Assert.Null(_vm.Handles); // nothing to place
+        var layer = Add("ripples"); // x 0.5, y 1, z 0.5 of the 2 x 4 x 1 m
+        var handle = Assert.Single(_vm.Handles!);
+        Assert.Equal((new Vector3(1, 4, 0.5f), "Center"), (handle.Position, handle.Label));
+        Assert.False(_vm.IsFlat);
+
+        Drag(new Vector3(0.5f, 1f, 0.25f));
+        Assert.Equal((0.25f, 0.25f, 0.25f), (Stored(layer, "x"), Stored(layer, "y"), Stored(layer, "z")));
+        Assert.Equal(new Vector3(0.5f, 1f, 0.25f), _vm.Handles![0].Position);
+        Assert.Equal(0.5, Param("x").Value); // the editor shows it, in meters
+
+        // The handle follows the parameter when that is edited, and the selection.
+        Param("y").Value = 2;
+        Assert.Equal(2f, _vm.Handles![0].Position.Y);
+        _vm.SelectedLayer = _vm.Layers[0];
+        Assert.Null(_vm.Handles);
+    }
+
+    [Theory]
+    [InlineData("spherePulse")]
+    [InlineData("beatBurst")]
+    [InlineData("sphere")]
+    public void Effects_with_a_center_have_a_handle(string effect)
+    {
+        var layer = Add(effect); // all start in the middle
+        Assert.Equal(new Vector3(1, 2, 0.5f), Assert.Single(_vm.Handles!).Position);
+        Drag(new Vector3(2, 4, 1));
+        Assert.Equal((1f, 1f, 1f), (Stored(layer, "x"), Stored(layer, "y"), Stored(layer, "z")));
+    }
+
+    [Fact]
+    public void A_position_that_follows_a_formula_or_the_music_is_not_dragged()
+    {
+        var layer = Add("ripples");
+        Param("x").Kind = ParamKind.Formula;
+        Param("x").Formula = "0.25 + 0.1 * t";
+        Param("z").Kind = ParamKind.Music;
+        var z = layer.Layer.Content.Params["z"];
+        Assert.Equal(0.5f, _vm.Handles![0].Position.X); // where the formula puts it at the start: a quarter of the 2 m
+
+        Drag(new Vector3(2, 2, 1));
+        Assert.Equal("This position follows a formula or the music; change it in the parameters.", _vm.Status);
+        Assert.Equal(new ExpressionParam("0.25 + 0.1 * t"), layer.Layer.Content.Params["x"]);
+        Assert.Equal(z, layer.Layer.Content.Params["z"]);
+        Assert.Equal(0.5f, Stored(layer, "y")); // what can be set is set
+    }
+
+    [Fact]
+    public void Dragging_a_keyframed_position_sets_the_key_at_the_start()
+    {
+        var layer = Add("spherePulse");
+        var x = Param("x");
+        x.Kind = ParamKind.Keyframes; // a key at 0
+        x.AddKeyCommand.Execute(null); // and one at 1 s
+        Drag(new Vector3(2, 2, 0.5f));
+        Assert.Equal([new Keyframe(0, 1f), new Keyframe(1, 0.5f)], ((KeyframeParam)layer.Layer.Content.Params["x"]).Keys);
+    }
+
+    [Fact]
+    public void Every_ball_has_a_handle_in_its_color_and_moves_alone()
+    {
+        var layer = Add("balls");
+        layer.AddBallCommand.Execute(null);
+        Assert.Equal(["Ball 1", "Ball 2"], _vm.Handles!.Select(h => h.Label));
+        Assert.Equal([Rgb.White, Red], _vm.Handles!.Select(h => h.Color));
+        var first = _vm.Handles![0].Position;
+
+        Drag(new Vector3(2, 4, 1), index: 1);
+        Assert.Equal((1f, 1f, 1f), (Stored(layer, "2.x"), Stored(layer, "2.y"), Stored(layer, "2.z")));
+        Assert.Equal([first, new Vector3(2, 4, 1)], _vm.Handles!.Select(h => h.Position));
+
+        // Saved in meters, a ball is stored where it is dropped.
+        layer.StoredUnit = CoordinateUnit.Meters;
+        Drag(new Vector3(0.5f, 1f, 0.25f), index: 1);
+        Assert.Equal((0.5f, 1f, 0.25f), (Stored(layer, "2.x"), Stored(layer, "2.y"), Stored(layer, "2.z")));
+        Assert.Equal([first, new Vector3(0.5f, 1f, 0.25f)], _vm.Handles!.Select(h => h.Position));
+
+        layer.Balls[1].Red = 0;
+        layer.Balls[1].Blue = 1;
+        Assert.Equal(Blue, _vm.Handles![1].Color);
+        layer.RemoveBallCommand.Execute(null);
+        Assert.Single(_vm.Handles!);
+    }
+
+    [Fact]
+    public void A_wall_is_shown_flat_and_a_drag_on_it_leaves_z_alone()
+    {
+        var wall = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Curtain", Leds, ColorFormat.Rgb)]);
+        (wall.Name, wall.Mode) = ("Wall", ScanMode.Wall2D);
+        for (int i = 0; i < Leds; i++) wall.Leds[i].Position = new Vector3(i % 4, i / 4 * 2, 0); // 3 m wide, 2 m high
+        _ws.SaveInstallation("wall", wall);
+        _vm.RefreshCommand.Execute(null);
+        _vm.Selected = _vm.Installations.First(i => i.Id == "wall");
+        Assert.True(_vm.IsFlat);
+
+        var layer = Add("ripples");
+        Assert.Equal(new Vector3(1.5f, 2, 0), _vm.Handles![0].Position);
+        Drag(new Vector3(0.75f, 0.5f, 0));
+        Assert.Equal((0.25f, 0.25f, 0.5f), (Stored(layer, "x"), Stored(layer, "y"), Stored(layer, "z")));
+        Assert.Equal(new Vector3(0.75f, 0.5f, 0), _vm.Handles![0].Position);
+
+        _vm.Selected = _vm.Installations.First(i => i.Id == "a");
+        Assert.False(_vm.IsFlat);
     }
 }

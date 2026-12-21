@@ -161,4 +161,180 @@ public sealed class PointCloudViewTests(ITestOutputHelper output)
         Assert.True(view.Camera.Distance < before.Distance);
         Assert.Equal(-1, view.SelectedIndex);
     }
+
+    // ---- A wall, shown flat ----
+
+    /// <summary>A wall 2 m wide and 1 m high, at z = 0.</summary>
+    private static Vector3[] Wall() =>
+        [.. from x in Enumerable.Range(0, 21) from y in Enumerable.Range(0, 11) select new Vector3(x * 0.1f, y * 0.1f, 0f)];
+
+    private static Point ScreenOf(PointCloudView view, Window window, Vector3 world)
+    {
+        Assert.True(view.Camera.Projection((float)view.Bounds.Width, (float)view.Bounds.Height).Project(world, out var s, out _));
+        return view.TranslatePoint(new Point(s.X, s.Y), window)!.Value;
+    }
+
+    /// <summary>Every point is inside the view, and the view is not zoomed out further than a small margin needs.</summary>
+    private static void AssertFramed(PointCloudView view)
+    {
+        float w = (float)view.Bounds.Width, h = (float)view.Bounds.Height;
+        var projection = view.Camera.Projection(w, h);
+        Vector2 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (var p in view.Positions!)
+        {
+            Assert.True(projection.Project(p, out var s, out _));
+            (min, max) = (Vector2.Min(min, s), Vector2.Max(max, s));
+        }
+        Assert.True(min.X >= 0 && min.Y >= 0 && max.X <= w && max.Y <= h, $"{min}..{max} is not inside {w} x {h}");
+        Assert.True((max.X - min.X) / w > 0.75f || (max.Y - min.Y) / h > 0.75f, $"{min}..{max} is small in {w} x {h}");
+    }
+
+    private static List<HandleDrag> Drags(PointCloudView view)
+    {
+        var drags = new List<HandleDrag>();
+        view.HandleDragCommand = new CommunityToolkit.Mvvm.Input.RelayCommand<HandleDrag>(drags.Add);
+        return drags;
+    }
+
+    [AvaloniaFact]
+    public void Flat_view_looks_straight_at_the_wall_frames_it_and_does_not_orbit()
+    {
+        var (window, view) = Show(new PointCloudView { Flat = true, Positions = Wall() });
+        Assert.Equal((0f, 0f), (view.Camera.Yaw, view.Camera.Pitch));
+        AssertFramed(view);
+
+        var before = view.Camera;
+        window.MouseDown(new Point(400, 300), MouseButton.Left);
+        window.MouseMove(new Point(460, 300));
+        window.MouseMove(new Point(520, 330));
+        window.MouseUp(new Point(520, 330), MouseButton.Left);
+        Assert.Equal(before, view.Camera);
+
+        // Zoom and pan stay.
+        window.MouseWheel(new Point(400, 300), new Avalonia.Vector(0, 1));
+        Assert.True(view.Camera.Distance < before.Distance);
+        window.MouseDown(new Point(400, 300), MouseButton.Right);
+        window.MouseMove(new Point(450, 320));
+        window.MouseUp(new Point(450, 320), MouseButton.Right);
+        Assert.NotEqual(before.Target, view.Camera.Target);
+        Assert.Equal((0f, 0f), (view.Camera.Yaw, view.Camera.Pitch));
+
+        // Another wall is framed again, and so is the same one in a view of another shape.
+        view.Positions = [.. Wall().Select(p => p * 3f)];
+        AssertFramed(view);
+        (view.Width, view.Height) = (250, 500);
+        window.UpdateLayout();
+        Assert.Equal(250, view.Bounds.Width);
+        AssertFramed(view);
+    }
+
+    [AvaloniaFact]
+    public void Leaving_flat_gives_the_orbit_back()
+    {
+        var (window, view) = Show(new PointCloudView { Flat = true, Positions = Tree(200) });
+        view.Flat = false;
+        Assert.NotEqual(0f, view.Camera.Yaw);
+        var before = view.Camera;
+        window.MouseDown(new Point(400, 300), MouseButton.Left);
+        window.MouseMove(new Point(460, 300));
+        window.MouseUp(new Point(460, 300), MouseButton.Left);
+        Assert.NotEqual(before.Yaw, view.Camera.Yaw);
+    }
+
+    [AvaloniaFact]
+    public void Dragging_a_handle_on_the_flat_view_moves_it_on_the_wall()
+    {
+        var (window, view) = Show(new PointCloudView
+        {
+            Flat = true, Positions = Wall(), Handles = [new ViewHandle(new Vector3(0.5f, 0.5f, 0f), "Center", Rgb.White)],
+        });
+        var drags = Drags(view);
+        var camera = view.Camera;
+        var start = ScreenOf(view, window, new Vector3(0.5f, 0.5f, 0f)) + new Avalonia.Vector(3, 2); // not exactly on its middle
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start + new Avalonia.Vector(100, 0));
+        window.MouseMove(start + new Avalonia.Vector(200, -100));
+        window.MouseUp(start + new Avalonia.Vector(200, -100), MouseButton.Left);
+
+        Assert.Equal(camera, view.Camera);
+        Assert.Equal(3, drags.Count); // two moves and the end
+        Assert.Equal((true, false), (drags[0].Start, drags[0].End));
+        Assert.Equal((false, false), (drags[1].Start, drags[1].End));
+        Assert.Equal((false, true), (drags[2].Start, drags[2].End));
+        Assert.All(drags, d => Assert.Equal((0, 0f), (d.Index, d.Position.Z)));
+        float metersPerPixel = camera.Distance / camera.Projection(800, 600).FocalLength;
+        Assert.Equal(0.5f + 100 * metersPerPixel, drags[0].Position.X, 3);
+        Assert.Equal(0.5f, drags[0].Position.Y, 3);
+        Assert.Equal(0.5f + 200 * metersPerPixel, drags[2].Position.X, 3);
+        Assert.Equal(0.5f + 100 * metersPerPixel, drags[2].Position.Y, 3); // up on the screen is up on the wall
+
+        // A click beside the only handle puts it there.
+        drags.Clear();
+        var at = ScreenOf(view, window, new Vector3(1.5f, 0.2f, 0f));
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        var click = Assert.Single(drags);
+        Assert.Equal((0, true, true), (click.Index, click.Start, click.End));
+        Assert.Equal(1.5f, click.Position.X, 2);
+        Assert.Equal(0.2f, click.Position.Y, 2);
+        Assert.Equal(0f, click.Position.Z);
+
+        // With two handles a click cannot know which one is meant.
+        view.Handles = [.. view.Handles!, new ViewHandle(new Vector3(1f, 0.8f, 0f), "Ball 2", new Rgb(1, 0, 0))];
+        drags.Clear();
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Assert.Empty(drags);
+        // The second one is dragged by its own index.
+        var second = ScreenOf(view, window, new Vector3(1f, 0.8f, 0f));
+        window.MouseDown(second, MouseButton.Left);
+        window.MouseMove(second + new Avalonia.Vector(30, 0));
+        window.MouseUp(second + new Avalonia.Vector(30, 0), MouseButton.Left);
+        Assert.All(drags, d => Assert.Equal(1, d.Index));
+        Assert.Equal(2, drags.Count);
+    }
+
+    [AvaloniaFact]
+    public void Dragging_a_handle_in_3D_moves_it_in_the_screen_plane_and_does_not_orbit()
+    {
+        var handle = new Vector3(0.2f, 1.5f, 0.1f);
+        var (window, view) = Show(new PointCloudView { Positions = Tree(200), Handles = [new ViewHandle(handle, "Ball 1", new Rgb(1, 0, 0))] });
+        var drags = Drags(view);
+        var camera = view.Camera;
+        var start = ScreenOf(view, window, handle);
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start + new Avalonia.Vector(80, 40));
+        window.MouseUp(start + new Avalonia.Vector(80, 40), MouseButton.Left);
+
+        Assert.Equal(camera, view.Camera);
+        Assert.Equal(-1, view.SelectedIndex);
+        Assert.Equal(2, drags.Count);
+        var projection = camera.Projection(800, 600);
+        Assert.True(projection.Project(handle, out _, out float depth));
+        Assert.True(projection.Project(drags[^1].Position, out var screen, out float newDepth));
+        var end = view.TranslatePoint(new Point(screen.X, screen.Y), window)!.Value;
+        Assert.Equal(start.X + 80, end.X, 1);
+        Assert.Equal(start.Y + 40, end.Y, 1);
+        Assert.Equal(depth, newDepth, 3);
+
+        // A click on empty space selects as before: in 3D it does not move the handle.
+        drags.Clear();
+        var led = ScreenOf(view, window, 150);
+        window.MouseDown(led, MouseButton.Left);
+        window.MouseUp(led, MouseButton.Left);
+        Assert.Empty(drags);
+        Assert.Equal(150, view.SelectedIndex);
+    }
+
+    [AvaloniaFact]
+    public void Handles_are_drawn()
+    {
+        var (_, view) = Show(new PointCloudView
+        {
+            Flat = true, Positions = Wall(),
+            Handles = [new ViewHandle(new Vector3(0.5f, 0.5f, 0f), "Center", Rgb.White), new ViewHandle(new Vector3(float.NaN, 0, 0), "Ball 2", default)],
+        });
+        view.InvalidateVisual();
+        RenderFrame(); // must not throw, also for a handle that is nowhere
+    }
 }

@@ -49,6 +49,17 @@ public readonly record struct ViewCamera(Vector3 Target, float Yaw, float Pitch,
         return this with { Target = (min + max) / 2f, Distance = Math.Clamp(radius / MathF.Sin(FieldOfView / 2f) * 1.4f, MinDistance, MaxDistance) };
     }
 
+    /// <summary>Looking straight at the XY plane from +Z (a wall, +Y up), as close as still shows the whole box in a
+    /// viewport of that pixel size, with a small margin.</summary>
+    public static ViewCamera FitFlat(Vector3 min, Vector3 max, float width, float height)
+    {
+        float halfWidth = MathF.Max((max.X - min.X) / 2f, 0.05f), halfHeight = MathF.Max((max.Y - min.Y) / 2f, 0.05f);
+        float aspect = width > 0f && height > 0f ? width / height : 1f;
+        // 1.15: the margin. Half the depth is added so the nearest points fit too.
+        float distance = MathF.Max(halfHeight, halfWidth / aspect) / MathF.Tan(FieldOfView / 2f) * 1.15f + (max.Z - min.Z) / 2f;
+        return new ViewCamera((min + max) / 2f, 0f, 0f, Math.Clamp(distance, MinDistance, MaxDistance));
+    }
+
     /// <summary>The camera's basis for a viewport of the given pixel size; build once per frame, then project every point with it.</summary>
     public ViewProjection Projection(float width, float height)
     {
