@@ -343,7 +343,7 @@ and masks. The open show is shared with the Timeline screen.
   of the brightest color channel, so a full red or blue becomes a full white.
 - **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them.
 - Each parameter is one of:
-  - **Constant**: slider and number box (the box takes values outside the slider's range).
+  - **Constant**: slider and number box (the box takes values outside the slider's range; the slider then grows to reach them).
   - **Keyframes**: "at N s: value" entries, **Add key**. Each key also says how the value gets from it to the next
     key: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or
     **Ease in-out**. The choice on the last key does nothing.

@@ -221,7 +221,13 @@
             </ItemsControl>
             <DockPanel IsVisible="{Binding !!ExposableParams.Count}">
               <Button DockPanel.Dock="Right" Content="Make adjustable" Command="{Binding ExposeCommand}" Margin="6,0,0,0" />
-              <ComboBox ItemsSource="{Binding ExposableParams}" SelectedItem="{Binding SelectedExposable}" HorizontalAlignment="Stretch" />
+              <ComboBox ItemsSource="{Binding ExposableParams}" SelectedItem="{Binding SelectedExposable}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding Converter={x:Static p:BallViewModel.ParamLabelConverter}}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
             </DockPanel>
           </StackPanel>
 

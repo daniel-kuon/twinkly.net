@@ -243,7 +243,7 @@ public sealed partial class TimelineViewModel : PageViewModel
                 if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask, t.WhiteLight) = (p.Blend, p.Opacity, p.Priority, p.Mask, p.WhiteLight);
             }));
             Changed?.Invoke();
-        });
+        }) { ParamsChanged = ListExposable };
         Watch(output);
         settings.PropertyChanged += (_, e) =>
         {
@@ -1138,8 +1138,9 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (EditingGroup is not { } group || SelectedClip is not { } clip || SelectedExposable is not { } param) return;
         if (group.Exposed.Exists(e => e.ClipId == clip.Clip.Id && e.ParamName == param)) return;
-        string name = $"{clip.Title} {param}";
-        for (int n = 2; group.Exposed.Exists(e => e.Name == name); n++) name = $"{clip.Title} {param} {n}";
+        string label = BallViewModel.ParamLabel(param);
+        string name = $"{clip.Title} {label}";
+        for (int n = 2; group.Exposed.Exists(e => e.Name == name); n++) name = $"{clip.Title} {label} {n}";
         var exposed = new ExposedParam(name, clip.Clip.Id, param);
         Edit(() => group.Exposed.Add(exposed));
         Exposed.Add(exposed);
@@ -1192,8 +1193,18 @@ public sealed partial class TimelineViewModel : PageViewModel
         UnknownOverrides = unknown.Count == 0 ? null
             : $"This copy has values for {string.Join(", ", unknown.Select(n => $"'{n}'"))}, which the group does not expose: they do nothing.";
 
-        ExposableParams = EditingGroup != null && clip != null ? [.. clip.Content.Params.Keys.Order()] : [];
-        SelectedExposable = ExposableParams.FirstOrDefault();
+        ListExposable();
+    }
+
+    /// <summary>The selected clip's parameters, a ball's after the others and in the order of the balls.</summary>
+    private void ListExposable()
+    {
+        var clip = SelectedClip?.Clip;
+        string? selected = SelectedExposable;
+        ExposableParams = EditingGroup != null && clip != null
+            ? [.. clip.Content.Params.Keys.OrderBy(k => k.IndexOf('.') is > 0 and var dot && int.TryParse(k.AsSpan(0, dot), out int ball) ? ball : 0).ThenBy(k => k)]
+            : [];
+        SelectedExposable = selected != null && ExposableParams.Contains(selected) ? selected : ExposableParams.FirstOrDefault();
     }
 
     // ----- undo -----

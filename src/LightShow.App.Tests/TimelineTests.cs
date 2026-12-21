@@ -934,6 +934,31 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public void The_parameters_to_expose_follow_the_balls_and_are_named_by_ball()
+    {
+        _vm.SelectedEffect = _vm.Effects.First(e => e.TypeName == "balls");
+        _vm.AddClipCommand.Execute(null);
+        _vm.GroupSelectionCommand.Execute(null);
+        EditGroupClip(() =>
+        {
+            Assert.Equal(Balls.ParamNames.Order().Select(n => "1." + n), _vm.ExposableParams);
+            _vm.SelectedExposable = "1.radius";
+            for (int k = 2; k <= 10; k++) _vm.Editor!.AddBallCommand.Execute(null);
+            Assert.Equal(70, _vm.ExposableParams.Count);
+            Assert.Equal(("1.radius", "2.brightness", "10.z"), (_vm.SelectedExposable, _vm.ExposableParams[7], _vm.ExposableParams[^1])); // by ball, 10 after 9
+            Assert.Equal(("Ball 10 z", "speed", "1.5"), (BallViewModel.ParamLabel("10.z"), BallViewModel.ParamLabel("speed"), BallViewModel.ParamLabel("1.5")));
+
+            _vm.SelectedExposable = "10.z";
+            _vm.ExposeCommand.Execute(null);
+            Assert.EndsWith(" Ball 10 z", _vm.Exposed.Single().Name);
+            Assert.Equal("10.z", _vm.Exposed.Single().ParamName);
+            _vm.Editor!.RemoveBallCommand.Execute(null);
+            Assert.Equal(63, _vm.ExposableParams.Count);
+            Assert.Equal("1.brightness", _vm.SelectedExposable); // the one that was chosen is gone
+        });
+    }
+
+    [Fact]
     public async Task A_track_shown_as_white_light_loses_its_colors_and_undo_brings_them_back()
     {
         Solid(0);

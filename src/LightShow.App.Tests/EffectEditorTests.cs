@@ -384,6 +384,110 @@ public sealed class EffectEditorTests : IDisposable
     }
 
     [Fact]
+    public void A_loaded_formula_starts_a_constant_or_keys_from_what_it_gives_at_the_start()
+    {
+        var layer = Add("ripples");
+        var p = layer.Layer.Content.Params;
+        ParamViewModel Load(string name, string formula)
+        {
+            p[name] = new ExpressionParam(formula);
+            var ctx = new EditorContext(_settings, a => a()) { Geometry = LedGeometry.From(_ws.LoadInstallation("a")) };
+            return new LayerViewModel(layer.Layer, ctx).Params.First(x => x.Name == name);
+        }
+
+        var x = Load("x", "0.75 + 0.1 * sin(t) + bass"); // 0.75 of 2 m at the start, in silence
+        Assert.Equal((1.5, 0.0, 2.0), (x.Value, x.Min, x.Max));
+        x.Kind = ParamKind.Constant;
+        Assert.Equal(new ConstantParam(0.75f), p["x"]);
+
+        x = Load("x", "3 + t"); // outside the installation: the slider reaches it
+        Assert.Equal((6.0, 6.0), (x.Value, x.Max));
+        x.Kind = ParamKind.Keyframes;
+        Assert.Equal([new Keyframe(0, 3f)], ((KeyframeParam)p["x"]).Keys);
+
+        // Broken, or no number: what a new effect has there (ripples start at the top).
+        foreach (string broken in new[] { "1 +", "1 / 0" })
+        {
+            var y = Load("y", broken);
+            Assert.Equal(4.0, y.Value);
+            y.Kind = ParamKind.Constant;
+            Assert.Equal(new ConstantParam(1f), p["y"]);
+        }
+
+        var balls = Add("balls");
+        balls.AddBallCommand.Execute(null);
+        balls.Layer.Content.Params["2.radius"] = new ExpressionParam("oops(");
+        var radius = new LayerViewModel(balls.Layer, new EditorContext(_settings, a => a())).Balls[1].Params.First(b => b.Label == "radius");
+        radius.Kind = ParamKind.Constant;
+        Assert.Equal(new ConstantParam(0.2f), balls.Layer.Content.Params["2.radius"]);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void A_value_from_outside_the_sliders_range_is_kept_exactly_once_the_slider_shows_it()
+    {
+        var layer = Add("ripples");
+        var x = Param("x");
+        var window = new Avalonia.Controls.Window { Width = 400, Height = 300, Content = new ParamEditorView { DataContext = x } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var slider = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<Avalonia.Controls.Slider>());
+        Assert.Equal((0.0, 2.0, 1.0), (slider.Minimum, slider.Maximum, slider.Value));
+
+        Assert.True(x.SetAt(0, 1.7f)); // 3.4 m, beyond the 2 m
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(1.7f, Stored(layer, "x"));
+        Assert.Equal((3.4, 3.4, 3.4, 3.4), (x.Value, x.Max, slider.Maximum, slider.Value));
+
+        Assert.True(x.SetAt(0, -0.123456789f)); // and not rounded as it is shown
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(-0.123456789f, Stored(layer, "x"));
+        Assert.Equal((x.Value, x.Value), (x.Min, slider.Value));
+        Assert.True(x.SetAt(5, -0.123456789f)); // the same again
+        Assert.Equal(-0.123456789f, Stored(layer, "x"));
+
+        x.Value = 9; // typed into the box
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal((9.0, 4.5f), (x.Value, Stored(layer, "x")));
+        window.Close();
+    }
+
+    [Fact]
+    public void SetAt_puts_keys_in_time_order_whatever_order_they_were_typed_in()
+    {
+        var layer = Add("ripples");
+        var x = Param("x");
+        x.Kind = ParamKind.Keyframes; // at 0
+        x.AddKeyCommand.Execute(null); // at 1
+        x.AddKeyCommand.Execute(null); // at 2
+        x.Keys[1].Time = 5;
+        x.Keys[1].Easing = Easing.Hold;
+        Assert.Equal([0.0, 5.0, 2.0], x.Keys.Select(k => k.Time));
+
+        Assert.True(x.SetAt(3, 1f));
+        Assert.Equal([0.0, 2.0, 3.0, 5.0], x.Keys.Select(k => k.Time));
+        Assert.Equal([new Keyframe(0, 0.5f), new Keyframe(2, 0.5f), new Keyframe(3, 1f), new Keyframe(5, 0.5f, Easing.Hold)], ((KeyframeParam)layer.Layer.Content.Params["x"]).Keys);
+        Assert.True(x.SetAt(5, 0f)); // an existing key: nothing moves
+        Assert.Equal([0.0, 2.0, 3.0, 5.0], x.Keys.Select(k => k.Time));
+        Assert.Equal(0.0, x.Keys[3].Value);
+    }
+
+    [Fact]
+    public void Changing_the_unit_of_many_balls_is_one_change_to_the_show()
+    {
+        var content = new Balls();
+        for (int k = 2; k <= 5; k++) content.AddBall(Blue);
+        int edits = 0;
+        var ctx = new EditorContext(_settings, a => { edits++; a(); }) { Geometry = LedGeometry.From(_ws.LoadInstallation("a")) };
+        var layer = new LayerViewModel(new Layer { Content = content }, ctx);
+        Assert.Equal(0, edits);
+
+        layer.StoredUnit = CoordinateUnit.Meters;
+        Assert.Equal(1, edits);
+        Assert.Equal(CoordinateUnit.Meters, content.Unit);
+        Assert.Equal((new ConstantParam(2f), new ConstantParam(0.8f)), (content.Params["3.y"], content.Params["5.radius"])); // half of the 4 m height, a fifth of the longest side
+    }
+
+    [Fact]
     public void A_key_carries_how_the_value_gets_to_the_next_one()
     {
         Assert.Equal(["Hard cut", "Linear", "Ease in", "Ease out", "Ease in-out"], KeyframeViewModel.Easings.Select(KeyframeViewModel.Label));
