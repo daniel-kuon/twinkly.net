@@ -1,0 +1,1108 @@
+using System.Collections.ObjectModel;
+using System.Numerics;
+using System.Security.Cryptography;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Platform;
+using LightShow.App.ViewModels;
+using LightShow.Core;
+using LightShow.Effects;
+
+namespace LightShow.App.Pages;
+
+/// <summary>The clock a timeline follows while no music plays: runs, pauses and jumps like a player.</summary>
+public sealed class TimelineClock(TimeProvider time) : IPlaybackClock
+{
+    private readonly Lock _gate = new();
+    private long _started;
+    private double _origin;
+    private bool _running;
+
+    public double PositionSeconds
+    {
+        get { lock (_gate) return _running ? _origin + time.GetElapsedTime(_started).TotalSeconds : _origin; }
+    }
+
+    public void Play()
+    {
+        lock (_gate)
+        {
+            if (_running) return;
+            _started = time.GetTimestamp();
+            _running = true;
+        }
+    }
+
+    public void Pause()
+    {
+        lock (_gate)
+        {
+            _origin = PositionSeconds;
+            _running = false;
+        }
+    }
+
+    public void Seek(double seconds)
+    {
+        lock (_gate)
+        {
+            _origin = seconds;
+            _started = time.GetTimestamp();
+        }
+    }
+}
+
+public sealed partial class TrackViewModel(Track track, Action<Action> edit) : ObservableObject
+{
+    public Track Track => track;
+    [ObservableProperty] public partial string Name { get; set; } = track.Name;
+    partial void OnNameChanged(string value) => edit(() => track.Name = value ?? "");
+}
+
+public sealed partial class GroupViewModel(GroupDefinition definition, Action<Action> edit) : ObservableObject
+{
+    public GroupDefinition Definition => definition;
+    [ObservableProperty] public partial string Name { get; set; } = definition.Name;
+    partial void OnNameChanged(string value) => edit(() => definition.Name = value ?? "");
+}
+
+/// <summary>One clip as the timeline shows it. Setting a number changes the clip at once.</summary>
+public sealed partial class ClipViewModel : ObservableObject
+{
+    private readonly Action<ClipViewModel> _store;
+    private bool _quiet;
+
+    public ClipViewModel(Clip clip, int trackIndex, string title, Action<ClipViewModel> store)
+    {
+        (Clip, _store) = (clip, store);
+        Load(trackIndex, title);
+    }
+
+    /// <summary>Reads the numbers again from the clip, e.g. after it went into a group.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(Title))]
+    internal void Load(int trackIndex, string title)
+    {
+        _quiet = true;
+        (TrackIndex, Title) = (trackIndex, title);
+        (Start, Duration, FadeIn, FadeOut) = (Clip.Start, Clip.Duration, Clip.FadeIn, Clip.FadeOut);
+        _quiet = false;
+    }
+
+    public Clip Clip { get; }
+    public string Title { get; private set; }
+    public bool IsGroupCopy => Clip.Content is GroupInstanceEffect;
+    /// <summary>Which track (row) the clip is on.</summary>
+    public int TrackIndex { get; internal set; }
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+    /// <summary>Seconds from the start of the timeline.</summary>
+    [ObservableProperty] public partial double Start { get; set; }
+    [ObservableProperty] public partial double Duration { get; set; }
+    [ObservableProperty] public partial double FadeIn { get; set; }
+    [ObservableProperty] public partial double FadeOut { get; set; }
+    public double End => Start + Duration;
+
+    partial void OnStartChanged(double value) => Store();
+    partial void OnDurationChanged(double value) => Store();
+    partial void OnFadeInChanged(double value) => Store();
+    partial void OnFadeOutChanged(double value) => Store();
+
+    /// <summary>Start and length in one step, so no frame sees one without the other.</summary>
+    public void Place(double start, double duration)
+    {
+        _quiet = true;
+        (Start, Duration) = (start, duration);
+        _quiet = false;
+        Store();
+    }
+
+    private void Store()
+    {
+        if (!_quiet) _store(this);
+    }
+}
+
+/// <summary>One adjustable parameter of a group, on one copy: ticked, the copy has its own value (constant, keyframes
+/// or music) in place of the group's.</summary>
+public sealed partial class OverrideViewModel : ObservableObject
+{
+    private readonly GroupInstanceEffect _copy;
+    private readonly Func<ParamValue> _groupValue;
+    private readonly Action<Action> _edit;
+    private readonly bool _loading = true;
+
+    public OverrideViewModel(ExposedParam exposed, GroupInstanceEffect copy, GroupDefinition definition, Action<Action> edit)
+    {
+        (Name, _copy, _edit) = (exposed.Name, copy, edit);
+        _groupValue = () => definition.Content.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == exposed.ClipId)
+            ?.Content.Params.GetValueOrDefault(exposed.ParamName) ?? new ConstantParam(0);
+        if (copy.Overrides.TryGetValue(Name, out var value))
+        {
+            IsOverridden = true;
+            Param = Editor(value);
+        }
+        _loading = false;
+    }
+
+    public string Name { get; }
+    [ObservableProperty] public partial bool IsOverridden { get; set; }
+    /// <summary>The copy's own value; null while it plays the group's.</summary>
+    [ObservableProperty] public partial ParamViewModel? Param { get; private set; }
+
+    partial void OnIsOverriddenChanged(bool value)
+    {
+        if (_loading) return;
+        if (value)
+        {
+            var start = _groupValue(); // begin with what the group has now
+            _edit(() => _copy.Overrides[Name] = start);
+            Param = Editor(start);
+        }
+        else
+        {
+            _edit(() => _copy.Overrides.Remove(Name));
+            Param = null;
+        }
+    }
+
+    // ponytail: numbers are shown as stored; a sphere's coordinates on a copy are not converted to the display unit.
+    private ParamViewModel Editor(ParamValue value) => new(Name, value, v => _edit(() => _copy.Overrides[Name] = v));
+}
+
+/// <summary>The timeline editor: tracks and clips of a show's timeline against its music (waveform, beats, snapping),
+/// and the show's groups — made from selected clips, edited in this same editor as a small timeline of their own, and
+/// placed as copies that all follow the group, each with its own values for the parameters the group exposes.
+/// Plays on an installation's real lights and/or in the 3D view through the <see cref="OutputEngine"/>, in step with
+/// the music if the timeline has one and by a clock of its own otherwise. No error leaves this class; they end up
+/// in <see cref="Status"/>.</summary>
+// ponytail: this screen and the Effects screen each hold their own copy of a show: save here, open there. Give both
+// one shared current show when that gets in the way.
+public sealed partial class TimelineViewModel : PageViewModel
+{
+    public const double MinClipSeconds = 0.05;
+    private static readonly Dictionary<Type, string> EffectNames = EffectRegistry.All.ToDictionary(i => i.Create().GetType(), i => i.DisplayName);
+
+    /// <summary>Stands in for a clip's effect while a track without a selected clip is edited.</summary>
+    private sealed class TrackSettings : Effect
+    {
+        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) { }
+    }
+
+    private sealed class EngineClock(TimelineViewModel owner) : IPlaybackClock
+    {
+        public double PositionSeconds => owner.EngineTime;
+    }
+
+    private readonly Workspace _workspace;
+    private readonly AppSettings _settings;
+    private readonly OutputEngine _output;
+    private readonly MusicViewModel? _music;
+    private readonly IAudioPlayer? _player;
+    private readonly IFilePicker? _picker;
+    private readonly TimeProvider? _time;
+    private readonly Action<Action>? _post;
+    private readonly EditorContext _ctx;
+    private readonly TimelineClock _clock;
+    private readonly EngineClock _engineClock;
+    private OutputEngine? _view;   // plays for the 3D view only, on virtual devices
+    private OutputEngine _active;  // the engine this screen played on last
+    private Show _show = new();
+    private Layer? _proxy;         // what Editor edits: the selected clip's effect with its track's blending and masks
+    private Track? _proxyTrack;
+    private GroupInstanceEffect? _copy;
+    private DispatcherTimer? _timer;
+    private bool _connecting, _selecting, _loadingCopy;
+    private Task _stopping = Task.CompletedTask;
+
+    /// <param name="music">Reads and analyses music files (and loads them into <paramref name="player"/>); without it
+    /// timelines play without sound.</param>
+    /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for the 3D view and the
+    /// playhead; tests pass their own.</param>
+    public TimelineViewModel(Workspace workspace, AppSettings settings, OutputEngine output, MusicViewModel? music = null,
+        IAudioPlayer? player = null, IFilePicker? picker = null, TimeProvider? time = null, Action<Action>? post = null) : base("Timeline")
+    {
+        (_workspace, _settings, _output, _music, _player, _picker, _time, _post) = (workspace, settings, output, music, player, picker, time, post);
+        _active = output;
+        _clock = new TimelineClock(time ?? TimeProvider.System);
+        _engineClock = new EngineClock(this);
+        _ctx = new EditorContext(settings, change =>
+        {
+            Edit(() =>
+            {
+                change();
+                if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask) = (p.Blend, p.Opacity, p.Priority, p.Mask);
+            });
+            Changed?.Invoke();
+        });
+        Watch(output);
+        settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(AppSettings.DisplayUnit)) return;
+            OnPropertyChanged(nameof(DisplayUnit));
+            BuildEditor();
+        };
+        SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
+        SetShow(new Show(), "Show 1");
+        Refresh();
+    }
+
+    /// <summary>Something that is drawn changed (clips, tracks, selection): the lanes paint again.</summary>
+    public event Action? Changed;
+
+    public ObservableCollection<InstallationChoice> Installations { get; } = [];
+    [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
+    public ObservableCollection<string> ShowNames { get; } = [];
+    [ObservableProperty] public partial string? SelectedShowName { get; set; }
+    /// <summary>The name the show is saved under.</summary>
+    [ObservableProperty] public partial string ShowName { get; set; } = "";
+    /// <summary>What the show refers to that is not there (groups, adjustable parameters); null if all is.</summary>
+    [ObservableProperty] public partial string? Notice { get; private set; }
+    [ObservableProperty] public partial string Status { get; private set; } = "Add clips, then press Play.";
+
+    public ObservableCollection<Timeline> Timelines { get; } = [];
+    [ObservableProperty] public partial Timeline? SelectedTimeline { get; set; }
+    /// <summary>The group whose content is being edited in place of the timeline; null while the timeline is.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEditingGroup), nameof(EditingTitle), nameof(Music))]
+    public partial GroupDefinition? EditingGroup { get; private set; }
+    public bool IsEditingGroup => EditingGroup != null;
+    public string EditingTitle => EditingGroup is { } g ? $"Editing group '{g.Name}': every copy follows." : "";
+    /// <summary>What the lanes show and Play plays: the selected timeline, or the content of <see cref="EditingGroup"/>.</summary>
+    public Timeline? Current => EditingGroup?.Content ?? SelectedTimeline;
+
+    /// <summary>Seconds; of the group while one is edited. Grows by itself when a clip is put beyond the end.</summary>
+    public double Length
+    {
+        get => EditingGroup?.Length ?? SelectedTimeline?.Length ?? 0;
+        set
+        {
+            if (Current is not { } current || !double.IsFinite(value)) return;
+            double length = Math.Max(value, 0.1);
+            Edit(() =>
+            {
+                current.Length = length;
+                if (EditingGroup is { } group) group.Length = length;
+            });
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TimeText));
+            Changed?.Invoke();
+        }
+    }
+
+    public ObservableCollection<TrackViewModel> Tracks { get; } = [];
+    [ObservableProperty] public partial TrackViewModel? SelectedTrack { get; set; }
+    public ObservableCollection<ClipViewModel> Clips { get; } = [];
+    /// <summary>The clip whose numbers and effect are shown; several may be selected (<see cref="ClipViewModel.IsSelected"/>).</summary>
+    [ObservableProperty] public partial ClipViewModel? SelectedClip { get; private set; }
+    /// <summary>The selected clip's effect (parameters with their keyframes) and its track's blending and masks.</summary>
+    [ObservableProperty] public partial LayerViewModel? Editor { get; private set; }
+
+    /// <summary>The effect <see cref="AddClipCommand"/> places.</summary>
+    public IReadOnlyList<EffectInfo> Effects => EffectRegistry.All;
+    [ObservableProperty] public partial EffectInfo SelectedEffect { get; set; }
+
+    /// <summary>Clip starts and ends go to the nearest beat of the music (or the very start). Without music nothing snaps.</summary>
+    [ObservableProperty] public partial bool SnapToBeats { get; set; } = true;
+    /// <summary>Pixels per second in the lanes.</summary>
+    [ObservableProperty] public partial double Zoom { get; set; } = 60;
+    /// <summary>The timeline's music; null without music and while a group is edited.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Music))] public partial MusicAnalysis? Analysis { get; private set; }
+    /// <summary>The music whose waveform and beats belong to what the lanes show; a group has none.</summary>
+    public MusicAnalysis? Music => EditingGroup == null ? Analysis : null;
+    public string MusicName => SelectedTimeline?.MusicPath is { } path ? Path.GetFileName(path) : "No music";
+
+    /// <summary>The playhead, in seconds.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(TimeText))] public partial double Position { get; private set; }
+    public string TimeText => $"{Position:0.00} / {Length:0.00} s";
+    /// <summary>The playhead is moving.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PlayText))] public partial bool IsPlaying { get; private set; }
+    public string PlayText => IsPlaying ? "Pause" : "Play";
+    /// <summary>The engine renders the playhead's frame (to the lights and/or the 3D view), also while paused.</summary>
+    [ObservableProperty] public partial bool IsOutputOn { get; private set; }
+    /// <summary>Play on the real lights. Applies from the next start.</summary>
+    [ObservableProperty] public partial bool OnLights { get; set; } = true;
+    /// <summary>Show what plays in the 3D view. With <see cref="OnLights"/> off nothing is sent to the lights.</summary>
+    [ObservableProperty] public partial bool In3D { get; set; } = true;
+    /// <summary>Frames per second rendered; applies from the next start.</summary>
+    [ObservableProperty] public partial double Fps { get; set; } = 15;
+    [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
+    public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
+
+    public ObservableCollection<GroupViewModel> Groups { get; } = [];
+    [ObservableProperty] public partial GroupViewModel? SelectedGroup { get; set; }
+
+    // ----- the selected clip, if it is a group copy -----
+    [ObservableProperty] public partial bool IsCopySelected { get; private set; }
+    [ObservableProperty] public partial string CopyGroupName { get; private set; } = "";
+    public IReadOnlyList<GroupTimeMode> TimeModes => Enum.GetValues<GroupTimeMode>();
+    /// <summary>What the copy does when it is longer or shorter than its group.</summary>
+    [ObservableProperty] public partial GroupTimeMode CopyTimeMode { get; set; }
+    public ObservableCollection<OverrideViewModel> Overrides { get; } = [];
+    /// <summary>Says which values the copy carries for parameters its group does not expose (they do nothing); null if none.</summary>
+    [ObservableProperty] public partial string? UnknownOverrides { get; private set; }
+
+    // ----- the group being edited -----
+    /// <summary>The parameters of the edited group that its copies may set for themselves.</summary>
+    public ObservableCollection<ExposedParam> Exposed { get; } = [];
+    /// <summary>The selected clip's parameters, for <see cref="ExposeCommand"/>.</summary>
+    [ObservableProperty] public partial IReadOnlyList<string> ExposableParams { get; private set; } = [];
+    [ObservableProperty] public partial string? SelectedExposable { get; set; }
+
+    private bool UsesAudio => Music != null && _player != null;
+    private double Now => UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds;
+    // The engine shows a clock's time late by the speaker latency; without sound there is nothing to wait for.
+    private double EngineTime => UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds + _active.LatencySeconds;
+
+    /// <summary>Changes the show while neither engine renders a frame.</summary>
+    private void Edit(Action change)
+    {
+        lock (_output.Sync)
+            if (_view is { } view) lock (view.Sync) change();
+            else change();
+    }
+
+    private void Watch(OutputEngine engine)
+    {
+        engine.StatusChanged += () =>
+        {
+            if (engine != _active || !IsOutputOn || _connecting) return; // another screen's output, or the engine stopping what played before
+            Status = engine.StatusText;
+            if (engine.Status != OutputStatus.Stopped) return;
+            IsOutputOn = false; // it stopped by itself
+            Pause();
+        };
+        engine.FrameRendered += frame =>
+        {
+            if (IsOutputOn && engine == _active && In3D) Colors = frame;
+        };
+    }
+
+    [RelayCommand]
+    public void Refresh()
+    {
+        string? keep = Selected?.Id ?? _settings.LastInstallationId;
+        Installations.Clear();
+        ShowNames.Clear();
+        try
+        {
+            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            foreach (string name in _workspace.ShowNames()) ShowNames.Add(name);
+        }
+        catch (Exception e) { Status = e.Message; }
+        var now = Installations.FirstOrDefault(i => i.Id == keep) ?? Installations.FirstOrDefault();
+        bool same = Selected == now;
+        Selected = now;
+        if (same) LoadSelected(); // it may have been edited on another screen
+    }
+
+    public override void Entered()
+    {
+        Refresh();
+        _ = AttachMusic(); // the Music screen may have put another song into the player
+        _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Tick());
+        _timer.Start();
+    }
+
+    /// <summary>Leaving the screen stops playback and switches off the lights this screen lit.</summary>
+    public override Task LeaveAsync()
+    {
+        _timer?.Stop();
+        return Stop();
+    }
+
+    partial void OnSelectedChanged(InstallationChoice? value) => LoadSelected();
+
+    private void LoadSelected()
+    {
+        if (IsOutputOn) return; // the view must keep matching the frames; Play reads it again
+        try { SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null); }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    private void SetInstallation(Installation? inst)
+    {
+        _ctx.Installation = inst;
+        var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
+        _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
+        Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
+        BuildEditor();
+    }
+
+    // ----- show, timelines -----
+
+    [RelayCommand]
+    private async Task NewShow()
+    {
+        await Stop();
+        SetShow(new Show(), "Show 1");
+    }
+
+    [RelayCommand]
+    private async Task LoadShow()
+    {
+        if (SelectedShowName is not { } name) return;
+        await Stop();
+        try
+        {
+            SetShow(_workspace.LoadShow(name), name);
+            Status = $"Opened '{name}'.";
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    [RelayCommand]
+    private void SaveShow()
+    {
+        try
+        {
+            _workspace.SaveShow(ShowName.Trim(), _show);
+            if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
+            Status = $"Saved '{ShowName.Trim()}'.";
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    private void SetShow(Show show, string name)
+    {
+        _show = _ctx.Show = show;
+        ShowName = name;
+        if (show.Timelines.Count == 0) show.Timelines.Add(NewTimeline(1));
+        Timelines.Clear();
+        foreach (var timeline in show.Timelines) Timelines.Add(timeline);
+        RebuildGroups(null);
+        EditingGroup = null;
+        SelectedTimeline = null; // so that choosing the first one below always counts as a change
+        SelectedTimeline = Timelines[0];
+        Validate();
+    }
+
+    private static Timeline NewTimeline(int number) =>
+        new() { Name = $"Timeline {number}", Length = 30, Tracks = [new Track { Name = "Track 1" }] };
+
+    [RelayCommand]
+    private void AddTimeline()
+    {
+        var timeline = NewTimeline(Timelines.Count + 1);
+        Edit(() => _show.Timelines.Add(timeline));
+        Timelines.Add(timeline);
+        EditingGroup = null;
+        SelectedTimeline = timeline;
+    }
+
+    partial void OnSelectedTimelineChanged(Timeline? value)
+    {
+        if (value == null) return; // the list is being rebuilt
+        TargetChanged();
+        OnPropertyChanged(nameof(MusicName));
+        _ = AttachMusic();
+    }
+
+    partial void OnEditingGroupChanged(GroupDefinition? value) => TargetChanged();
+
+    /// <summary>Another timeline or group is shown: from its start, and it is what plays from here on.</summary>
+    private void TargetChanged()
+    {
+        Pause();
+        foreach (var clip in Clips) clip.IsSelected = false;
+        Exposed.Clear();
+        foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
+        Rebuild();
+        Seek(0);
+        if (IsOutputOn && !_connecting && Current is { } current) _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
+    }
+
+    // ----- music -----
+
+    [RelayCommand]
+    private async Task OpenMusic()
+    {
+        try
+        {
+            if (_picker != null && await _picker.PickMusicAsync() is { } path) await LoadMusicAsync(path);
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>Makes the file the selected timeline's music: analysed (or read from the analysis kept), shown, and
+    /// played with the timeline. A timeline shorter than the song grows to its length.</summary>
+    public async Task LoadMusicAsync(string path)
+    {
+        if (SelectedTimeline is not { } timeline) return;
+        if (_music == null)
+        {
+            Status = "Music cannot be played here.";
+            return;
+        }
+        await Stop();
+        try
+        {
+            string hash = await Task.Run(() => Hash(path));
+            Edit(() => (timeline.MusicPath, timeline.MusicHash) = (path, hash));
+            OnPropertyChanged(nameof(MusicName));
+            await AttachMusic();
+            if (Analysis is { } analysis && SelectedTimeline == timeline && EditingGroup == null && Length < analysis.Duration) Length = analysis.Duration;
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    [RelayCommand]
+    private void RemoveMusic()
+    {
+        if (SelectedTimeline is not { } timeline) return;
+        Pause();
+        Edit(() => (timeline.MusicPath, timeline.MusicHash) = (null, null));
+        Analysis = null;
+        OnPropertyChanged(nameof(MusicName));
+        Changed?.Invoke();
+    }
+
+    private static string Hash(string path)
+    {
+        using var file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
+    }
+
+    /// <summary>Gets the selected timeline's music analysed and into the player. Never throws.</summary>
+    private async Task AttachMusic()
+    {
+        var timeline = SelectedTimeline;
+        try
+        {
+            if (_music == null || timeline?.MusicPath is not { } path)
+            {
+                Analysis = null;
+                return;
+            }
+            if (!File.Exists(path))
+            {
+                Analysis = null;
+                Status = $"The music '{Path.GetFileName(path)}' is not there any more: the timeline plays without it.";
+                return;
+            }
+            if (IsPlaying) Pause();
+            if (_music.FilePath != path || _music.Analysis == null) await _music.LoadAsync(path);
+            if (SelectedTimeline != timeline) return;
+            if (_music.FilePath != path || _music.Analysis is not { } analysis)
+            {
+                Analysis = null;
+                Status = _music.Status;
+                return;
+            }
+            Analysis = analysis;
+            Seek(Position);
+            string hash = await Task.Run(() => Hash(path));
+            if (timeline.MusicHash is { } made && made != hash)
+                Status = $"'{Path.GetFileName(path)}' changed since this timeline was made: the beats may have moved.";
+            Changed?.Invoke();
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    /// <summary>The beat nearest to <paramref name="t"/>, counting the very start as one; <paramref name="t"/> itself without beats.</summary>
+    public static double NearestBeat(double t, double[] beats)
+    {
+        if (beats.Length == 0) return t;
+        int i = Array.BinarySearch(beats, t);
+        if (i >= 0) return t;
+        i = ~i; // the first beat after t
+        double before = i > 0 ? beats[i - 1] : 0, after = i < beats.Length ? beats[i] : double.PositiveInfinity;
+        return t - before <= after - t ? before : after;
+    }
+
+    /// <summary>Where a clip edge dropped at <paramref name="t"/> seconds goes.</summary>
+    public double Snap(double t) => SnapToBeats && Music is { } analysis ? NearestBeat(t, analysis.Beats) : t;
+
+    // ----- tracks and clips -----
+
+    private static string TitleOf(Effect effect, Show show) => effect is GroupInstanceEffect copy
+        ? "Group: " + (show.Groups.Find(g => g.Id == copy.DefinitionId)?.Name ?? "(missing)")
+        : EffectNames.GetValueOrDefault(effect.GetType(), effect.GetType().Name);
+
+    /// <summary>Reads tracks and clips again from <see cref="Current"/>; what was selected stays selected.</summary>
+    private void Rebuild()
+    {
+        var track = SelectedTrack?.Track;
+        var primary = SelectedClip?.Clip;
+        var known = Clips.ToDictionary(c => c.Clip); // a clip keeps its view model, so references to it stay good
+        _selecting = true;
+        Tracks.Clear();
+        Clips.Clear();
+        var tracks = Current?.Tracks ?? [];
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            Tracks.Add(new TrackViewModel(tracks[i], change =>
+            {
+                Edit(change);
+                Changed?.Invoke();
+            }));
+            foreach (var clip in tracks[i].Clips)
+            {
+                string title = TitleOf(clip.Content, _show);
+                if (known.TryGetValue(clip, out var vm)) vm.Load(i, title);
+                Clips.Add(vm ?? new ClipViewModel(clip, i, title, Store));
+            }
+        }
+        SelectedClip = Clips.FirstOrDefault(c => c.Clip == primary);
+        SelectedTrack = Tracks.FirstOrDefault(t => t.Track == track) ?? Tracks.FirstOrDefault();
+        _selecting = false;
+        BuildEditor();
+        OnPropertyChanged(nameof(Length));
+        OnPropertyChanged(nameof(TimeText));
+        Changed?.Invoke();
+    }
+
+    /// <summary>Writes a clip's numbers (kept within what a clip can be) to the show.</summary>
+    private void Store(ClipViewModel vm)
+    {
+        var clip = vm.Clip;
+        static double Number(double v, double min) => double.IsFinite(v) ? Math.Max(v, min) : min;
+        Edit(() => (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) =
+            (Number(vm.Start, 0), Number(vm.Duration, MinClipSeconds), Number(vm.FadeIn, 0), Number(vm.FadeOut, 0)));
+        if (clip.Start + clip.Duration > Length) Length = clip.Start + clip.Duration;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Selects the clip alone, or with <paramref name="add"/> adds it to (or takes it out of) the selection;
+    /// null selects nothing.</summary>
+    public void Select(ClipViewModel? clip, bool add = false)
+    {
+        if (!add)
+            foreach (var c in Clips) c.IsSelected = false;
+        if (clip != null) clip.IsSelected = !add || !clip.IsSelected;
+        _selecting = true;
+        SelectedClip = clip is { IsSelected: true } ? clip : Clips.LastOrDefault(c => c.IsSelected);
+        if (SelectedClip is { } now) SelectedTrack = Tracks[now.TrackIndex];
+        _selecting = false;
+        BuildEditor();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Selects the track (and no clip), to edit its blending and masks or to add clips to it.</summary>
+    public void SelectTrack(int index)
+    {
+        if (index < 0 || index >= Tracks.Count) return;
+        Select(null);
+        SelectedTrack = Tracks[index];
+    }
+
+    partial void OnSelectedTrackChanged(TrackViewModel? value)
+    {
+        BuildEditor();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Puts the clip's start at <paramref name="start"/> seconds (snapped) on the track with that index.</summary>
+    // ponytail: clips on one track may be dropped onto each other (both then play); refuse or push when that annoys.
+    public void MoveClip(ClipViewModel clip, double start, int trackIndex)
+    {
+        if (Current is not { } current || current.Tracks.Count == 0) return;
+        trackIndex = Math.Clamp(trackIndex, 0, current.Tracks.Count - 1);
+        if (trackIndex != clip.TrackIndex)
+        {
+            Edit(() =>
+            {
+                current.Tracks[clip.TrackIndex].Clips.Remove(clip.Clip);
+                current.Tracks[trackIndex].Clips.Add(clip.Clip);
+            });
+            clip.TrackIndex = trackIndex;
+            if (clip == SelectedClip) SelectedTrack = Tracks[trackIndex];
+        }
+        clip.Start = Math.Max(0, Snap(start));
+        Changed?.Invoke(); // also when only the track changed
+    }
+
+    /// <summary>Drags the clip's start (<paramref name="left"/>) or its end to <paramref name="time"/> seconds
+    /// (snapped); the other edge stays.</summary>
+    public void ResizeClip(ClipViewModel clip, bool left, double time)
+    {
+        double edge = Math.Max(0, Snap(time));
+        if (left)
+        {
+            edge = Math.Min(edge, clip.End - MinClipSeconds);
+            clip.Place(edge, clip.End - edge);
+        }
+        else clip.Duration = Math.Max(MinClipSeconds, edge - clip.Start);
+    }
+
+    [RelayCommand]
+    private void AddTrack()
+    {
+        if (Current is not { } current) return;
+        var track = new Track { Name = $"Track {current.Tracks.Count + 1}" };
+        Edit(() => current.Tracks.Add(track));
+        Rebuild();
+        SelectTrack(Tracks.Count - 1);
+    }
+
+    /// <summary>Removes the selected track with its clips.</summary>
+    [RelayCommand]
+    private void RemoveTrack()
+    {
+        if (Current is not { } current || SelectedTrack is not { } track) return;
+        Forget(track.Track.Clips);
+        Edit(() => current.Tracks.Remove(track.Track));
+        Rebuild();
+        Validate();
+    }
+
+    /// <summary>Places <see cref="SelectedEffect"/> at the playhead on the selected track, two seconds long (to the beat).</summary>
+    [RelayCommand]
+    private void AddClip()
+    {
+        if (SelectedEffect is { } info) Place(info.Create(), 2);
+    }
+
+    private void Place(Effect content, double seconds)
+    {
+        if (Current is not { } current) return;
+        if (SelectedTrack == null) AddTrack();
+        var track = SelectedTrack!.Track;
+        double start = Math.Max(0, Snap(Position)), end = Snap(start + seconds);
+        var clip = new Clip { Start = start, Duration = end - start >= MinClipSeconds ? end - start : seconds, Content = content };
+        Edit(() => track.Clips.Add(clip));
+        if (clip.Start + clip.Duration > Length) Length = clip.Start + clip.Duration;
+        Rebuild();
+        Select(Clips.First(c => c.Clip == clip));
+    }
+
+    /// <summary>Removes the selected clips.</summary>
+    [RelayCommand]
+    private void RemoveClips()
+    {
+        if (Current is not { } current) return;
+        var gone = Clips.Where(c => c.IsSelected).Select(c => c.Clip).ToList();
+        if (gone.Count == 0) return;
+        Forget(gone);
+        Edit(() =>
+        {
+            foreach (var track in current.Tracks) track.Clips.RemoveAll(gone.Contains);
+        });
+        Rebuild();
+        Validate();
+    }
+
+    /// <summary>Clips of the edited group are going away: what the group exposed of them goes too.</summary>
+    private void Forget(IEnumerable<Clip> clips)
+    {
+        if (EditingGroup == null) return;
+        var ids = clips.Select(c => c.Id).ToHashSet();
+        foreach (var exposed in Exposed.Where(e => ids.Contains(e.ClipId)).ToList()) Unexpose(exposed);
+    }
+
+    // ----- groups -----
+
+    private void RebuildGroups(GroupDefinition? select)
+    {
+        Groups.Clear();
+        foreach (var group in _show.Groups) Groups.Add(new GroupViewModel(group, Edit));
+        SelectedGroup = Groups.FirstOrDefault(g => g.Definition == select) ?? Groups.FirstOrDefault();
+    }
+
+    private IEnumerable<GroupInstanceEffect> Copies() =>
+        _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Content)
+            .Concat(_show.Timelines.Concat(_show.Groups.Select(g => g.Content)).SelectMany(t => t.Tracks).SelectMany(t => t.Clips).Select(c => c.Content))
+            .OfType<GroupInstanceEffect>();
+
+    /// <summary>What group copies refer to that is not there.</summary>
+    private void Validate()
+    {
+        var problems = new List<string>();
+        foreach (var copy in Copies())
+            if (_show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition)
+                problems.Add("A group copy refers to a group that is not in the show; it draws nothing.");
+            else if (copy.Overrides.Keys.Where(name => definition.Exposed.TrueForAll(e => e.Name != name)).ToList() is { Count: > 0 } unknown)
+                problems.Add($"Group '{definition.Name}' has no adjustable parameter {string.Join(", ", unknown.Select(n => $"'{n}'"))}; the value set on a copy is ignored.");
+        Notice = problems.Count == 0 ? null : string.Join("\n", problems.Distinct());
+    }
+
+    /// <summary>Turns the selected clips into a group and puts one copy of it where they were, on a track of its own.
+    /// The clips keep their tracks' blending and masks inside the group.</summary>
+    [RelayCommand]
+    private void GroupSelection()
+    {
+        if (Current is not { } current) return;
+        var clips = Clips.Where(c => c.IsSelected).Select(c => c.Clip).ToHashSet();
+        if (clips.Count == 0)
+        {
+            Status = "Select the clips to group first (Ctrl+click selects several).";
+            return;
+        }
+        double from = clips.Min(c => c.Start), to = clips.Max(c => c.Start + c.Duration);
+        int number = _show.Groups.Count + 1;
+        while (_show.Groups.Exists(g => g.Name == $"Group {number}")) number++;
+        var group = new GroupDefinition { Name = $"Group {number}", Length = to - from, Content = { Name = $"Group {number}", Length = to - from } };
+        var copy = new Clip { Start = from, Duration = to - from, Content = new GroupInstanceEffect { DefinitionId = group.Id } };
+        Edit(() =>
+        {
+            var sources = current.Tracks.Where(t => t.Clips.Exists(clips.Contains)).ToList();
+            foreach (var track in sources)
+            {
+                var inner = new Track { Name = track.Name, Blend = track.Blend, Opacity = track.Opacity, Priority = track.Priority, Mask = track.Mask };
+                inner.Clips.AddRange(track.Clips.Where(clips.Contains));
+                track.Clips.RemoveAll(clips.Contains);
+                foreach (var clip in inner.Clips) clip.Start -= from;
+                group.Content.Tracks.Add(inner);
+            }
+            _show.Groups.Add(group);
+            current.Tracks.Add(new Track { Name = group.Name, Priority = sources.Max(t => t.Priority), Clips = [copy] });
+        });
+        RebuildGroups(group);
+        Rebuild();
+        Select(Clips.First(c => c.Clip == copy));
+        Status = $"Made '{group.Name}'. Place more copies with 'Place copy'; 'Edit group' changes them all.";
+    }
+
+    /// <summary>Shows the selected group's content in the lanes: what is changed there changes every copy.</summary>
+    [RelayCommand]
+    private void EditGroup()
+    {
+        if (SelectedGroup is { } group) EditingGroup = group.Definition;
+    }
+
+    /// <summary>Back to the timeline.</summary>
+    [RelayCommand]
+    private void CloseGroup() => EditingGroup = null;
+
+    /// <summary>Places a copy of the selected group at the playhead on the selected track, as long as the group.</summary>
+    [RelayCommand]
+    private void PlaceCopy()
+    {
+        if (SelectedGroup is not { } group) return;
+        if (group.Definition == EditingGroup)
+        {
+            Status = "A group cannot contain itself.";
+            return;
+        }
+        Place(new GroupInstanceEffect { DefinitionId = group.Definition.Id }, group.Definition.Length > 0 ? group.Definition.Length : 1);
+    }
+
+    /// <summary>Gives the selected copy a group of its own ("… copy"): editing either group no longer changes the other.</summary>
+    [RelayCommand]
+    private void MakeIndependent()
+    {
+        if (_copy is not { } copy) return;
+        try
+        {
+            Edit(() => _show.Detach(copy));
+        }
+        catch (ArgumentException e)
+        {
+            Status = e.Message;
+            return;
+        }
+        var own = _show.Groups.Find(g => g.Id == copy.DefinitionId);
+        RebuildGroups(own);
+        Rebuild(); // clip titles
+        Status = $"The copy now plays its own group '{own?.Name}'.";
+    }
+
+    partial void OnCopyTimeModeChanged(GroupTimeMode value)
+    {
+        if (!_loadingCopy && _copy is { } copy) Edit(() => copy.TimeMode = value);
+    }
+
+    /// <summary>Drops the selected copy's values for parameters its group does not expose.</summary>
+    [RelayCommand]
+    private void RemoveUnknownOverrides()
+    {
+        if (_copy is not { } copy || _show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition) return;
+        Edit(() =>
+        {
+            foreach (string name in copy.Overrides.Keys.Where(n => definition.Exposed.TrueForAll(e => e.Name != n)).ToList()) copy.Overrides.Remove(name);
+        });
+        BuildEditor();
+        Validate();
+    }
+
+    /// <summary>Makes <see cref="SelectedExposable"/> of the selected clip adjustable on the copies of the edited group.</summary>
+    [RelayCommand]
+    private void Expose()
+    {
+        if (EditingGroup is not { } group || SelectedClip is not { } clip || SelectedExposable is not { } param) return;
+        if (group.Exposed.Exists(e => e.ClipId == clip.Clip.Id && e.ParamName == param)) return;
+        string name = $"{clip.Title} {param}";
+        for (int n = 2; group.Exposed.Exists(e => e.Name == name); n++) name = $"{clip.Title} {param} {n}";
+        var exposed = new ExposedParam(name, clip.Clip.Id, param);
+        Edit(() => group.Exposed.Add(exposed));
+        Exposed.Add(exposed);
+    }
+
+    /// <summary>The parameter is no longer adjustable; the values copies had set for it are dropped.</summary>
+    // ponytail: an exposed parameter cannot be renamed (the copies' values hang on the name); remove and expose again.
+    [RelayCommand]
+    private void Unexpose(ExposedParam exposed)
+    {
+        if (EditingGroup is not { } group) return;
+        Edit(() =>
+        {
+            group.Exposed.Remove(exposed);
+            foreach (var copy in Copies().Where(c => c.DefinitionId == group.Id)) copy.Overrides.Remove(exposed.Name);
+        });
+        Exposed.Remove(exposed);
+    }
+
+    /// <summary>Builds what the side panel shows for the selected track and clip.</summary>
+    private void BuildEditor()
+    {
+        if (_selecting) return;
+        var track = SelectedTrack?.Track;
+        var clip = SelectedClip?.Clip;
+        _proxyTrack = track;
+        _proxy = track == null ? null : new Layer
+        {
+            Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority,
+        };
+        Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
+
+        _copy = clip?.Content as GroupInstanceEffect;
+        var definition = _copy == null ? null : _show.Groups.Find(g => g.Id == _copy.DefinitionId);
+        IsCopySelected = _copy != null;
+        CopyGroupName = definition?.Name ?? "(missing group)";
+        _loadingCopy = true;
+        CopyTimeMode = _copy?.TimeMode ?? default;
+        _loadingCopy = false;
+        Overrides.Clear();
+        foreach (var exposed in definition?.Exposed ?? []) Overrides.Add(new OverrideViewModel(exposed, _copy!, definition!, Edit));
+        var unknown = definition == null ? [] : _copy!.Overrides.Keys.Where(n => definition.Exposed.TrueForAll(e => e.Name != n)).ToList();
+        UnknownOverrides = unknown.Count == 0 ? null
+            : $"This copy has values for {string.Join(", ", unknown.Select(n => $"'{n}'"))}, which the group does not expose: they do nothing.";
+
+        ExposableParams = EditingGroup != null && clip != null ? [.. clip.Content.Params.Keys.Order()] : [];
+        SelectedExposable = ExposableParams.FirstOrDefault();
+    }
+
+    // ----- playback -----
+
+    /// <summary>Starts the output on the selected installation unless this screen already plays, and has it play
+    /// <see cref="Current"/> at the playhead.</summary>
+    /// <returns>False if it could not start; <see cref="Status"/> says why.</returns>
+    private async Task<bool> EnsureStarted()
+    {
+        if (IsOutputOn) return true;
+        IsOutputOn = _connecting = true;
+        try
+        {
+            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
+            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Scan screen).");
+            var inst = _workspace.LoadInstallation(choice.Id);
+            SetInstallation(inst);
+            Status = "Connecting…";
+            if (UsesAudio) _music?.Calibration.RefreshDevice(); // the delay of the device the sound comes out of now
+            if (OnLights) _active = _output;
+            else
+            {
+                // The same engine on stand-in devices: what the 3D view shows is rendered exactly as for the lights.
+                _active = new OutputEngine(new DeviceSession((_, address) =>
+                {
+                    var d = inst.Devices.First(d => d.Address == address);
+                    return new VirtualDevice(d.Id, d.PixelCount, d.Format);
+                }, _time), _time, _post) { LatencySeconds = _output.LatencySeconds };
+                Watch(_active);
+                Edit(() => _view = _active);
+            }
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
+            if (!IsOutputOn || Current is not { } current) // stopped or left while connecting
+            {
+                IsOutputOn = false;
+                await _active.StopAsync();
+                return false;
+            }
+            _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
+            _settings.LastInstallationId = choice.Id;
+            Status = _active.StatusText;
+            return true;
+        }
+        catch (Exception e)
+        {
+            IsOutputOn = false;
+            Status = e.Message;
+            return false;
+        }
+        finally
+        {
+            _connecting = false;
+        }
+    }
+
+    /// <summary>Plays from the playhead (from the start if it is at the end), or pauses: the lights then hold the
+    /// playhead's frame and follow it when it is dragged.</summary>
+    [RelayCommand]
+    private async Task PlayPause()
+    {
+        if (IsPlaying)
+        {
+            Pause();
+            return;
+        }
+        if (Current == null || !await EnsureStarted()) return;
+        try
+        {
+            if (Now >= Length - 0.01) Seek(0);
+            if (UsesAudio) _player!.Play();
+            else _clock.Play();
+            IsPlaying = true;
+        }
+        catch (Exception e) { Status = e.Message; }
+    }
+
+    private void Pause()
+    {
+        try
+        {
+            _clock.Pause();
+            if (IsPlaying) _player?.Pause(); // also when the timeline it played for was just left
+        }
+        catch (Exception e) { Status = e.Message; }
+        IsPlaying = false;
+    }
+
+    /// <summary>Moves the playhead; the music and the lights follow.</summary>
+    [RelayCommand]
+    private void Seek(double seconds)
+    {
+        seconds = double.IsFinite(seconds) ? Math.Clamp(seconds, 0, Length) : 0;
+        try
+        {
+            _clock.Seek(seconds);
+            if (UsesAudio) _player!.Seek(seconds);
+        }
+        catch (Exception e) { Status = e.Message; }
+        Position = seconds;
+    }
+
+    /// <summary>Follows the clock: the playhead, and the end of the timeline (or of the music), where playback stops
+    /// and the lights go off. Runs about 30 times a second while the screen shows.</summary>
+    public void Tick()
+    {
+        if (!IsPlaying) return;
+        double now;
+        bool ended;
+        try
+        {
+            now = Now;
+            ended = now >= Length || UsesAudio && !_player!.IsPlaying;
+        }
+        catch (Exception) { return; }
+        Position = Math.Min(now, Length);
+        if (ended) _ = Stop();
+    }
+
+    /// <summary>Stops playback and the output and switches the lights off. Leaves alone what another screen plays.</summary>
+    [RelayCommand]
+    private async Task Stop()
+    {
+        Pause();
+        if (IsOutputOn)
+        {
+            IsOutputOn = false;
+            _stopping = SwitchOff();
+        }
+        await _stopping; // also a stop begun earlier (the end of the timeline): done means the lights are off
+
+        async Task SwitchOff()
+        {
+            await _active.StopAsync();
+            Status = _active.StatusText is { Length: > 0 } text ? text : "Stopped.";
+        }
+    }
+}

@@ -71,15 +71,18 @@ public partial class App : Application
             .AddSingleton<PageViewModel, DevicesViewModel>()
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
-            .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>()))
+            .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>(),
+                s.GetRequiredService<DeviceSession>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>()))
-            .AddSingleton(_ => new PageViewModel("Timeline"))
+            .AddSingleton<PageViewModel>(s => new TimelineViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+                s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<IFilePicker>()))
             .AddSingleton<IAudioPlayer, SoundFlowAudioPlayer>() // loads nothing native before its first use
             .AddSingleton<IFilePicker, StorageFilePicker>()
             .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<OutputEngine>()))
-            .AddSingleton<PageViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
+            .AddSingleton<MusicViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
                 s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>()))
+            .AddSingleton<PageViewModel>(s => s.GetRequiredService<MusicViewModel>())
             .AddSingleton<BakeService>()
             .AddSingleton<PageViewModel>(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetService<IFilePicker>()))
             .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))

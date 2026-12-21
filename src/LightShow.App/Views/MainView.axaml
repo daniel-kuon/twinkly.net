@@ -137,6 +137,9 @@
         <DataTemplate x:DataType="pages:BakeViewModel">
           <pages:BakeView />
         </DataTemplate>
+        <DataTemplate x:DataType="pages:TimelineViewModel">
+          <pages:TimelineView />
+        </DataTemplate>
         <DataTemplate x:DataType="vm:MusicViewModel">
           <views:MusicView />
         </DataTemplate>

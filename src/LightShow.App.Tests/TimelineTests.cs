@@ -1,0 +1,559 @@
+using System.Diagnostics;
+using System.Numerics;
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using LightShow.App.Controls;
+using LightShow.App.Pages;
+using LightShow.App.Platform;
+using LightShow.App.ViewModels;
+using LightShow.Core;
+using LightShow.Effects;
+using Microsoft.Extensions.Time.Testing;
+
+namespace LightShow.App.Tests;
+
+public sealed class TimelineTests : IDisposable
+{
+    private const int Leds = 8;
+    private const double Fps = 4;
+
+    /// <summary>Plays nothing; the test says where the music is.</summary>
+    private sealed class FakeAudioPlayer : IAudioPlayer
+    {
+        public double PositionSeconds { get; set; }
+        public double DurationSeconds => 10;
+        public bool IsPlaying { get; set; }
+        public string? OutputDeviceName => "Speakers";
+        public event Action? DeviceChanged { add { } remove { } }
+
+        public void Load(Stream audio, bool loop = false)
+        {
+            audio.Dispose();
+            (IsPlaying, PositionSeconds) = (false, 0);
+        }
+
+        public void Play() => IsPlaying = true;
+        public void Pause() => IsPlaying = false;
+        public void Seek(double seconds) => PositionSeconds = seconds;
+
+        /// <summary>Whatever the file holds: ten seconds with a click every half second.</summary>
+        public (float[] Mono, int SampleRate) DecodeMono(Stream audio, Action<double>? progress = null, CancellationToken ct = default)
+        {
+            const int rate = 22050;
+            var mono = new float[rate * 10];
+            for (int click = rate / 4; click < mono.Length; click += rate / 2)
+                for (int i = 0; i < 400; i++)
+                    mono[click + i] = MathF.Sin(i * 0.5f) * (1 - i / 400f);
+            return (mono, rate);
+        }
+
+        public void Dispose() { }
+    }
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-timeline-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeTimeProvider _time = new();
+    private readonly VirtualDevice _device = new("dev", Leds);
+    private readonly FakeAudioPlayer _player = new();
+    private readonly AppSettings _settings = new();
+    private readonly Workspace _ws;
+    private readonly OutputEngine _engine;
+    private readonly TimelineViewModel _vm;
+
+    public TimelineTests()
+    {
+        _ws = Workspace.Open(_root);
+        var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", Leds, ColorFormat.Rgb)]);
+        for (int i = 0; i < Leds; i++) inst.Leds[i].Position = new Vector3(i % 2, i / 2 % 2, i / 4);
+        _ws.SaveInstallation("a", inst);
+        _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
+        var music = new MusicViewModel(_ws, _settings, _player, _engine, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), null, a => a());
+        _vm = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a()) { Fps = Fps };
+    }
+
+    public void Dispose()
+    {
+        _vm.StopCommand.ExecuteAsync(null).Wait();
+        try { Directory.Delete(_root, true); }
+        catch (IOException) { }
+    }
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Timed out waiting for: " + what);
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+    }
+
+    /// <summary>Switches the output on with the playhead standing still.</summary>
+    private async Task Start()
+    {
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsOutputOn, _vm.Status);
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.False(_vm.IsPlaying);
+    }
+
+    /// <summary>Lets one frame time pass and returns the red of the first LED in the frame it brings.</summary>
+    private async Task<float> Step()
+    {
+        var before = _vm.Colors;
+        _time.Advance(TimeSpan.FromSeconds(1 / Fps));
+        await Until(() => !ReferenceEquals(_vm.Colors, before), "the next frame");
+        return _vm.Colors![0].R;
+    }
+
+    /// <summary>What the lights show with the playhead at <paramref name="seconds"/>: the red of the first LED.</summary>
+    private Task<float> At(double seconds)
+    {
+        _vm.SeekCommand.Execute(seconds);
+        return Step();
+    }
+
+    /// <summary>A white-ish solid clip (red = its brightness) of two seconds at <paramref name="start"/>.</summary>
+    private ClipViewModel Solid(double start)
+    {
+        _vm.SelectedEffect = _vm.Effects.First(e => e.TypeName == "solid");
+        _vm.SeekCommand.Execute(start);
+        _vm.AddClipCommand.Execute(null);
+        return _vm.SelectedClip!;
+    }
+
+    private ParamViewModel Brightness => _vm.Editor!.Params.First(p => p.Name == "brightness");
+
+    /// <summary>A group of one solid clip with a copy at 0–2 s and one at 4–6 s; returns the copies.</summary>
+    private (ClipViewModel First, ClipViewModel Second) TwoCopies()
+    {
+        Solid(0);
+        _vm.GroupSelectionCommand.Execute(null);
+        _vm.SeekCommand.Execute(4.0);
+        _vm.PlaceCopyCommand.Execute(null);
+        var copies = _vm.Clips.OrderBy(c => c.Start).ToList();
+        Assert.Equal(new[] { 0.0, 4.0 }, copies.Select(c => c.Start));
+        Assert.All(copies, c => Assert.True(c.IsGroupCopy));
+        return (copies[0], copies[1]);
+    }
+
+    private void EditGroupClip(Action change)
+    {
+        _vm.EditGroupCommand.Execute(null);
+        _vm.Select(_vm.Clips.Single());
+        change();
+        _vm.CloseGroupCommand.Execute(null);
+    }
+
+    [Fact]
+    public void The_nearest_beat_is_the_closer_neighbour_and_the_start_counts_as_one()
+    {
+        double[] beats = [1, 2, 4];
+        Assert.Equal(1, TimelineViewModel.NearestBeat(1.4, beats));
+        Assert.Equal(2, TimelineViewModel.NearestBeat(1.6, beats));
+        Assert.Equal(4, TimelineViewModel.NearestBeat(3.1, beats));
+        Assert.Equal(4, TimelineViewModel.NearestBeat(9, beats));
+        Assert.Equal(0, TimelineViewModel.NearestBeat(0.4, beats));
+        Assert.Equal(1, TimelineViewModel.NearestBeat(0.6, beats));
+        Assert.Equal(2, TimelineViewModel.NearestBeat(2, beats));
+        Assert.Equal(0.7, TimelineViewModel.NearestBeat(0.7, []));
+    }
+
+    [Fact]
+    public async Task With_music_clip_edges_snap_to_the_nearest_beat_until_snapping_is_switched_off()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        var beats = _vm.Analysis!.Beats;
+        Assert.True(beats.Length > 5, _vm.Status);
+        Assert.Equal(song, _vm.SelectedTimeline!.MusicPath);
+        Assert.NotNull(_vm.SelectedTimeline.MusicHash);
+        double Nearest(double t) => beats.Append(0).MinBy(b => Math.Abs(b - t));
+
+        var clip = Solid(3.1);
+        Assert.Equal(Nearest(3.1), clip.Start);
+        Assert.Equal(Nearest(clip.Start + 2), clip.End, 6);
+
+        _vm.MoveClip(clip, 5.2, 0);
+        Assert.Equal(Nearest(5.2), clip.Clip.Start);
+        _vm.ResizeClip(clip, left: false, 7.9);
+        Assert.Equal(Nearest(7.9), clip.Clip.Start + clip.Clip.Duration, 6);
+        _vm.ResizeClip(clip, left: true, 4.1);
+        Assert.Equal(Nearest(4.1), clip.Clip.Start);
+        Assert.Equal(Nearest(7.9), clip.Clip.Start + clip.Clip.Duration, 6); // the end stayed
+
+        _vm.SnapToBeats = false;
+        _vm.MoveClip(clip, 5.2, 0);
+        Assert.Equal(5.2, clip.Clip.Start);
+
+        // A group has no music of its own: nothing snaps in there.
+        _vm.SnapToBeats = true;
+        _vm.Select(clip);
+        _vm.GroupSelectionCommand.Execute(null);
+        _vm.EditGroupCommand.Execute(null);
+        Assert.Null(_vm.Music);
+        _vm.MoveClip(_vm.Clips.Single(), 0.13, 0);
+        Assert.Equal(0.13, _vm.Clips.Single().Clip.Start);
+    }
+
+    [Fact]
+    public async Task With_music_the_playhead_and_the_lights_follow_the_player_and_stop_at_its_end()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        _vm.SnapToBeats = false;
+        Solid(4);
+        _vm.SeekCommand.Execute(0.0);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        Assert.True(_player.IsPlaying);
+        Assert.Equal(0, await Step());
+
+        _player.PositionSeconds = 5;
+        _vm.Tick();
+        Assert.Equal(5, _vm.Position);
+        Assert.Equal(1, await Step(), 3);
+
+        _vm.SeekCommand.Execute(1.0); // scrubbing moves the music
+        Assert.Equal(1, _player.PositionSeconds);
+
+        _player.IsPlaying = false; // played to the end
+        _vm.Tick();
+        await Until(() => !_vm.IsOutputOn && _device.IsOff, "the lights to go off");
+        Assert.False(_vm.IsPlaying);
+    }
+
+    [Fact]
+    public async Task Moving_or_resizing_a_clip_shows_in_the_next_frame()
+    {
+        var clip = Solid(0);
+        Assert.Equal((0.0, 2.0), (clip.Clip.Start, clip.Clip.Duration));
+        Assert.Empty(_device.SentFrames);
+
+        await Start();
+        Assert.Equal(1, await At(1), 3);
+        Assert.Equal(0, await At(6));
+
+        _vm.MoveClip(clip, 5, 0);
+        Assert.Equal(5, clip.Start);
+        Assert.Equal(0, await At(1));
+        Assert.Equal(1, await At(6), 3);
+
+        _vm.ResizeClip(clip, left: false, 5.5);
+        Assert.Equal(0.5, clip.Duration);
+        Assert.Equal(0, await At(6));
+
+        clip.Duration = 3; // the number boxes
+        clip.FadeIn = 2;
+        Assert.Equal(0.5, await At(6), 3);
+
+        // Onto a second track, and beyond the end: the timeline grows.
+        _vm.AddTrackCommand.Execute(null);
+        _vm.MoveClip(clip, 40, 1);
+        Assert.Equal(1, clip.TrackIndex);
+        Assert.Same(clip.Clip, _vm.Current!.Tracks[1].Clips.Single());
+        Assert.Empty(_vm.Current.Tracks[0].Clips);
+        Assert.Equal(43, _vm.Length);
+
+        // A keyframed parameter is edited as a list on the clip.
+        _vm.Select(clip);
+        Brightness.Kind = ParamKind.Keyframes;
+        Brightness.Keys[0].Value = 0.25;
+        clip.FadeIn = 0;
+        Assert.Equal(0.25, await At(41), 3);
+    }
+
+    [Fact]
+    public async Task Without_music_playback_runs_on_its_own_clock_and_the_lights_go_off_at_the_end()
+    {
+        Solid(0);
+        _vm.Length = 3;
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+
+        Assert.Equal(1, await Step(), 3);
+        _vm.Tick();
+        Assert.Equal(0.25, _vm.Position);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null); // pause: the frame is held, time stands
+        await Step();
+        _vm.Tick();
+        Assert.Equal(0.25, _vm.Position);
+        Assert.True(_vm.IsOutputOn);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _time.Advance(TimeSpan.FromSeconds(3));
+        _vm.Tick();
+        await Until(() => !_vm.IsOutputOn && _device.IsOff, "the lights to go off");
+        Assert.False(_vm.IsPlaying);
+        Assert.Equal(3, _vm.Position);
+    }
+
+    [Fact]
+    public async Task Editing_a_group_changes_every_copy()
+    {
+        TwoCopies();
+        var group = Assert.Single(_vm.Groups);
+        Assert.Equal("Group 1", group.Name);
+        Assert.Equal(2, group.Definition.Length);
+
+        await Start();
+        Assert.Equal(1, await At(1), 3);
+        Assert.Equal(0, await At(3));
+        Assert.Equal(1, await At(5), 3);
+
+        _vm.EditGroupCommand.Execute(null);
+        Assert.True(_vm.IsEditingGroup);
+        Assert.Same(group.Definition.Content, _vm.Current);
+        _vm.Select(_vm.Clips.Single());
+        Brightness.Value = 0.5;
+        Assert.Equal(0.5, await At(1), 3); // the group itself plays while it is edited
+        _vm.CloseGroupCommand.Execute(null);
+
+        Assert.Equal(0.5, await At(1), 3);
+        Assert.Equal(0.5, await At(5), 3);
+
+        // A group cannot be placed into itself.
+        _vm.EditGroupCommand.Execute(null);
+        _vm.PlaceCopyCommand.Execute(null);
+        Assert.Single(_vm.Clips);
+        Assert.Contains("itself", _vm.Status);
+    }
+
+    [Fact]
+    public async Task An_override_changes_only_its_copy_and_goes_when_the_parameter_is_no_longer_exposed()
+    {
+        var (_, second) = TwoCopies();
+        _vm.Select(second);
+        Assert.True(_vm.IsCopySelected);
+        Assert.Empty(_vm.Overrides); // nothing exposed yet
+
+        EditGroupClip(() =>
+        {
+            Assert.Equal(new[] { "brightness" }, _vm.ExposableParams);
+            _vm.ExposeCommand.Execute(null);
+            _vm.ExposeCommand.Execute(null); // once is enough
+            Assert.Single(_vm.Exposed);
+        });
+
+        await Start();
+        second = _vm.Clips.First(c => c.Start == 4);
+        _vm.Select(second);
+        var own = Assert.Single(_vm.Overrides);
+        Assert.False(own.IsOverridden);
+        Assert.Null(own.Param);
+
+        own.IsOverridden = true;
+        Assert.Equal(1, own.Param!.Value); // starts with the group's value
+        own.Param.Value = 0.25;
+        Assert.Equal(1, await At(1), 3);
+        Assert.Equal(0.25, await At(5), 3);
+
+        // The group changes: the copy with its own value keeps it.
+        EditGroupClip(() => Brightness.Value = 0.5);
+        Assert.Equal(0.5, await At(1), 3);
+        Assert.Equal(0.25, await At(5), 3);
+
+        // Crop: a copy longer than its group goes dark after the group's length; Loop starts over.
+        second = _vm.Clips.First(c => c.Start == 4);
+        _vm.Select(second);
+        second.Duration = 4;
+        Assert.Equal(0.25, await At(7), 3);
+        _vm.CopyTimeMode = GroupTimeMode.Crop;
+        Assert.Equal(0, await At(7));
+
+        var copy = (GroupInstanceEffect)second.Clip.Content;
+        EditGroupClip(() => _vm.UnexposeCommand.Execute(_vm.Exposed.Single()));
+        Assert.Empty(copy.Overrides);
+        Assert.Equal(0.5, await At(5), 3);
+        Assert.Null(_vm.Notice);
+    }
+
+    [Fact]
+    public async Task Values_for_parameters_a_group_does_not_expose_are_reported_and_can_be_removed()
+    {
+        var (first, _) = TwoCopies();
+        var copy = (GroupInstanceEffect)first.Clip.Content;
+        copy.Overrides["sparkle"] = new ConstantParam(1); // as a show edited by hand, or by an older release
+        _vm.ShowName = "stale";
+        _vm.SaveShowCommand.Execute(null);
+        _vm.SelectedShowName = "stale";
+        await _vm.LoadShowCommand.ExecuteAsync(null);
+
+        Assert.Contains("'sparkle'", _vm.Notice);
+        Assert.Equal(2, _vm.Clips.Count);
+        _vm.Select(_vm.Clips.First(c => c.Start == 4));
+        Assert.Null(_vm.UnknownOverrides);
+        _vm.Select(_vm.Clips.First(c => c.Start == 0));
+        Assert.Contains("'sparkle'", _vm.UnknownOverrides);
+
+        _vm.RemoveUnknownOverridesCommand.Execute(null);
+        Assert.Null(_vm.UnknownOverrides);
+        Assert.Null(_vm.Notice);
+        Assert.Empty(((GroupInstanceEffect)_vm.SelectedClip!.Clip.Content).Overrides);
+    }
+
+    [Fact]
+    public async Task Make_independent_gives_the_copy_its_own_group_named_copy()
+    {
+        var (_, second) = TwoCopies();
+        _vm.Select(second);
+        _vm.MakeIndependentCommand.Execute(null);
+
+        Assert.Equal(new[] { "Group 1", "Group 1 copy" }, _vm.Groups.Select(g => g.Name));
+        Assert.Equal("Group 1 copy", _vm.SelectedGroup!.Name);
+        Assert.Equal("Group 1 copy", _vm.CopyGroupName);
+        Assert.Equal("Group: Group 1 copy", _vm.SelectedClip!.Title);
+
+        await Start();
+        _vm.SelectedGroup = _vm.Groups[0];
+        EditGroupClip(() => Brightness.Value = 0.5);
+        Assert.Equal(0.5, await At(1), 3);
+        Assert.Equal(1, await At(5), 3); // no longer follows
+    }
+
+    [Fact]
+    public void Grouping_clips_of_two_tracks_keeps_their_timing_and_blending_inside_the_group()
+    {
+        var a = Solid(1);
+        _vm.AddTrackCommand.Execute(null);
+        var b = Solid(2);
+        _vm.SelectedTrack!.Name = "Glow";
+        _vm.Editor!.Blend = BlendMode.Add;
+        _vm.Editor.Priority = 3;
+        Assert.Equal((BlendMode.Add, 3), (_vm.Current!.Tracks[1].Blend, _vm.Current.Tracks[1].Priority));
+
+        _vm.Select(a);
+        _vm.Select(b, add: true);
+        _vm.GroupSelectionCommand.Execute(null);
+
+        var group = _vm.Groups.Single().Definition;
+        Assert.Equal(3, group.Length);
+        Assert.Equal(new[] { 0.0, 1.0 }, group.Content.Tracks.Select(t => t.Clips.Single().Start));
+        Assert.Equal(("Glow", BlendMode.Add, 3), (group.Content.Tracks[1].Name, group.Content.Tracks[1].Blend, group.Content.Tracks[1].Priority));
+        var copy = Assert.Single(_vm.Clips);
+        Assert.Equal((1.0, 3.0, 2), (copy.Start, copy.Duration, copy.TrackIndex));
+        Assert.Equal(3, _vm.Current.Tracks[2].Priority); // on top of where the clips were
+
+        _vm.RemoveClipsCommand.Execute(null);
+        Assert.Empty(_vm.Clips);
+        _vm.GroupSelectionCommand.Execute(null); // nothing selected
+        Assert.Single(_vm.Groups);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void The_screen_renders_and_a_clip_is_dragged_and_resized_in_the_lanes()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Timeline");
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "solid");
+        vm.AddClipCommand.Execute(null); // 0–2 s; 60 pixels a second
+        vm.GroupSelectionCommand.Execute(null);
+        var clip = vm.SelectedClip!;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(); // the lanes draw
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var lanes = window.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        Point In(double x, double y) => lanes.TranslatePoint(new Point(x, y), window)!.Value;
+        double row = 56 + clip.TrackIndex * 40 + 10;
+
+        // The body: one second to the right.
+        window.MouseDown(In(60, row), MouseButton.Left);
+        window.MouseMove(In(120, row));
+        window.MouseUp(In(120, row), MouseButton.Left);
+        Assert.Equal(1, clip.Clip.Start, 3);
+        Assert.Equal(2, clip.Clip.Duration, 3);
+
+        // The right edge (at 3 s): half a second longer.
+        window.MouseDown(In(178, row), MouseButton.Left);
+        window.MouseMove(In(210, row));
+        window.MouseUp(In(210, row), MouseButton.Left);
+        Assert.Equal(1, clip.Clip.Start, 3);
+        Assert.Equal(2.5, clip.Clip.Duration, 3);
+
+        // The top band moves the playhead; an empty row selects its track.
+        window.MouseDown(In(300, 10), MouseButton.Left);
+        window.MouseUp(In(300, 10), MouseButton.Left);
+        Assert.Equal(5, vm.Position, 3);
+        window.MouseDown(In(500, 56 + 10), MouseButton.Left);
+        window.MouseUp(In(500, 56 + 10), MouseButton.Left);
+        Assert.Null(vm.SelectedClip);
+        Assert.Same(vm.Tracks[0], vm.SelectedTrack);
+
+        vm.EditGroupCommand.Execute(null);
+        vm.Select(vm.Clips.Single());
+        vm.ExposeCommand.Execute(null);
+        vm.CloseGroupCommand.Execute(null);
+        vm.Select(vm.Clips[0]);
+        vm.Overrides.Single().IsOverridden = true;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick(); // the lanes draw
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        window.Close();
+    }
+
+    /// <summary>Plays a 6 s timeline of two clips on a real device, to its end. Skipped unless LIGHTSHOW_TWINKLY_IP is set.
+    /// Leaves the device off.</summary>
+    [Fact]
+    public async Task Hardware_plays_a_timeline_of_two_clips_to_its_end_and_leaves_the_lights_off()
+    {
+        string? ip = Environment.GetEnvironmentVariable("LIGHTSHOW_TWINKLY_IP");
+        Assert.SkipWhen(string.IsNullOrEmpty(ip), "LIGHTSHOW_TWINKLY_IP is not set.");
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        await using var session = new DeviceSession((_, address) => new Twinkly.TwinklyDevice(address, http));
+        var device = await session.ConnectAsync("twinkly", ip!, ct: TestContext.Current.CancellationToken);
+        var inst = Installation.CreateUnscanned([new DeviceInfo(device.Id, "twinkly", ip!, device.Name, device.PixelCount, device.ColorFormat)]);
+        for (int i = 0; i < inst.Leds.Count; i++) inst.Leds[i].Position = new Vector3(0, 2f * i / inst.Leds.Count, 0); // a line 2 m up
+        _ws.SaveInstallation("hw", inst);
+        var engine = new OutputEngine(session, post: a => a());
+        var vm = new TimelineViewModel(_ws, new AppSettings { LastInstallationId = "hw" }, engine, post: a => a());
+
+        foreach (var (effect, start) in new[] { ("chase", 0.0), ("sparkle", 3.0) })
+        {
+            vm.SelectedEffect = vm.Effects.First(e => e.TypeName == effect);
+            vm.SeekCommand.Execute(start);
+            vm.AddClipCommand.Execute(null);
+            vm.SelectedClip!.Duration = 3;
+            vm.SelectedClip.FadeOut = 0.5;
+        }
+        vm.Length = 6;
+        vm.SeekCommand.Execute(0.0);
+
+        var sw = Stopwatch.StartNew();
+        await vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(vm.IsPlaying, vm.Status);
+        string report = "";
+        int lit = 0, frames = 0;
+        while (vm.IsOutputOn && sw.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            if (engine.Outputs?.Values.FirstOrDefault() is { } output)
+                report = $"sent {output.FramesSent}, dropped {output.FramesDropped}, errors {output.ErrorCount}";
+            if (vm.Colors is { } colors)
+            {
+                frames++;
+                if (colors.Any(c => c != Rgb.Black)) lit++;
+            }
+            vm.Tick(); // what the screen's timer does
+        }
+        await vm.StopCommand.ExecuteAsync(null);
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"{device.Name}: {device.PixelCount} LEDs; played {sw.Elapsed.TotalSeconds:0.0} s to {vm.Position:0.00} s; {report}; lit in {lit} of {frames} looks; {vm.Status}");
+        Assert.Equal(6, vm.Position, 2);
+        Assert.Equal("Stopped. The lights are off.", vm.Status);
+        Assert.False(vm.IsPlaying);
+        Assert.True(lit > frames / 2);
+        Assert.EndsWith("errors 0", report);
+    }
+}

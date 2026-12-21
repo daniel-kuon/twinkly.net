@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:fx="using:LightShow.Effects"
+             x:Class="LightShow.App.Pages.ParamEditorView"
+             x:DataType="p:ParamViewModel">
+  <!-- One effect parameter: constant, keyframe list or music input. -->
+  <StackPanel Margin="0,8,0,0" Spacing="2">
+    <DockPanel>
+      <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" Width="120" />
+      <TextBlock VerticalAlignment="Center">
+        <Run Text="{Binding Name, Mode=OneTime}" /><Run Text="  " /><Run Text="{Binding Unit, Mode=OneTime}" />
+      </TextBlock>
+    </DockPanel>
+    <DockPanel IsVisible="{Binding IsConstant}">
+      <TextBox DockPanel.Dock="Right" Width="90" Text="{Binding Value}" />
+      <Slider Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
+    </DockPanel>
+    <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">
+      <ItemsControl ItemsSource="{Binding Keys}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="p:KeyframeViewModel">
+            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
+              <TextBlock Text="at" VerticalAlignment="Center" />
+              <TextBox Text="{Binding Time}" Width="70" />
+              <TextBlock Text="s:" VerticalAlignment="Center" />
+              <TextBox Text="{Binding Value}" Width="90" />
+              <Button Content="Remove"
+                      Command="{Binding $parent[ItemsControl].((p:ParamViewModel)DataContext).RemoveKeyCommand}"
+                      CommandParameter="{Binding}" />
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Button Content="Add key" Command="{Binding AddKeyCommand}" />
+    </StackPanel>
+    <StackPanel IsVisible="{Binding IsMusic}" Orientation="Horizontal" Spacing="6">
+      <ComboBox ItemsSource="{Binding Inputs}" SelectedItem="{Binding Input}" Width="110" />
+      <TextBox Text="{Binding MusicMin}" Width="70" />
+      <TextBlock Text="to" VerticalAlignment="Center" />
+      <TextBox Text="{Binding MusicMax}" Width="70" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>
