@@ -17,8 +17,8 @@ namespace LightShow.App.Android.Platform;
 
 /// <summary>The phone's cameras through Camera2: the Y plane of YUV frames as gray images, turned upright for the way the
 /// phone is held at that moment.</summary>
-// Not run on a device yet. ponytail: the camera stays open while the app is in the background (the scan page stops it when
-// left); the front camera is not mirrored, so a wall scanned with it comes out mirrored - the back cameras are listed first.
+// Not run on a device yet. The activity stops the camera when the app goes to the background. ponytail: the front
+// camera is not mirrored, so a wall scanned with it comes out mirrored - the back cameras are listed first.
 public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSource
 {
     private const int PermissionRequest = 7301;
@@ -178,7 +178,9 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
         catch (TimeoutException) { throw new TimeoutException("The camera delivers no pictures."); }
     }
 
-    private async Task EnsurePermissionAsync(CancellationToken ct)
+    /// <summary>Asks for the camera permission if the app does not have it. Callers do this before
+    /// <see cref="StartAsync"/> so that the user's thinking time does not count against the camera's time to open.</summary>
+    public async Task EnsurePermissionAsync(CancellationToken ct = default)
     {
         if (Application.Context.CheckSelfPermission(Manifest.Permission.Camera) == Permission.Granted) return;
         var asking = activity() ?? throw new InvalidOperationException("The camera permission cannot be asked for now. Open the app and try again.");

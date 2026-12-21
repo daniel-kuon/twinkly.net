@@ -79,8 +79,17 @@ public sealed partial class ShellViewModel : ObservableObject
     /// Never faults.</summary>
     public Task ShutdownAsync() => Task.WhenAll(_leaving, Leave(CurrentPage), _output?.StopAsync() ?? Task.CompletedTask);
 
-    /// <summary>For the ways out that cannot wait for <see cref="ShutdownAsync"/> (a crash, the process ending, Android
-    /// finishing the activity): stops the live output and switches every connected device off, blocking for at most
+    /// <summary>For a way out that cannot wait for <see cref="ShutdownAsync"/> but still runs on the UI thread (Android
+    /// finishing the activity): starts it, so that captures are cancelled and corrections saved at once, and blocks
+    /// for at most <paramref name="limit"/> until the lights are off. What is left of the shutdown runs afterwards
+    /// if the app lives on.</summary>
+    public void ShutdownNow(TimeSpan limit)
+    {
+        _ = ShutdownAsync();
+        LightsOffNow(limit);
+    }
+
+    /// <summary>For the ways out that cannot wait for <see cref="ShutdownAsync"/> (a crash, the process ending): stops the live output and switches every connected device off, blocking for at most
     /// <paramref name="limit"/>. May be called on any thread; never throws.</summary>
     public void LightsOffNow(TimeSpan limit)
     {

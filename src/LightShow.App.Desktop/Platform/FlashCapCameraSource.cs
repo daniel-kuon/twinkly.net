@@ -16,6 +16,7 @@ public sealed class FlashCapCameraSource : ICameraSource
     private TaskCompletionSource<GrayImage>? _next;
     private DirectShowExposure? _exposure;
     private bool _fixed;
+    private int _generation; // counts starts and stops: a start that finds it changed was stopped while it opened
 
     public (int Min, int Max)? ExposureRange => OperatingSystem.IsWindows() && _exposure is { } e ? (e.Min, e.Max) : null;
     public bool SetExposure(int? value)
@@ -61,14 +62,28 @@ public sealed class FlashCapCameraSource : ICameraSource
             .ThenByDescending(c => c.Width * c.Height)
             .ThenByDescending(c => (double)c.FramesPerSecond.Numerator / c.FramesPerSecond.Denominator)
             .First();
+        int mine = Interlocked.Increment(ref _generation);
         var device = await descriptor.OpenAsync(format, OnFrame, ct);
-        await device.StartAsync(ct);
+        try
+        {
+            await device.StartAsync(ct);
+            // Stopped (or started again) while the webcam was opening, which can take long: this one must not run on.
+            if (mine != Volatile.Read(ref _generation)) throw new OperationCanceledException("The camera was stopped while it was starting.");
+        }
+        catch
+        {
+            try { await device.StopAsync(); }
+            catch (Exception) { /* it never started */ }
+            await device.DisposeAsync();
+            throw;
+        }
         _device = device;
         _exposure = OperatingSystem.IsWindows() ? DirectShowExposure.Open(descriptor.Name) : null;
     }
 
     public async Task StopAsync()
     {
+        Interlocked.Increment(ref _generation);
         if (Interlocked.Exchange(ref _device, null) is not { } device) return;
         SetExposure(null); // do not leave the webcam dark for the next program
         _exposure = null;
