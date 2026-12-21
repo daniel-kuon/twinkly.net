@@ -1,0 +1,101 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Pages.CorrectionView"
+             x:DataType="p:CorrectionViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.h">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,12,0,0" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Opacity" Value="0.7" />
+    </Style>
+  </UserControl.Styles>
+  <!-- ponytail: a fixed side column, made for a desktop window; stack it under the 3D view for the phone when it is used there. -->
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Text="Correct" FontSize="24" Margin="0,0,0,8" />
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
+    <ScrollViewer DockPanel.Dock="Left" Width="320" Margin="0,0,16,0">
+      <StackPanel Spacing="6" Margin="0,0,12,0">
+        <TextBlock Text="Installation" />
+        <ComboBox ItemsSource="{Binding Installations}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" />
+        <TextBlock Classes="hint" Text="{Binding Summary}" />
+        <TextBlock Classes="hint" Text="Green: measured. Orange: uncertain. Yellow: interpolated. Blue: corrected by hand." />
+        <ToggleSwitch IsChecked="{Binding OnLights}" OnContent="On the real lights" OffContent="Real lights off" />
+        <TextBlock Classes="hint" Text="On: the selected LED blinks on the real lights and the slice check lights its slice." />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Content="Save" Command="{Binding SaveCommand}" Classes="accent" />
+          <Button Content="Undo" Command="{Binding UndoCommand}" />
+        </StackPanel>
+
+        <TextBlock Classes="h" Text="LEDs" />
+        <ComboBox ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" HorizontalAlignment="Stretch" />
+        <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Height="180" />
+
+        <TextBlock Classes="h" Text="Selected LED" />
+        <TextBlock Classes="hint" Text="{Binding SelectedText}" />
+        <TextBlock Classes="hint" Text="Drag it in the 3D view, or move it one step along an axis:" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="Step" VerticalAlignment="Center" />
+          <NumericUpDown Value="{Binding Step}" Minimum="0" Increment="0.01" FormatString="0.###" Width="130" />
+          <TextBlock Text="{Binding StepUnit}" VerticalAlignment="Center" />
+        </StackPanel>
+        <UniformGrid Columns="6">
+          <Button Content="X−" Command="{Binding NudgeCommand}" CommandParameter="X-" HorizontalAlignment="Stretch" />
+          <Button Content="X+" Command="{Binding NudgeCommand}" CommandParameter="X+" HorizontalAlignment="Stretch" />
+          <Button Content="Y−" Command="{Binding NudgeCommand}" CommandParameter="Y-" HorizontalAlignment="Stretch" />
+          <Button Content="Y+" Command="{Binding NudgeCommand}" CommandParameter="Y+" HorizontalAlignment="Stretch" />
+          <Button Content="Z−" Command="{Binding NudgeCommand}" CommandParameter="Z-" HorizontalAlignment="Stretch" />
+          <Button Content="Z+" Command="{Binding NudgeCommand}" CommandParameter="Z+" HorizontalAlignment="Stretch" />
+        </UniformGrid>
+        <Button Content="Interpolate from neighbours" Command="{Binding InterpolateCommand}" HorizontalAlignment="Stretch" />
+        <Button Content="Mark as correct" Command="{Binding MarkCorrectCommand}" HorizontalAlignment="Stretch" />
+
+        <TextBlock Classes="h" Text="Slice check" />
+        <TextBlock Classes="hint" Text="Lights the LEDs the scan puts inside a slice. Move it through: a light that is on ahead of or behind the slice is misplaced. Tap it to fix it." />
+        <ToggleSwitch IsChecked="{Binding Slice.IsOn}" OnContent="Slice on" OffContent="Slice off" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="Axis" VerticalAlignment="Center" />
+          <ComboBox ItemsSource="{Binding Slice.Axes}" SelectedItem="{Binding Slice.Axis}" Width="80" />
+          <TextBlock Text="Thickness" VerticalAlignment="Center" />
+          <NumericUpDown Value="{Binding Slice.Thickness}" Minimum="0" Increment="0.01" FormatString="0.###" Width="120" />
+          <TextBlock Text="{Binding Slice.Unit}" VerticalAlignment="Center" />
+        </StackPanel>
+        <Slider Minimum="{Binding Slice.Minimum}" Maximum="{Binding Slice.Maximum}" Value="{Binding Slice.Position}" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="{Binding Slice.Position, StringFormat='Position {0:0.##}'}" />
+          <TextBlock Text="{Binding Slice.Unit}" />
+          <TextBlock Classes="hint" Text="{Binding SliceSummary}" />
+        </StackPanel>
+        <TextBlock Text="Brightness on the lights" />
+        <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+
+        <TextBlock Classes="h" Text="Automatic check" />
+        <TextBlock Classes="hint" Text="Stand somewhere you did not scan from, point the camera at the lights and capture: every LED seen is compared with where the scan says it should appear." />
+        <TextBlock Classes="hint" Foreground="Orange" Text="{Binding Verification.Unavailable}"
+                   IsVisible="{Binding Verification.Unavailable, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding Verification.IsAvailable}">
+          <Button Content="Capture and check" Command="{Binding Verification.CaptureCommand}" />
+          <Button Content="Cancel" Command="{Binding Verification.CaptureCancelCommand}" />
+        </StackPanel>
+        <ComboBox ItemsSource="{Binding Verification.Cameras}" SelectedIndex="{Binding Verification.CameraIndex}" HorizontalAlignment="Stretch"
+                  IsVisible="{Binding Verification.Cameras.Count}" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <TextBlock Text="Misplaced from" VerticalAlignment="Center" />
+          <NumericUpDown Value="{Binding Verification.ThresholdPixels}" Minimum="1" Increment="1" FormatString="0.#" Width="120" />
+          <TextBlock Text="px" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Text="{Binding Verification.Status}" TextWrapping="Wrap" />
+        <ListBox ItemsSource="{Binding Verification.Issues}" SelectedItem="{Binding Verification.SelectedIssue}" MaxHeight="160"
+                 IsVisible="{Binding Verification.Issues.Count}" />
+      </StackPanel>
+    </ScrollViewer>
+    <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"
+                      SlicePlane="{Binding Slice.Plane}" DisplayUnit="{Binding DisplayUnit}" DragCommand="{Binding DragCommand}"
+                      Glow="False" Background="#101216" />
+  </DockPanel>
+</UserControl>

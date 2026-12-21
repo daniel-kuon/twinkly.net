@@ -19,6 +19,11 @@ public readonly record struct SlicePlane(SliceAxis Axis, float Position, float T
 /// <summary>A camera pose to draw as a wireframe pyramid (a scan stop). Meters; field of view in radians; aspect = width / height.</summary>
 public readonly record struct CameraFrustum(Vector3 Position, Vector3 Forward, Vector3 Up, float VerticalFieldOfView, float Aspect);
 
+/// <summary>One step of dragging the selected point (<see cref="PointCloudView.DragCommand"/>).</summary>
+/// <param name="Delta">Movement in the view's screen plane since the last step, in meters.</param>
+/// <param name="Start">The first step of a drag gesture.</param>
+public readonly record struct PointDrag(Vector3 Delta, bool Start);
+
 /// <summary>3D view of LED positions (meters, +Y up) as depth-sorted glowing dots.
 /// Drag orbits, right/middle drag or two fingers pan, wheel or pinch zooms, tap selects, double tap re-frames.
 /// Assign a new list to <see cref="Positions"/> when positions change. <see cref="Colors"/> may be replaced, or
@@ -39,6 +44,8 @@ public class PointCloudView : Control
         AvaloniaProperty.Register<PointCloudView, CoordinateUnit>(nameof(DisplayUnit), CoordinateUnit.Meters);
     public static readonly StyledProperty<ViewCamera> CameraProperty =
         AvaloniaProperty.Register<PointCloudView, ViewCamera>(nameof(Camera), ViewCamera.Default, defaultBindingMode: BindingMode.TwoWay);
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> DragCommandProperty =
+        AvaloniaProperty.Register<PointCloudView, System.Windows.Input.ICommand?>(nameof(DragCommand));
     public static readonly StyledProperty<double> PointSizeProperty =
         AvaloniaProperty.Register<PointCloudView, double>(nameof(PointSize), 3.0);
     public static readonly StyledProperty<bool> GlowProperty =
@@ -57,6 +64,9 @@ public class PointCloudView : Control
     /// <summary>Unit of the axis labels: bounding-box size in meters, or 100 %.</summary>
     public CoordinateUnit DisplayUnit { get => GetValue(DisplayUnitProperty); set => SetValue(DisplayUnitProperty, value); }
     public ViewCamera Camera { get => GetValue(CameraProperty); set => SetValue(CameraProperty, value); }
+    /// <summary>If set, a drag that starts on the selected point moves it instead of orbiting: the command gets a
+    /// <see cref="PointDrag"/> per pointer move and is expected to move the point (a new <see cref="Positions"/> list).</summary>
+    public System.Windows.Input.ICommand? DragCommand { get => GetValue(DragCommandProperty); set => SetValue(DragCommandProperty, value); }
     /// <summary>Dot radius in pixels for a point at the camera target's depth.</summary>
     public double PointSize { get => GetValue(PointSizeProperty); set => SetValue(PointSizeProperty, value); }
     /// <summary>Draw a translucent halo around lit points (off for flat status dots).</summary>
@@ -94,7 +104,7 @@ public class PointCloudView : Control
     private readonly FormattedText?[] _labels = new FormattedText?[3];
     private readonly Dictionary<int, Point> _pointers = new();
     private Point _pressPosition;
-    private bool _moved, _panning;
+    private bool _moved, _panning, _dragging;
 
     static PointCloudView()
     {
@@ -314,6 +324,9 @@ public class PointCloudView : Control
             _pressPosition = position;
             _panning = p.IsRightButtonPressed || p.IsMiddleButtonPressed;
             _moved = false;
+            _dragging = !_panning && DragCommand != null && SelectedIndex >= 0 && Positions is { } points &&
+                        Camera.Projection((float)Bounds.Width, (float)Bounds.Height).HitTest(points, new Vector2((float)position.X, (float)position.Y),
+                            (float)(e.Pointer.Type == PointerType.Mouse ? MouseHitRadius : TouchHitRadius)) == SelectedIndex;
         }
         else
         {
@@ -332,8 +345,18 @@ public class PointCloudView : Control
         if (_pointers.Count == 1)
         {
             if (!_moved && Math.Abs(position.X - _pressPosition.X) < TapSlop && Math.Abs(position.Y - _pressPosition.Y) < TapSlop) return;
+            bool wasMoved = _moved;
             _moved = true;
             float dx = (float)(position.X - last.X), dy = (float)(position.Y - last.Y);
+            if (_dragging && Positions is { } points && SelectedIndex >= 0 && SelectedIndex < points.Count)
+            {
+                var projection = camera.Projection((float)Bounds.Width, height);
+                if (projection.Project(points[SelectedIndex], out _, out float depth))
+                    DragCommand?.Execute(new PointDrag((projection.Right * dx - projection.Up * dy) * (depth / projection.FocalLength), !wasMoved));
+                _pointers[e.Pointer.Id] = position;
+                e.Handled = true;
+                return;
+            }
             camera = _panning ? camera.Pan(dx, dy, height) : camera.Orbit(-dx * OrbitRadiansPerPixel, dy * OrbitRadiansPerPixel);
         }
         else if (_pointers.Count == 2)

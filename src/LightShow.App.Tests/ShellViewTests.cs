@@ -37,7 +37,7 @@ public sealed class ShellViewTests : IDisposable
     {
         var (_, nav) = Show(1200);
         Assert.Equal(Dock.Left, DockPanel.GetDock(nav));
-        Assert.Equal(8, nav.ItemCount);
+        Assert.Equal(9, nav.ItemCount);
         Assert.Equal(Orientation.Vertical, nav.GetVisualDescendants().OfType<StackPanel>().First().Orientation);
     }
 
@@ -53,7 +53,7 @@ public sealed class ShellViewTests : IDisposable
     public void Selecting_a_tab_shows_that_screen()
     {
         var (window, nav) = Show(1200);
-        nav.SelectedIndex = 7;
+        nav.SelectedIndex = 8;
         Assert.IsType<SettingsViewModel>(((ShellViewModel)((MainView)window.Content!).DataContext!).CurrentPage);
     }
 }

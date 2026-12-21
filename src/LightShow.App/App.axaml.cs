@@ -74,6 +74,8 @@ public partial class App : Application
                 () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
             .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>(),
                 s.GetRequiredService<DeviceSession>(), s.GetRequiredService<OutputEngine>()))
+            .AddSingleton<PageViewModel>(s => new CorrectionViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+                s.GetRequiredService<DeviceSession>(), s.GetService<ICameraSource>()))
             .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 document: s.GetRequiredService<ShowDocument>()))
             .AddSingleton<PageViewModel>(s => new TimelineViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),

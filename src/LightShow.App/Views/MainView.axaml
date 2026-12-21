@@ -131,6 +131,9 @@
         <DataTemplate x:DataType="pages:ScanViewModel">
           <pages:ScanView />
         </DataTemplate>
+        <DataTemplate x:DataType="pages:CorrectionViewModel">
+          <pages:CorrectionView />
+        </DataTemplate>
         <DataTemplate x:DataType="pages:EffectTestViewModel">
           <pages:EffectTestView />
         </DataTemplate>
