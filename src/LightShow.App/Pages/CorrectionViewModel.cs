@@ -442,8 +442,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
     private void Load()
     {
         OnLights = false; // what is lit belongs to the installation that was open
-        FillGapsCancelCommand.Execute(null);
-        StopPlacing();
+        _ = StopPlacing(); // also ends a gap pass
         _rays.Clear();
         _undo.Clear();
         (_inst, _id, IsDirty) = (null, null, false);
@@ -666,6 +665,11 @@ public sealed partial class CorrectionViewModel : PageViewModel
                 Status = "Every LED has a measured position: there are no gaps to fill.";
                 return;
             }
+            // The pass takes the lights and works out the camera's place itself: placing by camera ends (the camera
+            // stays on for the pass), and a search for the camera that is under way ends first.
+            EndPlacing();
+            LocateCameraCancelCommand.Execute(null);
+            await (LocateCameraCommand.ExecutionTask ?? Task.CompletedTask);
             var (lease, devices) = await TakeLightsAsync(inst, "filling the gaps", ct);
             using var _ = lease;
             bool started = await GapFillService.StartCameraAsync(_camera, Verification.Cameras, Verification.CameraIndex, CameraStartTimeout, ct);
@@ -680,7 +684,7 @@ public sealed partial class CorrectionViewModel : PageViewModel
             }
             finally
             {
-                if (started && !IsPlacing) await StopCameraAsync();
+                if (!IsPlacing) await StopCameraAsync();
             }
         }
         catch (OperationCanceledException) { Status = "Cancelled. The lights are off."; }
@@ -704,6 +708,8 @@ public sealed partial class CorrectionViewModel : PageViewModel
         // finding it fails. The camera keeps running.
         (IsPlacing, _fix, CameraImage) = (false, null, null);
         _clickedHere.Clear();
+        FillGapsCancelCommand.Execute(null); // one pass at a time
+        await (FillGapsCommand.ExecutionTask ?? Task.CompletedTask);
         try
         {
             CameraFix fix;
@@ -730,13 +736,23 @@ public sealed partial class CorrectionViewModel : PageViewModel
         }
     }
 
-    /// <summary>Ends placing by camera and frees the camera.</summary>
+    private void EndPlacing()
+    {
+        (IsPlacing, _fix, CameraImage, Freeze) = (false, null, null, false);
+        _clickedHere.Clear();
+    }
+
+    /// <summary>Ends placing by camera and a pass that is under way (which switches the lights off as it ends), then
+    /// frees the camera. Never throws.</summary>
     [RelayCommand]
-    private void StopPlacing()
+    private async Task StopPlacing()
     {
         LocateCameraCancelCommand.Execute(null);
-        (IsPlacing, _fix, CameraImage, Freeze) = (false, null, null, false);
-        _ = StopCameraAsync();
+        FillGapsCancelCommand.Execute(null);
+        EndPlacing();
+        await (LocateCameraCommand.ExecutionTask ?? Task.CompletedTask); // neither faults
+        await (FillGapsCommand.ExecutionTask ?? Task.CompletedTask);
+        if (!IsPlacing) await StopCameraAsync(); // not if placing was started again meanwhile
     }
 
     partial void OnFreezeChanged(bool value) => _ = RefreezeAsync();
@@ -880,10 +896,11 @@ public sealed partial class CorrectionViewModel : PageViewModel
         try
         {
             Verification.CaptureCancelCommand.Execute(null);
-            FillGapsCancelCommand.Execute(null);
-            StopPlacing();
             SaveIfDirty(); // first: switching the lights off can take seconds, and the app may be closing
             OnLights = false;
+            await StopPlacing(); // waits for a pass to end: then its lights are off and the camera is free
+            await (Verification.CaptureCommand.ExecutionTask ?? Task.CompletedTask);
+            SaveIfDirty(); // what a pass still placed
             await SyncOutputAsync();
         }
         catch (Exception) { /* the shell does not wait for this and must not see it fail */ }

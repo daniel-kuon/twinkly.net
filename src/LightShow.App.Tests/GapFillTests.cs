@@ -522,6 +522,49 @@ public sealed class GapFillTests : IDisposable
     }
 
     [Fact]
+    public async Task Fill_gaps_ends_placing_by_camera_and_frees_the_camera_afterwards()
+    {
+        var rig = Rig.Wall();
+        var camera = rig.Camera();
+        var (vm, _) = Correct(rig, camera);
+        await vm.LocateCameraCommand.ExecuteAsync(null);
+        Assert.True(vm.IsPlacing, vm.Status);
+
+        await vm.FillGapsCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("20 LEDs placed.", vm.Status);
+        Assert.False(vm.IsPlacing);
+        Assert.Null(vm.CameraImage);
+        Assert.False(vm.OnLights);
+        Assert.False(camera.IsRunning);
+        Assert.True(rig.Device.IsOff);
+    }
+
+    [Fact]
+    public async Task Leaving_the_screen_waits_for_a_running_pass_to_end()
+    {
+        var rig = Rig.Wall();
+        var camera = rig.Camera();
+        var (vm, _) = Correct(rig, camera);
+        Task? leave = null;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.Status) && vm.Status.StartsWith("Looking for LED 3 ")) leave ??= vm.LeaveAsync();
+        };
+
+        var pass = vm.FillGapsCommand.ExecuteAsync(null);
+        while (leave == null && !pass.IsCompleted) await Task.Delay(5, Ct);
+        Assert.NotNull(leave);
+        await leave;
+
+        Assert.True(pass.IsCompleted);
+        Assert.StartsWith("Cancelled.", vm.Status);
+        Assert.False(vm.IsDirty);
+        Assert.False(camera.IsRunning);
+        Assert.True(rig.Device.IsOff);
+    }
+
+    [Fact]
     public async Task Scan_screen_fills_the_gaps_of_the_saved_scan_and_saves_it()
     {
         var rig = Rig.Wall();
