@@ -83,10 +83,11 @@ public sealed partial class ClipViewModel : ObservableObject
     [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(Title))]
     internal void Load(int trackIndex, string title)
     {
+        bool was = _quiet;
         _quiet = true;
         (TrackIndex, Title) = (trackIndex, title);
         (Start, Duration, FadeIn, FadeOut) = (Clip.Start, Clip.Duration, Clip.FadeIn, Clip.FadeOut);
-        _quiet = false;
+        _quiet = was;
     }
 
     public Clip Clip { get; }
@@ -213,6 +214,12 @@ public sealed partial class TimelineViewModel : PageViewModel
     private DispatcherTimer? _timer;
     private bool _connecting, _selecting, _loadingCopy;
     private Task _stopping = Task.CompletedTask;
+    private Action? _unwatchView;  // takes this screen's handlers off _view
+    private DeviceSession? _viewSession; // _view's stand-in devices
+    private readonly List<string> _undo = [], _redo = []; // the show's timelines and groups as JSON, newest last
+    private object? _lastStep;     // what the newest undo step was taken for: more of the same joins it
+    private int _operation;        // > 0 inside an operation: it is one undo step
+    private bool _restoring;
 
     /// <param name="music">Reads and analyses music files (and loads them into <paramref name="player"/>); without it
     /// timelines play without sound.</param>
@@ -227,11 +234,11 @@ public sealed partial class TimelineViewModel : PageViewModel
         _engineClock = new EngineClock(this);
         _ctx = new EditorContext(settings, change =>
         {
-            Edit(() =>
+            Operation(_proxy, () => Edit(() =>
             {
                 change();
                 if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask) = (p.Blend, p.Opacity, p.Priority, p.Mask);
-            });
+            }));
             Changed?.Invoke();
         });
         Watch(output);
@@ -273,19 +280,21 @@ public sealed partial class TimelineViewModel : PageViewModel
     public double Length
     {
         get => EditingGroup?.Length ?? SelectedTimeline?.Length ?? 0;
-        set
+        set => Operation("length", () => SetLength(value));
+    }
+
+    private void SetLength(double value)
+    {
+        if (Current is not { } current || !double.IsFinite(value)) return;
+        double length = Math.Max(value, 0.1);
+        Edit(() =>
         {
-            if (Current is not { } current || !double.IsFinite(value)) return;
-            double length = Math.Max(value, 0.1);
-            Edit(() =>
-            {
-                current.Length = length;
-                if (EditingGroup is { } group) group.Length = length;
-            });
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(TimeText));
-            Changed?.Invoke();
-        }
+            current.Length = length;
+            if (EditingGroup is { } group) group.Length = length;
+        });
+        OnPropertyChanged(nameof(Length));
+        OnPropertyChanged(nameof(TimeText));
+        Changed?.Invoke();
     }
 
     public ObservableCollection<TrackViewModel> Tracks { get; } = [];
@@ -361,20 +370,41 @@ public sealed partial class TimelineViewModel : PageViewModel
             else change();
     }
 
-    private void Watch(OutputEngine engine)
+    /// <returns>Takes the handlers off the engine again.</returns>
+    private Action Watch(OutputEngine engine)
     {
-        engine.StatusChanged += () =>
+        Action status = () =>
         {
             if (engine != _active || !IsOutputOn || _connecting) return; // another screen's output, or the engine stopping what played before
             Status = engine.StatusText;
             if (engine.Status != OutputStatus.Stopped) return;
             IsOutputOn = false; // it stopped by itself
             Pause();
+            DropView();
         };
-        engine.FrameRendered += frame =>
+        Action<Rgb[]> rendered = frame =>
         {
             if (IsOutputOn && engine == _active && In3D) Colors = frame;
         };
+        engine.StatusChanged += status;
+        engine.FrameRendered += rendered;
+        return () =>
+        {
+            engine.StatusChanged -= status;
+            engine.FrameRendered -= rendered;
+        };
+    }
+
+    /// <summary>Lets go of the engine that played for the 3D view only, once it has stopped.</summary>
+    private void DropView()
+    {
+        if (_view is not { IsRunning: false }) return;
+        _unwatchView?.Invoke();
+        var session = _viewSession;
+        (_unwatchView, _viewSession) = (null, null);
+        if (_active == _view) _active = _output;
+        Edit(() => _view = null);
+        if (session != null) _ = session.DisposeAsync().AsTask(); // virtual devices: nothing to wait for
     }
 
     [RelayCommand]
@@ -444,8 +474,9 @@ public sealed partial class TimelineViewModel : PageViewModel
         await Stop();
         try
         {
-            SetShow(_workspace.LoadShow(name), name);
+            var show = _workspace.LoadShow(name);
             Status = $"Opened '{name}'.";
+            SetShow(show, name); // may have more to say, e.g. about the timeline's music
         }
         catch (Exception e) { Status = e.Message; }
     }
@@ -464,6 +495,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     private void SetShow(Show show, string name)
     {
+        ForgetUndo();
         _show = _ctx.Show = show;
         ShowName = name;
         if (show.Timelines.Count == 0) show.Timelines.Add(NewTimeline(1));
@@ -483,18 +515,18 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void AddTimeline()
     {
         var timeline = NewTimeline(Timelines.Count + 1);
-        Edit(() => _show.Timelines.Add(timeline));
+        Operation(null, () => Edit(() => _show.Timelines.Add(timeline)));
         Timelines.Add(timeline);
         EditingGroup = null;
         SelectedTimeline = timeline;
     }
 
-    partial void OnSelectedTimelineChanged(Timeline? value)
+    partial void OnSelectedTimelineChanged(Timeline? oldValue, Timeline? newValue)
     {
-        if (value == null) return; // the list is being rebuilt
+        if (newValue == null) return; // the list is being rebuilt
         TargetChanged();
         OnPropertyChanged(nameof(MusicName));
-        _ = AttachMusic();
+        if (!_restoring) _ = AttachMusic();
     }
 
     partial void OnEditingGroupChanged(GroupDefinition? value) => TargetChanged();
@@ -502,7 +534,9 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>Another timeline or group is shown: from its start, and it is what plays from here on.</summary>
     private void TargetChanged()
     {
+        if (_restoring) return; // undo and redo show the result themselves, with the playhead where it is
         Pause();
+        _lastStep = null;
         foreach (var clip in Clips) clip.IsSelected = false;
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
@@ -533,14 +567,20 @@ public sealed partial class TimelineViewModel : PageViewModel
             Status = "Music cannot be played here.";
             return;
         }
+        if (ProjectPackage.IsNetworkPath(path))
+        {
+            Status = NetworkMusic(path);
+            return;
+        }
         await Stop();
         try
         {
             string hash = await Task.Run(() => Hash(path));
-            Edit(() => (timeline.MusicPath, timeline.MusicHash) = (path, hash));
+            Operation(null, () => Edit(() => (timeline.MusicPath, timeline.MusicHash) = (path, hash)));
             OnPropertyChanged(nameof(MusicName));
             await AttachMusic();
-            if (Analysis is { } analysis && SelectedTimeline == timeline && EditingGroup == null && Length < analysis.Duration) Length = analysis.Duration;
+            if (Analysis is { } analysis && SelectedTimeline == timeline && EditingGroup == null && Length < analysis.Duration)
+                Operation("music length", () => SetLength(analysis.Duration));
         }
         catch (Exception e) { Status = e.Message; }
     }
@@ -550,16 +590,26 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (SelectedTimeline is not { } timeline) return;
         Pause();
-        Edit(() => (timeline.MusicPath, timeline.MusicHash) = (null, null));
+        Operation(null, () => Edit(() => (timeline.MusicPath, timeline.MusicHash) = (null, null)));
         Analysis = null;
         OnPropertyChanged(nameof(MusicName));
         Changed?.Invoke();
     }
 
+    private static string NetworkMusic(string path) =>
+        $"'{path}' is on another computer and is not opened: the timeline plays without music. Copy the file to this computer and choose it with 'Music…'.";
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, long, DateTime), string> Hashes = new();
+
+    /// <summary>The file's content hash; read once for as long as the file keeps its size and time of change.</summary>
     private static string Hash(string path)
     {
-        using var file = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(file));
+        var info = new FileInfo(path);
+        return Hashes.GetOrAdd((info.FullName, info.Length, info.LastWriteTimeUtc), _ =>
+        {
+            using var file = File.OpenRead(path);
+            return Convert.ToHexString(SHA256.HashData(file));
+        });
     }
 
     /// <summary>Gets the selected timeline's music analysed and into the player. Never throws.</summary>
@@ -573,14 +623,23 @@ public sealed partial class TimelineViewModel : PageViewModel
                 Analysis = null;
                 return;
             }
+            if (ProjectPackage.IsNetworkPath(path)) // before anything touches the file: even asking whether it exists contacts that computer
+            {
+                Analysis = null;
+                Status = NetworkMusic(path);
+                return;
+            }
             if (!File.Exists(path))
             {
                 Analysis = null;
                 Status = $"The music '{Path.GetFileName(path)}' is not there any more: the timeline plays without it.";
                 return;
             }
-            if (IsPlaying) Pause();
-            if (_music.FilePath != path || _music.Analysis == null) await _music.LoadAsync(path);
+            if (_music.FilePath != path || _music.Analysis == null)
+            {
+                if (IsPlaying) Pause();
+                await _music.LoadAsync(path);
+            }
             if (SelectedTimeline != timeline) return;
             if (_music.FilePath != path || _music.Analysis is not { } analysis)
             {
@@ -588,8 +647,11 @@ public sealed partial class TimelineViewModel : PageViewModel
                 Status = _music.Status;
                 return;
             }
-            Analysis = analysis;
-            Seek(Position);
+            if (!ReferenceEquals(Analysis, analysis))
+            {
+                Analysis = analysis;
+                Seek(Position);
+            }
             string hash = await Task.Run(() => Hash(path));
             if (timeline.MusicHash is { } made && made != hash)
                 Status = $"'{Path.GetFileName(path)}' changed since this timeline was made: the beats may have moved.";
@@ -621,7 +683,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>Reads tracks and clips again from <see cref="Current"/>; what was selected stays selected.</summary>
     private void Rebuild()
     {
-        var track = SelectedTrack?.Track;
+        var selectedTrack = SelectedTrack?.Track;
         var primary = SelectedClip?.Clip;
         var known = Clips.ToDictionary(c => c.Clip); // a clip keeps its view model, so references to it stay good
         _selecting = true;
@@ -630,9 +692,10 @@ public sealed partial class TimelineViewModel : PageViewModel
         var tracks = Current?.Tracks ?? [];
         for (int i = 0; i < tracks.Count; i++)
         {
-            Tracks.Add(new TrackViewModel(tracks[i], change =>
+            var track = tracks[i];
+            Tracks.Add(new TrackViewModel(track, change =>
             {
-                Edit(change);
+                Operation((track, "name"), () => Edit(change));
                 Changed?.Invoke();
             }));
             foreach (var clip in tracks[i].Clips)
@@ -643,7 +706,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             }
         }
         SelectedClip = Clips.FirstOrDefault(c => c.Clip == primary);
-        SelectedTrack = Tracks.FirstOrDefault(t => t.Track == track) ?? Tracks.FirstOrDefault();
+        SelectedTrack = Tracks.FirstOrDefault(t => t.Track == selectedTrack) ?? Tracks.FirstOrDefault();
         _selecting = false;
         BuildEditor();
         OnPropertyChanged(nameof(Length));
@@ -652,20 +715,39 @@ public sealed partial class TimelineViewModel : PageViewModel
     }
 
     /// <summary>Writes a clip's numbers (kept within what a clip can be) to the show.</summary>
-    private void Store(ClipViewModel vm)
+    private void Store(ClipViewModel vm) => Operation((vm.Clip, "numbers"), () =>
     {
         var clip = vm.Clip;
         static double Number(double v, double min) => double.IsFinite(v) ? Math.Max(v, min) : min;
-        Edit(() => (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) =
-            (Number(vm.Start, 0), Number(vm.Duration, MinClipSeconds), Number(vm.FadeIn, 0), Number(vm.FadeOut, 0)));
-        if (clip.Start + clip.Duration > Length) Length = clip.Start + clip.Duration;
+        var (start, duration) = Fit(Number(vm.Start, 0), Number(vm.Duration, MinClipSeconds), moved: vm.Start != clip.Start);
+        Edit(() => (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) = (start, duration, Number(vm.FadeIn, 0), Number(vm.FadeOut, 0)));
+        vm.Load(vm.TrackIndex, vm.Title); // what was out of range shows as it was stored
         Changed?.Invoke();
+    });
+
+    /// <summary>Where a clip asked to be at <paramref name="start"/> for <paramref name="duration"/> seconds ends up.
+    /// A timeline grows to hold it. A group does not: its length is what its copies loop, crop and stretch by, so
+    /// the clip is kept inside and <see cref="Status"/> says so.</summary>
+    /// <param name="moved">The start is what changed: the clip keeps its length if it can and moves back in.</param>
+    private (double Start, double Duration) Fit(double start, double duration, bool moved)
+    {
+        if (start + duration <= Length) return (start, duration);
+        if (EditingGroup is not { } group)
+        {
+            SetLength(start + duration);
+            return (start, duration);
+        }
+        start = Math.Min(start, Math.Max(0, Length - (moved ? Math.Min(duration, Length) : MinClipSeconds)));
+        duration = Math.Max(MinClipSeconds, Math.Min(duration, Length - start));
+        Status = $"The clip was kept inside the group's {Length:0.##} s. To make '{group.Name}' longer, change its Length.";
+        return (start, duration);
     }
 
     /// <summary>Selects the clip alone, or with <paramref name="add"/> adds it to (or takes it out of) the selection;
     /// null selects nothing.</summary>
     public void Select(ClipViewModel? clip, bool add = false)
     {
+        _lastStep = null;
         if (!add)
             foreach (var c in Clips) c.IsSelected = false;
         if (clip != null) clip.IsSelected = !add || !clip.IsSelected;
@@ -693,7 +775,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     /// <summary>Puts the clip's start at <paramref name="start"/> seconds (snapped) on the track with that index.</summary>
     // ponytail: clips on one track may be dropped onto each other (both then play); refuse or push when that annoys.
-    public void MoveClip(ClipViewModel clip, double start, int trackIndex)
+    public void MoveClip(ClipViewModel clip, double start, int trackIndex) => Operation((clip.Clip, "move"), () =>
     {
         if (Current is not { } current || current.Tracks.Count == 0) return;
         trackIndex = Math.Clamp(trackIndex, 0, current.Tracks.Count - 1);
@@ -709,11 +791,14 @@ public sealed partial class TimelineViewModel : PageViewModel
         }
         clip.Start = Math.Max(0, Snap(start));
         Changed?.Invoke(); // also when only the track changed
-    }
+    });
+
+    /// <summary>A drag in the lanes ended: the next one is an undo step of its own.</summary>
+    public void EndDrag() => _lastStep = null;
 
     /// <summary>Drags the clip's start (<paramref name="left"/>) or its end to <paramref name="time"/> seconds
     /// (snapped); the other edge stays.</summary>
-    public void ResizeClip(ClipViewModel clip, bool left, double time)
+    public void ResizeClip(ClipViewModel clip, bool left, double time) => Operation((clip.Clip, left ? "start" : "end"), () =>
     {
         double edge = Math.Max(0, Snap(time));
         if (left)
@@ -722,28 +807,28 @@ public sealed partial class TimelineViewModel : PageViewModel
             clip.Place(edge, clip.End - edge);
         }
         else clip.Duration = Math.Max(MinClipSeconds, edge - clip.Start);
-    }
+    });
 
     [RelayCommand]
-    private void AddTrack()
+    private void AddTrack() => Operation(null, () =>
     {
         if (Current is not { } current) return;
         var track = new Track { Name = $"Track {current.Tracks.Count + 1}" };
         Edit(() => current.Tracks.Add(track));
         Rebuild();
         SelectTrack(Tracks.Count - 1);
-    }
+    });
 
     /// <summary>Removes the selected track with its clips.</summary>
     [RelayCommand]
-    private void RemoveTrack()
+    private void RemoveTrack() => Operation(null, () =>
     {
         if (Current is not { } current || SelectedTrack is not { } track) return;
         Forget(track.Track.Clips);
         Edit(() => current.Tracks.Remove(track.Track));
         Rebuild();
         Validate();
-    }
+    });
 
     /// <summary>Places <see cref="SelectedEffect"/> at the playhead on the selected track, two seconds long (to the beat).</summary>
     [RelayCommand]
@@ -752,22 +837,22 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (SelectedEffect is { } info) Place(info.Create(), 2);
     }
 
-    private void Place(Effect content, double seconds)
+    private void Place(Effect content, double seconds) => Operation(null, () =>
     {
         if (Current is not { } current) return;
         if (SelectedTrack == null) AddTrack();
         var track = SelectedTrack!.Track;
         double start = Math.Max(0, Snap(Position)), end = Snap(start + seconds);
-        var clip = new Clip { Start = start, Duration = end - start >= MinClipSeconds ? end - start : seconds, Content = content };
+        var (from, duration) = Fit(start, end - start >= MinClipSeconds ? end - start : seconds, moved: true);
+        var clip = new Clip { Start = from, Duration = duration, Content = content };
         Edit(() => track.Clips.Add(clip));
-        if (clip.Start + clip.Duration > Length) Length = clip.Start + clip.Duration;
         Rebuild();
         Select(Clips.First(c => c.Clip == clip));
-    }
+    });
 
     /// <summary>Removes the selected clips.</summary>
     [RelayCommand]
-    private void RemoveClips()
+    private void RemoveClips() => Operation(null, () =>
     {
         if (Current is not { } current) return;
         var gone = Clips.Where(c => c.IsSelected).Select(c => c.Clip).ToList();
@@ -779,7 +864,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         });
         Rebuild();
         Validate();
-    }
+    });
 
     /// <summary>Clips of the edited group are going away: what the group exposed of them goes too.</summary>
     private void Forget(IEnumerable<Clip> clips)
@@ -794,7 +879,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void RebuildGroups(GroupDefinition? select)
     {
         Groups.Clear();
-        foreach (var group in _show.Groups) Groups.Add(new GroupViewModel(group, Edit));
+        foreach (var group in _show.Groups) Groups.Add(new GroupViewModel(group, change => Operation((group, "name"), () => Edit(change))));
         SelectedGroup = Groups.FirstOrDefault(g => g.Definition == select) ?? Groups.FirstOrDefault();
     }
 
@@ -818,7 +903,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>Turns the selected clips into a group and puts one copy of it where they were, on a track of its own.
     /// The clips keep their tracks' blending and masks inside the group.</summary>
     [RelayCommand]
-    private void GroupSelection()
+    private void GroupSelection() => Operation(null, () =>
     {
         if (Current is not { } current) return;
         var clips = Clips.Where(c => c.IsSelected).Select(c => c.Clip).ToHashSet();
@@ -850,7 +935,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         Rebuild();
         Select(Clips.First(c => c.Clip == copy));
         Status = $"Made '{group.Name}'. Place more copies with 'Place copy'; 'Edit group' changes them all.";
-    }
+    });
 
     /// <summary>Shows the selected group's content in the lanes: what is changed there changes every copy.</summary>
     [RelayCommand]
@@ -878,7 +963,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     /// <summary>Gives the selected copy a group of its own ("… copy"): editing either group no longer changes the other.</summary>
     [RelayCommand]
-    private void MakeIndependent()
+    private void MakeIndependent() => Operation(null, () =>
     {
         if (_copy is not { } copy) return;
         try
@@ -894,16 +979,16 @@ public sealed partial class TimelineViewModel : PageViewModel
         RebuildGroups(own);
         Rebuild(); // clip titles
         Status = $"The copy now plays its own group '{own?.Name}'.";
-    }
+    });
 
     partial void OnCopyTimeModeChanged(GroupTimeMode value)
     {
-        if (!_loadingCopy && _copy is { } copy) Edit(() => copy.TimeMode = value);
+        if (!_loadingCopy && _copy is { } copy) Operation(null, () => Edit(() => copy.TimeMode = value));
     }
 
     /// <summary>Drops the selected copy's values for parameters its group does not expose.</summary>
     [RelayCommand]
-    private void RemoveUnknownOverrides()
+    private void RemoveUnknownOverrides() => Operation(null, () =>
     {
         if (_copy is not { } copy || _show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition) return;
         Edit(() =>
@@ -912,11 +997,11 @@ public sealed partial class TimelineViewModel : PageViewModel
         });
         BuildEditor();
         Validate();
-    }
+    });
 
     /// <summary>Makes <see cref="SelectedExposable"/> of the selected clip adjustable on the copies of the edited group.</summary>
     [RelayCommand]
-    private void Expose()
+    private void Expose() => Operation(null, () =>
     {
         if (EditingGroup is not { } group || SelectedClip is not { } clip || SelectedExposable is not { } param) return;
         if (group.Exposed.Exists(e => e.ClipId == clip.Clip.Id && e.ParamName == param)) return;
@@ -925,12 +1010,12 @@ public sealed partial class TimelineViewModel : PageViewModel
         var exposed = new ExposedParam(name, clip.Clip.Id, param);
         Edit(() => group.Exposed.Add(exposed));
         Exposed.Add(exposed);
-    }
+    });
 
     /// <summary>The parameter is no longer adjustable; the values copies had set for it are dropped.</summary>
     // ponytail: an exposed parameter cannot be renamed (the copies' values hang on the name); remove and expose again.
     [RelayCommand]
-    private void Unexpose(ExposedParam exposed)
+    private void Unexpose(ExposedParam exposed) => Operation(null, () =>
     {
         if (EditingGroup is not { } group) return;
         Edit(() =>
@@ -939,12 +1024,19 @@ public sealed partial class TimelineViewModel : PageViewModel
             foreach (var copy in Copies().Where(c => c.DefinitionId == group.Id)) copy.Overrides.Remove(exposed.Name);
         });
         Exposed.Remove(exposed);
-    }
+    });
 
     /// <summary>Builds what the side panel shows for the selected track and clip.</summary>
     private void BuildEditor()
     {
         if (_selecting) return;
+        _operation++; // what the editors set while they are built is no undo step
+        try { BuildEditorCore(); }
+        finally { _operation--; }
+    }
+
+    private void BuildEditorCore()
+    {
         var track = SelectedTrack?.Track;
         var clip = SelectedClip?.Clip;
         _proxyTrack = track;
@@ -962,13 +1054,107 @@ public sealed partial class TimelineViewModel : PageViewModel
         CopyTimeMode = _copy?.TimeMode ?? default;
         _loadingCopy = false;
         Overrides.Clear();
-        foreach (var exposed in definition?.Exposed ?? []) Overrides.Add(new OverrideViewModel(exposed, _copy!, definition!, Edit));
+        foreach (var exposed in definition?.Exposed ?? []) Overrides.Add(new OverrideViewModel(exposed, _copy!, definition!, change => Operation((_copy, exposed.Name), () => Edit(change))));
         var unknown = definition == null ? [] : _copy!.Overrides.Keys.Where(n => definition.Exposed.TrueForAll(e => e.Name != n)).ToList();
         UnknownOverrides = unknown.Count == 0 ? null
             : $"This copy has values for {string.Join(", ", unknown.Select(n => $"'{n}'"))}, which the group does not expose: they do nothing.";
 
         ExposableParams = EditingGroup != null && clip != null ? [.. clip.Content.Params.Keys.Order()] : [];
         SelectedExposable = ExposableParams.FirstOrDefault();
+    }
+
+    // ----- undo -----
+
+    [ObservableProperty] public partial bool CanUndo { get; private set; }
+    [ObservableProperty] public partial bool CanRedo { get; private set; }
+
+    private const int UndoSteps = 50;
+    private sealed record Snapshot(List<Timeline> Timelines, List<GroupDefinition> Groups);
+
+    // ponytail: a step is the show's timelines and groups as JSON, whole; store differences if shows get big.
+    private string Capture() => System.Text.Json.JsonSerializer.Serialize(new Snapshot(_show.Timelines, _show.Groups), Json);
+    private static System.Text.Json.JsonSerializerOptions Json
+    {
+        get
+        {
+            EffectRegistry.EnsureRegistered();
+            return EffectJson.Options;
+        }
+    }
+
+    /// <summary>Runs a change to the timelines or groups as one undo step. Changes inside it belong to the step;
+    /// a step with the same <paramref name="joins"/> as the one before (a drag, a slider) joins that one.</summary>
+    private void Operation(object? joins, Action change)
+    {
+        if (_operation == 0 && !_restoring && (joins == null || !Equals(joins, _lastStep)))
+        {
+            _undo.Add(Capture());
+            if (_undo.Count > UndoSteps) _undo.RemoveAt(0);
+            _redo.Clear();
+            (CanUndo, CanRedo) = (true, false);
+        }
+        if (_operation == 0) _lastStep = joins;
+        _operation++;
+        try { change(); }
+        finally { _operation--; }
+    }
+
+    private void ForgetUndo()
+    {
+        _undo.Clear();
+        _redo.Clear();
+        _lastStep = null;
+        CanUndo = CanRedo = false;
+    }
+
+    /// <summary>Takes back the last change to clips, tracks or groups (up to 50).</summary>
+    [RelayCommand]
+    private void Undo() => Step(_undo, _redo);
+
+    [RelayCommand]
+    private void Redo() => Step(_redo, _undo);
+
+    private void Step(List<string> from, List<string> to)
+    {
+        if (from.Count == 0) return;
+        to.Add(Capture());
+        var state = System.Text.Json.JsonSerializer.Deserialize<Snapshot>(from[^1], Json)!;
+        from.RemoveAt(from.Count - 1);
+        int timeline = SelectedTimeline is { } selected ? Timelines.IndexOf(selected) : 0;
+        string? group = EditingGroup?.Id;
+        _restoring = true;
+        try
+        {
+            // Into the same show object: it is what the engine and the Effects screen hold.
+            Edit(() =>
+            {
+                _show.Timelines.Clear();
+                _show.Timelines.AddRange(state.Timelines);
+                _show.Groups.Clear();
+                _show.Groups.AddRange(state.Groups);
+            });
+            if (_show.Timelines.Count == 0) _show.Timelines.Add(NewTimeline(1));
+            Timelines.Clear();
+            foreach (var t in _show.Timelines) Timelines.Add(t);
+            RebuildGroups(null);
+            foreach (var clip in Clips) clip.IsSelected = false;
+            EditingGroup = _show.Groups.Find(g => g.Id == group);
+            SelectedTimeline = Timelines[Math.Clamp(timeline, 0, Timelines.Count - 1)];
+        }
+        finally
+        {
+            _restoring = false;
+        }
+        _lastStep = null;
+        (CanUndo, CanRedo) = (_undo.Count > 0, _redo.Count > 0);
+        Exposed.Clear();
+        foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
+        Rebuild();
+        Validate();
+        OnPropertyChanged(nameof(MusicName));
+        if (Position > Length) Seek(Length);
+        if (IsOutputOn && !_connecting && Current is { } current) _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
+        _ = AttachMusic(); // the music may be part of what came back
     }
 
     // ----- playback -----
@@ -979,6 +1165,8 @@ public sealed partial class TimelineViewModel : PageViewModel
     private async Task<bool> EnsureStarted()
     {
         if (IsOutputOn) return true;
+        await _stopping; // a stop that is still switching the lights off comes first
+        if (IsOutputOn) return true; // another start got in meanwhile
         IsOutputOn = _connecting = true;
         try
         {
@@ -992,12 +1180,13 @@ public sealed partial class TimelineViewModel : PageViewModel
             else
             {
                 // The same engine on stand-in devices: what the 3D view shows is rendered exactly as for the lights.
-                _active = new OutputEngine(new DeviceSession((_, address) =>
+                _viewSession = new DeviceSession((_, address) =>
                 {
                     var d = inst.Devices.First(d => d.Address == address);
                     return new VirtualDevice(d.Id, d.PixelCount, d.Format);
-                }, _time), _time, _post) { LatencySeconds = _output.LatencySeconds };
-                Watch(_active);
+                }, _time);
+                _active = new OutputEngine(_viewSession, _time, _post) { LatencySeconds = _output.LatencySeconds };
+                _unwatchView = Watch(_active);
                 Edit(() => _view = _active);
             }
             await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60));
@@ -1005,6 +1194,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             {
                 IsOutputOn = false;
                 await _active.StopAsync();
+                DropView();
                 return false;
             }
             _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
@@ -1016,6 +1206,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             IsOutputOn = false;
             Status = e.Message;
+            DropView();
             return false;
         }
         finally
@@ -1101,8 +1292,10 @@ public sealed partial class TimelineViewModel : PageViewModel
 
         async Task SwitchOff()
         {
-            await _active.StopAsync();
-            Status = _active.StatusText is { Length: > 0 } text ? text : "Stopped.";
+            var engine = _active;
+            await engine.StopAsync();
+            Status = engine.StatusText is { Length: > 0 } text ? text : "Stopped.";
+            DropView();
         }
     }
 }

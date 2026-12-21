@@ -194,8 +194,10 @@ public sealed class TimelineTests : IDisposable
         _vm.GroupSelectionCommand.Execute(null);
         _vm.EditGroupCommand.Execute(null);
         Assert.Null(_vm.Music);
+        _vm.ResizeClip(_vm.Clips.Single(), left: false, 1.07);
         _vm.MoveClip(_vm.Clips.Single(), 0.13, 0);
         Assert.Equal(0.13, _vm.Clips.Single().Clip.Start);
+        Assert.Equal(1.07, _vm.Clips.Single().Clip.Duration, 6);
     }
 
     [Fact]
@@ -445,6 +447,162 @@ public sealed class TimelineTests : IDisposable
         Assert.Single(_vm.Groups);
     }
 
+    [Fact]
+    public async Task Music_on_a_network_path_is_refused_without_touching_it()
+    {
+        const string remote = @"\\192.0.2.1\share\song.mp3"; // a test address nothing answers on: touching it would hang for seconds
+        var show = new Show { Timelines = [new Timeline { Name = "T", Length = 5, MusicPath = remote, Tracks = [new Track()] }] };
+        _ws.SaveShow("remote", show);
+        _vm.SelectedShowName = "remote";
+        var sw = Stopwatch.StartNew();
+        await _vm.LoadShowCommand.ExecuteAsync(null);
+        await Until(() => _vm.Status.Contains("another computer"), "the refusal");
+        Assert.Null(_vm.Analysis);
+
+        _vm.SelectedTimeline!.MusicPath = null;
+        await _vm.LoadMusicAsync(remote);
+        Assert.Contains("another computer", _vm.Status);
+        Assert.Null(_vm.SelectedTimeline.MusicPath);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"took {sw.Elapsed.TotalSeconds:0.0} s: the path was touched");
+
+        Solid(0); // and the timeline still plays, on its own clock
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+    }
+
+    [Fact]
+    public void A_clip_stays_inside_its_group_and_numbers_out_of_range_show_as_they_were_stored()
+    {
+        var clip = Solid(0);
+        clip.Start = -3; // typed into the box
+        Assert.Equal((0.0, 0.0), (clip.Start, clip.Clip.Start));
+        clip.Duration = 0;
+        Assert.Equal((TimelineViewModel.MinClipSeconds, TimelineViewModel.MinClipSeconds), (clip.Duration, clip.Clip.Duration));
+        clip.Duration = 2;
+
+        _vm.GroupSelectionCommand.Execute(null);
+        _vm.EditGroupCommand.Execute(null);
+        var inner = _vm.Clips.Single();
+        _vm.ResizeClip(inner, left: false, 1);
+
+        _vm.MoveClip(inner, 5, 0); // dragged past the end: moved back in, as long as it was
+        Assert.Equal((1.0, 1.0), (inner.Start, inner.Duration));
+        Assert.Equal((1.0, 1.0), (inner.Clip.Start, inner.Clip.Duration));
+        Assert.Equal(2, _vm.Length);
+        Assert.Equal(2, _vm.EditingGroup!.Length);
+        Assert.Contains("kept inside the group", _vm.Status);
+
+        _vm.ResizeClip(inner, left: false, 9); // the end dragged past the end: stops there
+        Assert.Equal((1.0, 1.0), (inner.Start, inner.Duration));
+        inner.Start = 0.5;
+        inner.Duration = 7;
+        Assert.Equal((0.5, 1.5), (inner.Clip.Start, inner.Clip.Duration));
+
+        _vm.Length = 4; // the group's length is set on purpose
+        Assert.Equal(4, _vm.EditingGroup.Length);
+        inner.Duration = 3;
+        Assert.Equal(3, inner.Clip.Duration);
+
+        _vm.SeekCommand.Execute(3.5);
+        _vm.AddClipCommand.Execute(null); // two seconds do not fit at 3.5: it goes where they do
+        Assert.Equal((2.0, 2.0), (_vm.SelectedClip!.Clip.Start, _vm.SelectedClip.Clip.Duration));
+        Assert.Equal(4, _vm.Length);
+    }
+
+    [Fact]
+    public void Undo_and_redo_step_through_clip_track_and_group_operations()
+    {
+        Assert.False(_vm.CanUndo);
+        var clip = Solid(0);                         // 1
+        _vm.MoveClip(clip, 1, 0);                    // 2: one drag ...
+        _vm.MoveClip(clip, 2, 0);
+        _vm.MoveClip(clip, 3, 0);
+        _vm.EndDrag();
+        _vm.MoveClip(clip, 4, 0);                    // 3: ... and the next
+        _vm.EndDrag();
+        _vm.Select(clip);
+        _vm.Editor!.Params.First(p => p.Name == "brightness").Value = 0.5; // 4: a slider ...
+        _vm.Editor.Params.First(p => p.Name == "brightness").Value = 0.25; //    ... is one step
+        _vm.GroupSelectionCommand.Execute(null);     // 5
+        _vm.AddTrackCommand.Execute(null);           // 6
+        Assert.Equal(3, _vm.Tracks.Count);
+        Assert.Single(_vm.Groups);
+
+        double Start() => _vm.Clips.Single().Clip.Start;
+        float Brightness() => ((ConstantParam)_vm.Clips.Single().Clip.Content.Params["brightness"]).Value;
+
+        _vm.UndoCommand.Execute(null);               // the track
+        Assert.Equal(2, _vm.Tracks.Count);
+        Assert.True(_vm.CanRedo);
+        _vm.UndoCommand.Execute(null);               // the group
+        Assert.Empty(_vm.Groups);
+        Assert.False(_vm.Clips.Single().IsGroupCopy);
+        Assert.Equal((4.0, 0.25f), (Start(), Brightness()));
+        _vm.UndoCommand.Execute(null);               // the slider
+        Assert.Equal(1f, Brightness());
+        _vm.UndoCommand.Execute(null);               // the second drag
+        Assert.Equal(3, Start());
+        _vm.UndoCommand.Execute(null);               // the first drag
+        Assert.Equal(0, Start());
+        _vm.UndoCommand.Execute(null);               // the clip
+        Assert.Empty(_vm.Clips);
+        Assert.False(_vm.CanUndo);
+        _vm.UndoCommand.Execute(null);               // nothing left: nothing happens
+        Assert.Empty(_vm.Clips);
+
+        for (int i = 0; i < 5; i++) _vm.RedoCommand.Execute(null);
+        Assert.Single(_vm.Groups);
+        Assert.True(_vm.Clips.Single().IsGroupCopy);
+        Assert.Equal(4, _vm.Clips.Single().Clip.Start);
+        Assert.Equal(2, _vm.Tracks.Count);
+        Assert.True(_vm.CanRedo);
+
+        _vm.AddTrackCommand.Execute(null);           // a new change: what was undone is gone
+        Assert.False(_vm.CanRedo);
+
+        for (int i = 0; i < 60; i++) _vm.AddTrackCommand.Execute(null);
+        int undone = 0;
+        for (; _vm.CanUndo; undone++) _vm.UndoCommand.Execute(null);
+        Assert.Equal(50, undone);
+    }
+
+    [Fact]
+    public async Task Undo_while_playing_shows_in_the_next_frame_and_keeps_the_playhead()
+    {
+        var clip = Solid(0);
+        await Start();
+        Assert.Equal(1, await At(1), 3);
+        _vm.MoveClip(clip, 5, 0);
+        Assert.Equal(0, await Step());
+
+        _vm.UndoCommand.Execute(null);
+        Assert.Equal(1, _vm.Position);
+        Assert.Equal(1, await Step(), 3);
+        _vm.RedoCommand.Execute(null);
+        Assert.Equal(0, await Step());
+    }
+
+    [Fact]
+    public async Task Play_right_after_stop_waits_for_the_lights_to_be_off_and_the_3D_only_engine_is_replaced()
+    {
+        Solid(0);
+        foreach (bool lights in new[] { true, false, false })
+        {
+            _vm.OnLights = lights;
+            await _vm.PlayPauseCommand.ExecuteAsync(null);
+            Assert.True(_vm.IsPlaying, _vm.Status);
+            Assert.Equal(1, await Step(), 3);
+            Assert.Equal(lights, _engine.IsRunning);
+            var stop = _vm.StopCommand.ExecuteAsync(null); // not awaited: Play comes while it is still stopping
+            await _vm.PlayPauseCommand.ExecuteAsync(null);
+            Assert.True(stop.IsCompleted);
+            Assert.True(_vm.IsOutputOn && _vm.IsPlaying, _vm.Status);
+            Assert.Equal(1, await Step(), 3);
+            await _vm.StopCommand.ExecuteAsync(null);
+            Assert.False(_engine.IsRunning);
+        }
+    }
+
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_screen_renders_and_a_clip_is_dragged_and_resized_in_the_lanes()
     {
@@ -479,6 +637,13 @@ public sealed class TimelineTests : IDisposable
         window.MouseMove(In(210, row));
         window.MouseUp(In(210, row), MouseButton.Left);
         Assert.Equal(1, clip.Clip.Start, 3);
+        Assert.Equal(2.5, clip.Clip.Duration, 3);
+
+        // Ctrl+Z and Ctrl+Y, with the focus in the lanes after the click.
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal(2, vm.Clips.Single().Clip.Duration, 3);
+        window.KeyPressQwerty(PhysicalKey.Y, RawInputModifiers.Control);
+        clip = vm.Clips.Single();
         Assert.Equal(2.5, clip.Clip.Duration, 3);
 
         // The top band moves the playhead; an empty row selects its track.

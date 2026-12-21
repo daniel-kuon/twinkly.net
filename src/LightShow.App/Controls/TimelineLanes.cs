@@ -46,6 +46,7 @@ public class TimelineLanes : Control
     static TimelineLanes()
     {
         ClipToBoundsProperty.OverrideDefaultValue<TimelineLanes>(true);
+        FocusableProperty.OverrideDefaultValue<TimelineLanes>(true); // so Ctrl+Z reaches the screen after a click here
         TimelineProperty.Changed.AddClassHandler<TimelineLanes>((lanes, e) =>
         {
             if (e.OldValue is TimelineViewModel old)
@@ -179,6 +180,7 @@ public class TimelineLanes : Control
         if (Timeline is not { } vm) return;
         var p = e.GetPosition(this);
         e.Pointer.Capture(this);
+        Focus();
         if (p.Y < Header)
         {
             _drag = Drag.Seek;
@@ -219,6 +221,7 @@ public class TimelineLanes : Control
         base.OnPointerReleased(e);
         e.Pointer.Capture(null);
         _drag = Drag.None;
+        Timeline?.EndDrag(); // the next drag is an undo step of its own
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
