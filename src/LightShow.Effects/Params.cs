@@ -118,8 +118,11 @@ public sealed record ExpressionParam : ParamValue
 {
     private static readonly Func<ExprVars, float> Broken = _ => 0f;
 
-    // Compiled on first use and never changed after that; two threads racing here compile the same thing twice.
-    private (Func<ExprVars, float> Fn, string? Error)? _compiled;
+    private sealed record Program(Func<ExprVars, float> Fn, string? Error);
+
+    // Compiled on first use and never changed after that. One reference, so another thread sees either nothing or the
+    // finished program; two threads racing here compile the same thing twice.
+    private Program? _compiled;
 
     public ExpressionParam(string Expression) => this.Expression = Expression;
 
@@ -133,8 +136,8 @@ public sealed record ExpressionParam : ParamValue
     [JsonIgnore]
     public string? Error => Compiled.Error;
 
-    private (Func<ExprVars, float> Fn, string? Error) Compiled =>
-        _compiled ??= ExpressionCompiler.TryCompile(Expression, out var fn, out string? error) ? (fn!, null) : (Broken, error);
+    private Program Compiled =>
+        _compiled ??= ExpressionCompiler.TryCompile(Expression, out var fn, out string? error) ? new Program(fn!, null) : new Program(Broken, error);
 
     public override float Eval(EffectContext c, double localTime)
     {

@@ -161,6 +161,54 @@ public class BallsTests
     }
 
     [Fact]
+    public void LoadedFile_DecidesHowManyBallsThereAre()
+    {
+        static Balls Load(string json) => Assert.IsType<Balls>(JsonSerializer.Deserialize<Effect>(json, EffectJson.Options));
+        static string Save(Effect e) => JsonSerializer.Serialize(e, EffectJson.Options);
+
+        // No balls: the ball a new instance starts with must not come back, in either property order.
+        var none = new Balls();
+        none.RemoveBall(1);
+        none.Params["extra"] = new ConstantParam(0.25f);
+        foreach (string json in new[] { Save(none), """{"$type":"balls","Colors":[],"Params":{}}""", """{"$type":"balls","Params":{},"Colors":[]}""", """{"$type":"balls","Colors":null}""" })
+        {
+            var back = Load(json);
+            Assert.Empty(back.Colors);
+            Assert.DoesNotContain(back.Params.Keys, k => k != "extra");
+            Assert.DoesNotContain("\"1.", Save(back));
+        }
+        Assert.Equal(new ConstantParam(0.25f), Load(Save(none)).Params["extra"]); // other parameters stay
+
+        // N colors with N balls' parameters: exactly N balls.
+        var three = new Balls { Colors = [Red] };
+        three.AddBall(Blue);
+        three.AddBall(Rgb.White);
+        three.Params["3.radius"] = new ConstantParam(0.07f);
+        var loaded = Load(Save(three));
+        Assert.Equal([Red, Blue, Rgb.White], loaded.Colors);
+        Assert.Equal(three.Params.Keys.Order(), loaded.Params.Keys.Order());
+        Assert.Equal(new ConstantParam(0.07f), loaded.Params["3.radius"]);
+
+        // Fewer colors than numbered parameters (a hand-edited file): the parameters of the balls that are not there go.
+        string fewer = Save(three).Replace(JsonSerializer.Serialize(three.Colors, EffectJson.Options), JsonSerializer.Serialize(new[] { Red }, EffectJson.Options));
+        var one = Load(fewer);
+        Assert.Equal([Red], one.Colors);
+        Assert.Equal(7, one.Params.Count);
+        Assert.All(one.Params.Keys, k => Assert.StartsWith("1.", k));
+        Assert.Equal(Save(one), Save(Load(Save(one))));
+        Assert.Equal(2, one.AddBall(Blue)); // and the next ball gets a free number
+    }
+
+    [Fact]
+    public void ManyBalls_RenderFromSeveralThreads()
+    {
+        var b = new Balls();
+        for (int k = 2; k <= 40; k++) b.AddBall(k % 2 == 0 ? Red : Blue);
+        var expected = Render(b);
+        Parallel.For(0, 8, _ => Assert.Equal(expected, Render(b)));
+    }
+
+    [Fact]
     public void RoundTripsThroughJson()
     {
         var b = new Balls { Unit = CoordinateUnit.Meters, Colors = [Red] };

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 using LightShow.Core;
 using static LightShow.Effects.Fx;
 
@@ -11,8 +12,19 @@ namespace LightShow.Effects;
 /// follow the music or a formula, so each ball can move, grow and pulse.
 /// <para>Centers and radii are in <see cref="Unit"/> and distances are measured in meters, exactly as for <see cref="SphereEffect"/>.
 /// Where balls overlap, the brightest wins per color channel.</para></summary>
-public sealed class Balls : CatalogEffect
+public sealed class Balls : CatalogEffect, IJsonOnDeserialized
 {
+    // Parameter names per ball ("1.x", ...), built once: rendering must not make strings every frame.
+    private static string[][] _keys = [];
+
+    private static string[] KeysOf(int k)
+    {
+        var keys = _keys;
+        if (k > keys.Length) // swapped in as one reference, so other threads see the old or the new table, both complete
+            _keys = keys = [.. Enumerable.Range(1, Math.Max(k, keys.Length * 2)).Select(n => ParamNames.Select(name => $"{n}.{name}").ToArray())];
+        return keys[k - 1];
+    }
+
     /// <summary>The parameters every ball has; ball k stores them as "k.name".</summary>
     public static IReadOnlyList<string> ParamNames { get; } = ["x", "y", "z", "radius", "inner", "softness", "brightness"];
 
@@ -21,7 +33,17 @@ public sealed class Balls : CatalogEffect
     public CoordinateUnit Unit { get; set; } = CoordinateUnit.Percent;
 
     /// <summary>One color per ball; there are as many balls as colors.</summary>
-    public List<Rgb> Colors { get; set; } = [];
+    public List<Rgb> Colors { get; set => field = value ?? []; } = [];
+
+    /// <summary>A loaded file decides how many balls there are: parameters of balls beyond <see cref="Colors"/> are dropped,
+    /// among them those of the ball every new instance starts with.</summary>
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        foreach (string key in Params.Keys.ToArray())
+            if (key.IndexOf('.') is > 0 and var dot && int.TryParse(key.AsSpan(0, dot), out int k) && k > Colors.Count
+                && ParamNames.Contains(key[(dot + 1)..]))
+                Params.Remove(key);
+    }
 
     /// <summary>Adds a ball with default parameters, a little beside the previous one so it can be seen.</summary>
     /// <returns>The number of the new ball (counted from 1).</returns>
@@ -54,12 +76,11 @@ public sealed class Balls : CatalogEffect
         // While adding up, output holds color × alpha per channel and the highest alpha so far.
         for (int k = 1; k <= Colors.Count; k++)
         {
-            float Ball(string name) => P($"{k}.{name}", c, localTime);
-
+            var key = KeysOf(k); // in the order of ParamNames
             var color = Colors[k - 1];
-            var center = Units.ToMeters(new Vector3(Ball("x"), Ball("y"), Ball("z")), Unit, g);
-            float radius = Units.LengthToMeters(Ball("radius"), Unit, g), inner = Units.LengthToMeters(Ball("inner"), Unit, g);
-            float softness = Sat(Ball("softness")), brightness = Sat(Ball("brightness"));
+            var center = Units.ToMeters(new Vector3(P(key[0], c, localTime), P(key[1], c, localTime), P(key[2], c, localTime)), Unit, g);
+            float radius = Units.LengthToMeters(P(key[3], c, localTime), Unit, g), inner = Units.LengthToMeters(P(key[4], c, localTime), Unit, g);
+            float softness = Sat(P(key[5], c, localTime)), brightness = Sat(P(key[6], c, localTime));
             if (!(radius > 0f) || !(brightness > 0f)) continue; // also NaN, and a ball without parameters
             for (int i = 0; i < g.Count; i++)
             {

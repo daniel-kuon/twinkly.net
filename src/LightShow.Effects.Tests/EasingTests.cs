@@ -110,6 +110,23 @@ public class EasingTests
     }
 
     [Fact]
+    public void ExpressionParam_FirstUseFromManyThreads_NeverSeesAHalfBuiltFormula()
+    {
+        for (int round = 0; round < 200; round++)
+        {
+            var good = new ExpressionParam("t + 1");
+            var bad = new ExpressionParam("t +");
+            Parallel.For(0, 8, i =>
+            {
+                if (i % 2 == 0) Assert.Null(good.Error);
+                Assert.Equal(3f, good.Eval(C, 2));
+                Assert.Equal(0f, bad.Eval(C, 2));
+                Assert.NotNull(bad.Error);
+            });
+        }
+    }
+
+    [Fact]
     public void ExpressionParam_RoundTripsAndComparesByFormula()
     {
         ParamValue p = new ExpressionParam("t * 2");
