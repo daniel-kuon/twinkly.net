@@ -78,9 +78,11 @@ public sealed class TopBarTests : IDisposable
     public void Each_screen_shows_one_installation_picker_the_top_bars()
     {
         var (window, shell) = Show();
-        foreach (string title in (string[])["Scan", "Correct", "Show", "Bake"])
+        var scanPage = shell.Pages.OfType<ScanPageViewModel>().Single();
+        foreach (var (title, step) in ((string, ScanStep)[])[("Scan", ScanStep.Scan), ("Scan", ScanStep.Correct), ("Show", default), ("Bake", default)])
         {
             shell.NavigateCommand.Execute(title);
+            if (title == "Scan") scanPage.Step = step;
             Dispatcher.UIThread.RunJobs();
             var picker = Assert.Single(InstallationPickers(window));
             Assert.Equal("InstallationPicker", picker.Name);
@@ -96,7 +98,7 @@ public sealed class TopBarTests : IDisposable
     public void The_picker_moves_between_screens_without_changing_what_they_have_selected()
     {
         var (window, shell) = Show();
-        var scan = shell.Pages.OfType<ScanViewModel>().Single();
+        var scan = shell.Pages.OfType<ScanPageViewModel>().Single().Scan;
         var effects = shell.ShowPage!.Effects;
         ComboBox Picker() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
         void Go(string title)
@@ -217,8 +219,10 @@ public sealed class TopBarTests : IDisposable
     public void Reading_the_installations_again_leaves_a_correction_that_is_not_saved_alone()
     {
         var (window, shell) = Show();
-        var correct = shell.Pages.OfType<CorrectionViewModel>().Single();
-        shell.NavigateCommand.Execute("Correct");
+        var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        var correct = page.Correction;
+        page.Step = ScanStep.Correct;
+        shell.NavigateCommand.Execute("Scan");
         Dispatcher.UIThread.RunJobs();
         var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
         correct.SelectedIndex = 3;

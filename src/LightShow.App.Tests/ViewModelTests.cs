@@ -14,7 +14,7 @@ public sealed class ViewModelTests : IDisposable
     public void Shell_lists_the_seven_screens_in_order_and_starts_on_devices()
     {
         var shell = Shell();
-        Assert.Equal(["Devices", "Installations", "Scan", "Correct", "Show", "Bake", "Settings"], shell.Pages.Select(p => p.Title));
+        Assert.Equal(["Devices", "Installations", "Scan", "Show", "Bake", "Settings"], shell.Pages.Select(p => p.Title));
         Assert.Equal("Devices", shell.CurrentPage.Title);
     }
 

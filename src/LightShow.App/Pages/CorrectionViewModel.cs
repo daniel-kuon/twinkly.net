@@ -395,6 +395,20 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     [ObservableProperty] public partial double Step { get; set; }
     public string StepUnit => _settings.DisplayUnit == CoordinateUnit.Percent ? "%" : "m";
     private double DefaultStep => _settings.DisplayUnit == CoordinateUnit.Percent ? 1 : 0.02;
+    /// <summary>The Check step of the Scan screen shows (slice check, automatic check) in place of the Correct step
+    /// (list, gaps, placing by camera). What belongs to the step that is left ends with it.</summary>
+    [ObservableProperty] public partial bool IsCheckStep { get; set; }
+
+    partial void OnIsCheckStepChanged(bool value)
+    {
+        if (value) _ = StopPlacing(); // also ends a gap pass: its buttons are not on the Check step
+        else
+        {
+            Slice.IsOn = false;
+            Verification.CaptureCancelCommand.Execute(null);
+        }
+    }
+
     /// <summary>There are corrections that are not saved yet.</summary>
     [ObservableProperty] public partial bool IsDirty { get; private set; }
 

@@ -1,0 +1,327 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using LightShow.App.Controls;
+using LightShow.App.Pages;
+using LightShow.App.Platform;
+using LightShow.App.ViewModels;
+using LightShow.App.Views;
+using LightShow.Core;
+using LightShow.Effects;
+using Microsoft.Extensions.Time.Testing;
+
+namespace LightShow.App.Tests;
+
+/// <summary>The Scan screen: the scan wizard and the correction as steps of one page.</summary>
+public sealed class ScanPageTests : IDisposable
+{
+    private const int Leds = 8;
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-scanpage-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeTimeProvider _time = new();
+    private readonly VirtualDevice _device = new("dev", Leds);
+    private readonly AppSettings _settings = new();
+    private readonly Workspace _ws;
+    private readonly OutputEngine _engine;
+
+    public ScanPageTests()
+    {
+        _ws = Workspace.Open(_root);
+        _ws.SaveInstallation("a", Scanned("A", Leds));
+        _ws.SaveInstallation("b", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Other", Leds, ColorFormat.Rgb)]));
+        _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
+    }
+
+    /// <summary>The corners of a box; LED 3 was not seen well, LED 5 not at all.</summary>
+    private static Installation Scanned(string name, int leds)
+    {
+        var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", leds, ColorFormat.Rgb)]);
+        inst.Name = name;
+        for (int i = 0; i < leds; i++)
+            (inst.Leds[i].Position, inst.Leds[i].Status, inst.Leds[i].Confidence) = (new Vector3(i % 2 * 2, i / 2 % 2 * 4, i / 4), LedStatus.Measured, 0.9f);
+        (inst.Leds[3].Status, inst.Leds[3].Confidence) = (LedStatus.Uncertain, 0.4f);
+        (inst.Leds[5].Status, inst.Leds[5].Confidence) = (LedStatus.Interpolated, 0.3f);
+        return inst;
+    }
+
+    public void Dispose()
+    {
+        _engine.StopAsync().Wait();
+        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+    }
+
+    private ScanPageViewModel Page(ICameraSource? camera = null)
+    {
+        var session = new DeviceSession((_, _) => _device, _time);
+        return new ScanPageViewModel(new ScanViewModel(_ws, _settings, camera, session, _engine, a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero },
+            new CorrectionViewModel(_ws, _settings, _engine, session, camera, a => a()));
+    }
+
+    private async Task Until(Func<bool> condition, string what = "the step to change")
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Waited in vain for " + what);
+            _time.Advance(TimeSpan.FromSeconds(0.1));
+            await Task.Delay(2, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private bool Lit => !_device.IsOff && _device.SentFrames.Count > 0 && _device.SentFrames[^1].Any(c => c != Rgb.Black);
+
+    [Fact]
+    public async Task The_steps_share_one_installation_and_correct_shows_the_saved_scan()
+    {
+        var page = Page();
+        page.Entered();
+        Assert.Same(page.Scan.Installations, page.Installations);
+        List<string?> raised = [];
+        page.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        _settings.LastInstallationId = "a"; // as the top bar writes it
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+        Assert.Equal("a", page.Correction.Selected!.Id);
+        Assert.Same(page.Correction.Installations, page.Installations);
+        Assert.Same(page.Correction.Selected, page.Selected);
+        Assert.Equal(_ws.LoadInstallation("a").Leds.Count, page.Correction.Positions!.Count);
+        Assert.Contains(nameof(page.Installations), raised); // the top bar's picker takes the other list
+        Assert.Contains(nameof(page.Selected), raised);
+
+        // Picked in the top bar: the step that shows takes it; nothing picked (the list is read again) changes nothing.
+        page.Selected = page.Installations.Single(i => i.Id == "b");
+        Assert.Equal("b", page.Correction.Selected!.Id);
+        page.Selected = null;
+        Assert.Equal("b", page.Correction.Selected!.Id);
+        _settings.LastInstallationId = "b"; // as the shell does on that
+        page.Step = ScanStep.Scan;
+        await Until(() => !page.IsSwitching);
+        Assert.Equal("b", page.Scan.Selected!.Id);
+        Assert.Same(page.Scan.Selected, page.Selected);
+    }
+
+    [Fact]
+    public async Task Going_to_scan_ends_the_correction_lights_and_leaving_check_ends_the_slice()
+    {
+        var page = Page();
+        _settings.LastInstallationId = "a";
+        page.Step = ScanStep.Correct; // not showing yet: only recorded
+        Assert.False(page.IsSwitching);
+        page.Entered();
+        page.Correction.SelectedIndex = 4;
+        page.Correction.OnLights = true;
+        await Until(() => Lit, "the selected LED to blink");
+
+        page.Step = ScanStep.Scan;
+        await Until(() => !page.IsSwitching);
+        Assert.True(_device.IsOff);
+        Assert.False(page.Correction.OnLights);
+        Assert.False(_engine.IsRunning);
+
+        page.Step = ScanStep.Check;
+        await Until(() => !page.IsSwitching);
+        Assert.True(page.Correction.IsCheckStep);
+        page.Correction.Slice.IsOn = true;
+        page.Step = ScanStep.Correct;
+        Assert.False(page.IsSwitching); // the same view model: nothing is left
+        Assert.False(page.Correction.IsCheckStep);
+        Assert.False(page.Correction.Slice.IsOn);
+    }
+
+    [Fact]
+    public async Task A_capture_is_cancelled_when_the_step_changes()
+    {
+        var page = Page(new ScanWizardTests.StuckCamera(opens: false));
+        _settings.LastInstallationId = "a";
+        page.Entered();
+        var capture = page.Scan.AddStopCommand.ExecuteAsync(null);
+        Assert.True(page.Scan.IsBusy);
+
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+        Assert.True(capture.IsCompleted);
+        Assert.False(page.Scan.IsBusy);
+        Assert.False(Lit);
+        Assert.Equal("a", page.Correction.Selected!.Id);
+
+        // Leaving the screen stops both steps; coming back shows the step it was on.
+        await page.LeaveAsync();
+        page.Step = ScanStep.Check;
+        Assert.False(page.IsSwitching);
+        page.Entered();
+        Assert.True(page.Correction.IsCheckStep);
+    }
+
+    private (Window Window, ScanPageViewModel Page) Show()
+    {
+        var page = Page();
+        _settings.LastInstallationId = "a";
+        var window = new Window { Width = 1300, Height = 800, Content = new ScanPageView { DataContext = page } };
+        window.Show();
+        page.Entered();
+        Dispatcher.UIThread.RunJobs();
+        return (window, page);
+    }
+
+    private static int FillGapsButtons(Window window) =>
+        window.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Content as string == "Fill gaps");
+
+    [AvaloniaFact]
+    public void Fill_gaps_is_offered_once()
+    {
+        var (window, page) = Show();
+        Assert.Equal(0, FillGapsButtons(window));
+        page.Step = ScanStep.Correct;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(1, FillGapsButtons(window));
+        page.Step = ScanStep.Check;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, FillGapsButtons(window));
+    }
+
+    [AvaloniaFact]
+    public void One_point_cloud_shows_at_a_time()
+    {
+        var (window, page) = Show();
+        foreach (var step in page.Steps)
+        {
+            page.Step = step;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Single(window.GetVisualDescendants().OfType<PointCloudView>(), c => c.IsEffectivelyVisible);
+            Assert.Equal(step == ScanStep.Scan, window.GetVisualDescendants().OfType<ScanView>().Single().IsEffectivelyVisible);
+            Assert.Equal(step != ScanStep.Scan, window.GetVisualDescendants().OfType<CorrectionView>().Single().IsEffectivelyVisible);
+        }
+    }
+
+    [AvaloniaFact]
+    public void The_steps_are_a_row_of_three_and_each_shows_its_sections()
+    {
+        var (window, page) = Show();
+        var steps = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Steps");
+        Assert.Equal(["1 Scan", "2 Correct", "3 Check"], page.Steps.Select(s => ScanPageViewModel.StepLabel.Convert(s, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Contains("segmented", steps.Classes);
+        steps.SelectedItem = ScanStep.Check;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ScanStep.Check, page.Step);
+
+        bool Shown(string heading) => window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == heading);
+        Assert.True(Shown("Slice check") && Shown("Automatic check") && Shown("Selected LED"));
+        Assert.False(Shown("LEDs") || Shown("LEDs the scan did not see"));
+        page.Step = ScanStep.Correct;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Shown("LEDs") && Shown("Selected LED") && Shown("LEDs the scan did not see"));
+        Assert.False(Shown("Slice check") || Shown("Automatic check"));
+        // No page titles and no paragraphs: the explanations are behind "?".
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text is "Scan" or "Correct" && t.FontSize >= 20);
+        Assert.True(window.GetVisualDescendants().OfType<Help>().Count(h => h.IsEffectivelyVisible) >= 4);
+
+        page.Step = ScanStep.Scan;
+        Dispatcher.UIThread.RunJobs();
+        var warning = window.GetVisualDescendants().OfType<Border>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("warning"));
+        Assert.Equal("Capturing flashes the lights in fast patterns.", warning.GetVisualDescendants().OfType<TextBlock>().Single().Text);
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Classes.Contains("unit") && t.Text == "m");
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Classes.Contains("unit") && t.Text == "ms");
+    }
+
+    [AvaloniaFact]
+    public void The_installations_scan_button_opens_the_scan_step()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        shell.NavigateCommand.Execute("Scan");
+        page.Step = ScanStep.Correct;
+        shell.NavigateCommand.Execute("Installations");
+        var installations = Assert.IsType<InstallationsViewModel>(shell.CurrentPage);
+        installations.Selected = installations.Items.Single(i => i.Id == "b");
+
+        installations.OpenScanCommand.Execute(null);
+
+        Assert.Equal("Scan", shell.CurrentPage.Title);
+        Assert.Equal(ScanStep.Scan, page.Step);
+        Assert.Equal("b", page.Selected!.Id);
+    }
+
+    [AvaloniaFact]
+    public void The_top_bar_follows_the_step()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
+        shell.NavigateCommand.Execute("Scan");
+        Dispatcher.UIThread.RunJobs();
+        picker.SelectedItem = page.Scan.Installations.Single(i => i.Id == "b");
+        Assert.Equal("b", _settings.LastInstallationId);
+
+        page.Step = ScanStep.Correct;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Same(page.Correction.Installations, picker.ItemsSource);
+        Assert.Equal("b", page.Correction.Selected!.Id);
+        Assert.Same(page.Correction.Selected, picker.SelectedItem);
+        Assert.Equal("b", page.Scan.Selected!.Id); // the step that was left keeps its own
+
+        picker.SelectedItem = page.Correction.Installations.Single(i => i.Id == "a");
+        Assert.Equal("a", _settings.LastInstallationId);
+        page.Step = ScanStep.Scan;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("a", page.Scan.Selected!.Id);
+        Assert.Same(page.Scan.Selected, picker.SelectedItem);
+        Assert.Equal("a", _settings.LastInstallationId);
+    }
+
+    private static string Here([CallerFilePath] string path = "") => path;
+
+    /// <summary>Not a test: draws the Scan screen on the Correct step to <c>.superpowers/sdd/2026-12-22-ui-restructure/scan-screen.png</c>.
+    /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_the_scan_screen</c>.</summary>
+    [AvaloniaFact]
+    public async Task Screenshot_of_the_scan_screen()
+    {
+        if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
+        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure", "scan-screen.png"));
+
+        // A tree scanned in demo mode: 300 LEDs winding up a cone, some uncertain, some not seen.
+        const int leds = 300;
+        var tree = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", leds, ColorFormat.Rgb)]);
+        tree.Name = "Christmas tree";
+        for (int i = 0; i < leds; i++)
+        {
+            float h = i / (float)leds, r = 0.6f * (1 - h), a = i * 0.35f;
+            var status = i % 37 == 5 ? LedStatus.Interpolated : i % 23 == 7 ? LedStatus.Uncertain : LedStatus.Measured;
+            (tree.Leds[i].Position, tree.Leds[i].Status, tree.Leds[i].Confidence) = (new Vector3(r * MathF.Cos(a), 1.8f * h, r * MathF.Sin(a)), status, status == LedStatus.Measured ? 0.9f : 0.3f);
+        }
+        _ws.DeleteInstallation("a");
+        _ws.DeleteInstallation("b");
+        _ws.SaveInstallation("tree", tree);
+
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
+        window.Show();
+        var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        shell.NavigateCommand.Execute("Scan");
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+        page.Correction.SelectedIndex = 30;
+
+        foreach (var (step, file) in ((ScanStep, string)[])[(ScanStep.Correct, png), (ScanStep.Check, png.Replace(".png", "-check.png")), (ScanStep.Scan, png.Replace(".png", "-scan.png"))])
+        {
+            page.Step = step;
+            await Until(() => !page.IsSwitching);
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            using var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+            frame.Save(file);
+#pragma warning restore CS0618
+            Assert.True(new FileInfo(file).Length > 10_000, "The picture is empty: " + file);
+        }
+        await shell.ShutdownAsync();
+        window.Close();
+    }
+}

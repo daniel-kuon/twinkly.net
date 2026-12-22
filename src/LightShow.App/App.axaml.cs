@@ -80,11 +80,18 @@ public partial class App : Application
             .AddSingleton<ShowDocument>()
             .AddSingleton<PageViewModel, DevicesViewModel>()
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
-                () => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan")))
-            .AddSingleton<PageViewModel>(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>(),
+                () =>
+                {
+                    s.GetRequiredService<ScanPageViewModel>().Step = ScanStep.Scan;
+                    s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute("Scan");
+                }))
+            // The steps of the Scan screen.
+            .AddSingleton(s => new ScanViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<ICameraSource>(),
                 s.GetRequiredService<DeviceSession>(), s.GetRequiredService<OutputEngine>()))
-            .AddSingleton<PageViewModel>(s => new CorrectionViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+            .AddSingleton(s => new CorrectionViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 s.GetRequiredService<DeviceSession>(), s.GetService<ICameraSource>()))
+            .AddSingleton<ScanPageViewModel>()
+            .AddSingleton<PageViewModel>(s => s.GetRequiredService<ScanPageViewModel>())
             // The two parts of the Show screen, on one open show.
             .AddSingleton(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 document: s.GetRequiredService<ShowDocument>()))

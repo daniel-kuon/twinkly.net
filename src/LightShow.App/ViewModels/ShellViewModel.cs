@@ -99,16 +99,22 @@ public sealed partial class ShellViewModel : ObservableObject
         // One picker for all screens. A ComboBox drops its selection when its list is replaced and writes that to
         // what it is bound to: so it lets go of the old screen's selection first, then gets the new list, then the
         // new screen's selection. Neither screen's selection is cleared on the way.
-        var page = newValue as IInstallationPage;
+        ShowInstallationsOf(newValue as IInstallationPage);
+        _ = SwitchAsync(oldValue, newValue);
+    }
+
+    private void ShowInstallationsOf(IInstallationPage? page)
+    {
         InstallationPage = null;
         Installations = page?.Installations;
         InstallationPage = page;
-        _ = SwitchAsync(oldValue, newValue);
     }
 
     private void OnPageChanged(object? page, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IInstallationPage.Selected)) Share(page);
+        // A screen of several parts (the Scan screen's steps) shows another part's list: the picker moves as between screens.
+        else if (e.PropertyName == nameof(IInstallationPage.Installations) && page == CurrentPage) ShowInstallationsOf(page as IInstallationPage);
     }
 
     /// <summary>The screen's installation becomes the one every screen takes. A screen without one (an empty list, or

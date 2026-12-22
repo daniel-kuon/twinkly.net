@@ -174,11 +174,8 @@
             </ScrollViewer>
           </DockPanel>
         </DataTemplate>
-        <DataTemplate x:DataType="pages:ScanViewModel">
-          <pages:ScanView />
-        </DataTemplate>
-        <DataTemplate x:DataType="pages:CorrectionViewModel">
-          <pages:CorrectionView />
+        <DataTemplate x:DataType="pages:ScanPageViewModel">
+          <pages:ScanPageView />
         </DataTemplate>
         <DataTemplate x:DataType="pages:ShowViewModel">
           <pages:ShowView />

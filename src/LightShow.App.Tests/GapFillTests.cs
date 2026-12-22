@@ -563,27 +563,4 @@ public sealed class GapFillTests : IDisposable
         Assert.False(camera.IsRunning);
         Assert.True(rig.Device.IsOff);
     }
-
-    [Fact]
-    public async Task Scan_screen_fills_the_gaps_of_the_saved_scan_and_saves_it()
-    {
-        var rig = Rig.Wall();
-        var ws = Workspace.Open(_root);
-        ws.SaveInstallation("a", rig.Inst);
-        var vm = new ScanViewModel(ws, new AppSettings(), rig.Camera(), new DeviceSession((_, _) => rig.Device), post: a => a())
-            { SettleTime = TimeSpan.Zero, GapFill = Fast };
-
-        await vm.FillGapsCommand.ExecuteAsync(null);
-
-        Assert.Equal("20 LEDs placed. Saved.", vm.Status);
-        var saved = ws.LoadInstallation("a");
-        Assert.All(saved.Leds, l => Assert.Equal(LedStatus.Measured, l.Status));
-        Assert.All(rig.Gaps, g => Assert.True(Vector3.Distance(saved.Leds[g].Position, rig.Truth[g]) <= rig.PixelSize));
-        Assert.True(rig.Device.IsOff);
-        Assert.False(vm.IsBusy);
-
-        vm.Demo = true;
-        await vm.FillGapsCommand.ExecuteAsync(null);
-        Assert.Contains("demo mode off", vm.Status);
-    }
 }
