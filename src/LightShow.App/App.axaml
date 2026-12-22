@@ -245,13 +245,13 @@
       <Setter Property="Padding" Value="8,3" />
       <Setter Property="Focusable" Value="False" />
     </Style>
-    <!-- A row of choices side by side, one selected -->
+    <!-- A row of choices side by side, one selected; on a narrow screen (a phone) it goes on in a second line -->
     <Style Selector="ListBox.segmented">
       <!-- All choices are always in view: showing the selected one must not scroll the panel around it. -->
       <Setter Property="AutoScrollToSelectedItem" Value="False" />
       <Setter Property="ItemsPanel">
         <ItemsPanelTemplate>
-          <StackPanel Orientation="Horizontal" />
+          <WrapPanel Orientation="Horizontal" />
         </ItemsPanelTemplate>
       </Setter>
     </Style>
@@ -282,25 +282,81 @@
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <!-- Show screen: the side panels (effects, properties). On a narrow screen (container ShowArea, the Show view's
-         root) they fold away and open over the middle with the ToggleButton.panel buttons, which show only then. -->
+    <!-- Show screen: the side panels, effects (.left) and properties (.right). On a narrower screen (container ShowArea,
+         the Show view's root) the left one folds away, below 760 px the right one too; a folded panel opens over the
+         middle with its ToggleButton.panel buttons, which show only then. -->
     <Style Selector="Border.sidepanel">
       <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+    </Style>
+    <Style Selector="Border.sidepanel.left">
+      <Setter Property="Width" Value="280" />
+    </Style>
+    <Style Selector="Border.sidepanel.right">
+      <Setter Property="Width" Value="360" />
     </Style>
     <Style Selector="ToggleButton.panel">
       <Setter Property="IsVisible" Value="False" />
     </Style>
     <ContainerQuery Name="ShowArea" Query="max-width:1000">
-      <Style Selector="Border.sidepanel">
+      <Style Selector="Border.sidepanel.left">
         <Setter Property="IsVisible" Value="False" />
         <Setter Property="Grid.Column" Value="1" />
         <Setter Property="ZIndex" Value="1" />
       </Style>
-      <Style Selector="Border.sidepanel.open">
+      <Style Selector="Border.sidepanel.left.open">
         <Setter Property="IsVisible" Value="True" />
       </Style>
-      <Style Selector="ToggleButton.panel">
+      <Style Selector="Border.sidepanel.right">
+        <Setter Property="Width" Value="320" />
+      </Style>
+      <Style Selector="ToggleButton.panel.left">
         <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+    <ContainerQuery Name="ShowArea" Query="max-width:760">
+      <Style Selector="Border.sidepanel.right">
+        <Setter Property="IsVisible" Value="False" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="ZIndex" Value="1" />
+      </Style>
+      <Style Selector="Border.sidepanel.right.open">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="ToggleButton.panel.right">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+    <!-- Scan screen steps (container StepArea, the root of the Scan and the Correct/Check step): a side column beside
+         the pictures. On a phone the column docks on top and scrolls, the pictures stack, the camera picture of
+         placing by camera spans the width above the 3D view. -->
+    <Style Selector="ScrollViewer.side">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="Width" Value="320" />
+      <Setter Property="Margin" Value="0,0,16,0" />
+    </Style>
+    <Style Selector="UniformGrid.pictures">
+      <Setter Property="Columns" Value="2" />
+    </Style>
+    <Style Selector="Border.placing">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="Width" Value="520" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <ContainerQuery Name="StepArea" Query="max-width:700">
+      <Style Selector="ScrollViewer.side">
+        <Setter Property="DockPanel.Dock" Value="Top" />
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="MaxHeight" Value="300" />
+        <Setter Property="Margin" Value="0,0,0,12" />
+      </Style>
+      <Style Selector="UniformGrid.pictures">
+        <Setter Property="Columns" Value="1" />
+      </Style>
+      <Style Selector="Border.placing">
+        <Setter Property="DockPanel.Dock" Value="Top" />
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Height" Value="240" />
+        <Setter Property="Margin" Value="0,0,0,8" />
       </Style>
     </ContainerQuery>
     <!-- The line that says what is edited in place of the timeline: a group, (scene) a scene or (design) a designed effect -->

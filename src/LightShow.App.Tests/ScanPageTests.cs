@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -231,7 +232,29 @@ public sealed class ScanPageTests : IDisposable
         var warning = window.GetVisualDescendants().OfType<Border>().Single(b => b.IsEffectivelyVisible && b.Classes.Contains("warning"));
         Assert.Equal("Capturing flashes the lights in fast patterns.", warning.GetVisualDescendants().OfType<TextBlock>().Single().Text);
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Classes.Contains("unit") && t.Text == "m");
+        window.GetVisualDescendants().OfType<Expander>().Single(e => e.Name == "MoreSettings").IsExpanded = true;
+        Dispatcher.UIThread.RunJobs();
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Classes.Contains("unit") && t.Text == "ms");
+        SectionMemory.Forget();
+    }
+
+    [AvaloniaFact]
+    public void Scan_step_one_puts_the_camera_before_capture_and_folds_more_settings()
+    {
+        SectionMemory.Forget();
+        var page = Page();
+        var window = new Window { Width = 1400, Height = 900, Content = new ScanView { DataContext = page.Scan } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        double Top(string name) => window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).TranslatePoint(default, window)!.Value.Y;
+
+        string[] order = ["ModeBox", "CameraBox", "Guidance", "CaptureButton", "ViewsList", "ComputeButton"];
+        Assert.Equal(order, order.OrderBy(Top));
+        Assert.True(order.Zip(order.Skip(1)).All(p => Top(p.First) < Top(p.Second)));
+        var moreSettings = window.GetVisualDescendants().OfType<Expander>().Single(e => e.Name == "MoreSettings");
+        Assert.False(moreSettings.IsExpanded);
+        Assert.Equal("ScanMore", SectionMemory.GetKey(moreSettings));
+        window.Close();
     }
 
     [AvaloniaFact]

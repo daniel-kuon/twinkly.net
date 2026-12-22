@@ -841,7 +841,85 @@ public sealed class ShowTests : IDisposable
         _show.Timeline.SelectedTrack = _show.Timeline.Tracks[0];
         Dispatcher.UIThread.RunJobs();
         var headings = view.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && (t.Text == "Track" || t.Text?.StartsWith("Track:") == true)).Select(t => t.Text).ToList();
-        Assert.Equal([$"Track: {_show.Timeline.SelectedTrack.Name}"], headings);
+        Assert.Equal(["Track"], headings);
+        _show.Timeline.AddClipCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        headings = view.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && (t.Text == "Track" || t.Text?.StartsWith("Track:") == true)).Select(t => t.Text).ToList();
+        Assert.Equal(["Track"], headings); // the name is in its box: the blending section is "Blend and look"
+        Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "Blend and look");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Timeline_properties_show_the_track_then_the_clip_then_the_effect()
+    {
+        SectionMemory.Forget();
+        var (window, view) = Open(1400);
+        _show.Timeline.AddClipCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        var right = Named<Control>(view, "RightPanel");
+        double Top(Control c) => c.TranslatePoint(default, window)!.Value.Y;
+        var editors = right.GetVisualDescendants().OfType<LayerEditorView>().Where(e => e.IsEffectivelyVisible).ToList();
+        Assert.Equal([EditorPart.Track, EditorPart.Effect], editors.Select(e => e.Part));
+        var masks = right.GetVisualDescendants().OfType<Expander>().Single(e => e.IsEffectivelyVisible && SectionMemory.GetKey(e) == "Masks");
+        var titles = right.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Classes.Contains("title")).ToList();
+        var title = Assert.Single(titles); // the Track part shows no title
+        Assert.Same(editors[1], title.FindAncestorOfType<LayerEditorView>());
+        Control[] order = [Named<Control>(view, "TrackHeading"), Named<Control>(view, "TrackName"), masks, Named<Control>(view, "ClipHeading"), title];
+        Assert.True(order.Zip(order.Skip(1)).All(p => Top(p.First) < Top(p.Second)), string.Join(", ", order.Select(Top)));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Scenes_and_clip_groups_start_folded()
+    {
+        SectionMemory.Forget();
+        var (window, view) = Open(1400);
+        Assert.False(Named<Expander>(view, "ScenesSection").IsExpanded);
+        Assert.False(Named<Expander>(view, "ClipGroupsSection").IsExpanded);
+        window.Close();
+    }
+
+    /// <summary>The Show screen in the app's frame (navigation, top bar) at this size.</summary>
+    private (Window Window, ShowView View) InShell(double width, double height)
+    {
+        PageViewModel[] pages = [new("Devices", "Setup"), new("Installations", "Setup"), new("Scan"), _show, new("Bake", "Output"), new("Backup", "Output"), new("Settings")];
+        var shell = new ShellViewModel(pages, new StartupInfo(), _engine, _doc, settings: _settings);
+        var window = new Window { Width = width, Height = height, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+        return (window, window.GetVisualDescendants().OfType<ShowView>().Single());
+    }
+
+    private static List<ToggleButton> PanelButtons(ShowView view) =>
+        [.. Named<Control>(view, "Transport").GetVisualDescendants().OfType<ToggleButton>().Where(t => t is not CheckBox && t.IsEffectivelyVisible)];
+
+    [AvaloniaFact]
+    public void At_1100_wide_properties_stay_docked_and_effects_fold()
+    {
+        var (window, view) = InShell(1100, 760);
+        Control left = Named<Control>(view, "LeftPanel"), right = Named<Control>(view, "RightPanel");
+        Assert.True(right.IsEffectivelyVisible);
+        Assert.Equal(320, right.Bounds.Width);
+        Assert.False(left.IsEffectivelyVisible);
+        Assert.Equal(["Effects"], PanelButtons(view).Select(t => t.Content as string));
+
+        _show.LeftOpen = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(left.IsEffectivelyVisible);
+        Assert.True(right.IsEffectivelyVisible);
+        Assert.True(left.TranslatePoint(new Point(left.Bounds.Width, 0), window)!.Value.X <= right.TranslatePoint(default, window)!.Value.X + 0.5); // over the middle, not over the properties
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Below_760_both_panels_fold()
+    {
+        var (window, view) = InShell(860, 760);
+        Assert.False(Named<Control>(view, "LeftPanel").IsEffectivelyVisible);
+        Assert.False(Named<Control>(view, "RightPanel").IsEffectivelyVisible);
+        Assert.Equal(["Effects", "Properties"], PanelButtons(view).Select(t => t.Content as string));
         window.Close();
     }
 

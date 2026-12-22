@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -6,9 +7,14 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LightShow.App.Controls;
 using LightShow.App.Pages;
+using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
+using LightShow.Core;
+using LightShow.Scanning;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AvaloniaTestApplication(typeof(LightShow.App.Tests.TestAppBuilder))]
 
@@ -84,6 +90,151 @@ public sealed class ShellViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         Assert.IsType<BackupPageViewModel>(shell.CurrentPage);
         Assert.Single(window.GetVisualDescendants().OfType<BackupView>());
+    }
+
+    /// <summary>The app's shell over fakes: installation "a" is a scanned wall of 120 LEDs (every 6th not seen), its
+    /// lights answer every address, a camera sees them and the search finds them. Placing by camera does not wait.</summary>
+    private (ShellViewModel Shell, FakeCameraSource Camera) Rigged()
+    {
+        var rig = GapRig.Wall();
+        rig.Inst.Name = "Living room wall";
+        var workspace = Workspace.Open(_root);
+        workspace.SaveInstallation("a", rig.Inst);
+        var camera = rig.Camera();
+        var shell = App.ConfigureServices(workspace, new AppSettings { LastInstallationId = "a" }).WithOwnClock(workspace)
+            .AddSingleton<ICameraSource>(camera)
+            .AddSingleton<IDeviceDiscovery>(new ListDiscovery([new DiscoveredDevice("virtual", "10.0.0.7", "Wall lights")]))
+            .AddSingleton<DeviceFactory>((_, _) => rig.Lights)
+            .BuildServiceProvider().GetRequiredService<ShellViewModel>();
+        var gapFill = shell.Pages.OfType<ScanPageViewModel>().Single().Correction.GapFill;
+        (gapFill.Hold, gapFill.Warmup) = (TimeSpan.Zero, TimeSpan.Zero);
+        return (shell, camera);
+    }
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Waited in vain for " + what);
+            await Task.Delay(2, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Where a control is in the window.</summary>
+    private static Rect Box(Window window, Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
+    private static Rect Box(Window window, Visual root, string name) => Box(window, root.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name));
+
+    private static async Task OpenScan(ShellViewModel shell, ScanStep step)
+    {
+        var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        shell.NavigateCommand.Execute("Scan");
+        await Until(() => shell.CanInteract && !page.IsSwitching, "the Scan screen");
+        page.Step = step;
+        await Until(() => !page.IsSwitching, "the step to change");
+    }
+
+    /// <summary>The Fix step places by camera: the camera's place is found and its picture shows.</summary>
+    private static async Task PlaceByCamera(ShellViewModel shell, FakeCameraSource camera)
+    {
+        await OpenScan(shell, ScanStep.Correct);
+        var correction = shell.Pages.OfType<ScanPageViewModel>().Single().Correction;
+        correction.SelectedIndex = 3; // not seen by the scan
+        await correction.LocateCameraCommand.ExecuteAsync(null);
+        Assert.True(correction.IsPlacing, correction.Status);
+        await camera.NextFrameAsync(TestContext.Current.CancellationToken);
+        await Until(() => correction.CameraImage != null, "the camera picture");
+    }
+
+    private static async Task OpenWizard(ShellViewModel shell)
+    {
+        var wizard = shell.Pages.OfType<SetupWizardViewModel>().Single();
+        if (shell.CurrentPage != wizard) shell.NavigateCommand.Execute(wizard.Title);
+        await Until(() => shell.CurrentPage == wizard && shell.CanInteract && !wizard.Devices.DiscoverCommand.IsRunning && wizard.Lights.Count == 1, "the wizard's search");
+    }
+
+    [AvaloniaFact]
+    public async Task On_a_phone_the_scan_steps_stack_in_one_column()
+    {
+        var (shell, camera) = Rigged();
+        var window = new Window { Width = 390, Height = 844, Content = new MainView { DataContext = shell } };
+        window.Show();
+
+        await OpenScan(shell, ScanStep.Scan);
+        var scan = window.GetVisualDescendants().OfType<ScanView>().Single();
+        Rect side = Box(window, scan, "Side"), pictures = Box(window, scan, "Pictures");
+        Assert.True(side.Bottom <= pictures.Top + 0.5, $"{side} {pictures}");
+        Assert.True(pictures.Width > 300, pictures.ToString());
+
+        await PlaceByCamera(shell, camera);
+        var fix = window.GetVisualDescendants().OfType<CorrectionView>().Single();
+        Rect fixSide = Box(window, fix, "Side"), placing = Box(window, fix, "Placing"),
+            view = Box(window, fix.GetVisualDescendants().OfType<PointCloudView>().Single());
+        Assert.True(fixSide.Bottom <= placing.Top + 0.5 && placing.Bottom <= view.Top + 0.5 && view.Height > 0, $"{fixSide} {placing} {view}");
+        Assert.True(placing.Width > 300, placing.ToString());
+
+        await OpenWizard(shell);
+        var test = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Test colors");
+        Assert.True(Box(window, test).Right <= 390, Box(window, test).ToString());
+        await shell.ShutdownAsync();
+        window.Close();
+    }
+
+    /// <summary>Not a test: draws the screens of the app review into its folder, to look at.
+    /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_the_app_review_screens</c>.</summary>
+    [AvaloniaTheory, InlineData("show-1100"), InlineData("show-860"), InlineData("scan-step1"), InlineData("properties"),
+     InlineData("phone-scan"), InlineData("phone-correct"), InlineData("phone-wizard")]
+    public async Task Screenshot_of_the_app_review_screens(string name)
+    {
+        if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
+        string png = TestAppBuilder.ShotPath("2026-12-22-app-review", name + ".png");
+        SectionMemory.Forget();
+        var (shell, camera) = Rigged();
+        var (width, height) = name switch { "show-1100" => (1100, 760), "show-860" => (860, 760), _ when name.StartsWith("phone") => (390, 844), _ => (1400, 900) };
+        var window = new Window { Width = width, Height = height, Content = new MainView { DataContext = shell } };
+        window.Show();
+        switch (name)
+        {
+            case "scan-step1" or "phone-scan":
+                await OpenScan(shell, ScanStep.Scan);
+                break;
+            case "phone-correct":
+                await PlaceByCamera(shell, camera);
+                break;
+            case "phone-wizard":
+                await OpenWizard(shell);
+                break;
+            default: // the Show screen with a few clips, the last one selected
+                var show = shell.Pages.OfType<ShowViewModel>().Single();
+                shell.NavigateCommand.Execute("Show");
+                await Until(() => shell.CanInteract && !show.IsSwitching, "the Show screen");
+                var timeline = show.Timeline;
+                foreach (var (effect, start, length, track) in ((string, double, double, int)[])[("fire", 0, 9, 0), ("chase", 0, 4, 1), ("sparkle", 5, 4, 2), ("sphere", 2, 5, 1)])
+                {
+                    while (timeline.Tracks.Count <= track) timeline.AddTrackCommand.Execute(null);
+                    timeline.SelectTrack(track);
+                    timeline.SelectedEffect = timeline.Effects.First(e => e.TypeName == effect);
+                    timeline.SeekCommand.Execute(start);
+                    timeline.AddClipCommand.Execute(null);
+                    timeline.SelectedClip!.Duration = length;
+                }
+                break;
+        }
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+        using (var frame = window.CaptureRenderedFrame())
+        {
+            Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+            frame.Save(png);
+#pragma warning restore CS0618
+        }
+        Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
+        await shell.ShutdownAsync();
+        window.Close();
     }
 
     private static List<TextBlock> GroupHeaders(ListBox nav) => [.. nav.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("navgroup"))];

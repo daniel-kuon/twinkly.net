@@ -20,61 +20,68 @@
     <Grid ColumnDefinitions="Auto,*,Auto">
 
       <!-- Left: what to put into the show. Effects, scenes, groups. -->
-      <Border Name="LeftPanel" Classes="sidepanel" Grid.Column="0" Width="280" HorizontalAlignment="Left" Padding="0,0,12,0" Classes.open="{Binding LeftOpen}">
+      <Border Name="LeftPanel" Classes="sidepanel left" Grid.Column="0" HorizontalAlignment="Left" Padding="0,0,12,0" Classes.open="{Binding LeftOpen}">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
             <!-- Folded (narrow screen): the panel lies over the middle, so its way out is in the panel itself. -->
-            <ToggleButton DockPanel.Dock="Right" Classes="panel" Content="Close" IsChecked="{Binding LeftOpen}" />
+            <ToggleButton DockPanel.Dock="Right" Classes="panel left" Content="Close" IsChecked="{Binding LeftOpen}" />
             <c:Help DockPanel.Dock="Right"
                     Text="**Click**: play it on the lights while the list has the focus. **Double-click**: add it (a layer of the scene, or a clip at the playhead). **Drag** onto a track: a clip there." />
             <TextBlock Classes="h" Text="Effects" Margin="0" />
           </DockPanel>
 
-          <!-- Not in the designer: it belongs to the timeline, which is out of sight there. -->
-          <StackPanel Name="GroupsArea" DockPanel.Dock="Bottom" Spacing="6" IsEnabled="{Binding !IsDesignMode}">
-            <DockPanel>
-              <c:Help DockPanel.Dock="Right" Text="A clip group is a piece of timeline to reuse. Its **copies** all follow it." />
-              <TextBlock Classes="h" Text="Clip groups" Margin="0,8,0,0" />
-            </DockPanel>
-            <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="p:GroupViewModel">
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBox Text="{Binding Timeline.SelectedGroup.Name}" PlaceholderText="Clip group name"
-                     IsVisible="{Binding Timeline.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <WrapPanel>
-              <Button Content="Group selected clips" Command="{Binding Timeline.GroupSelectionCommand}" Margin="0,0,6,6" />
-              <Button Content="Place a copy at playhead" Command="{Binding Timeline.PlaceCopyCommand}" Margin="0,0,6,6" />
-              <Button Content="Edit clip group" Command="{Binding Timeline.EditGroupCommand}" Margin="0,0,6,6" />
-            </WrapPanel>
-          </StackPanel>
+          <!-- Not in the designer: it belongs to the timeline, which is out of sight there. Folded at first (c:SectionMemory). -->
+          <Expander Name="ClipGroupsSection" c:SectionMemory.Key="ClipGroups" DockPanel.Dock="Bottom" IsEnabled="{Binding !IsDesignMode}">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Classes="section" Text="Clip groups" />
+                <c:Help Text="A clip group is a piece of timeline to reuse. Its **copies** all follow it." />
+              </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="6">
+              <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="p:GroupViewModel">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBox Text="{Binding Timeline.SelectedGroup.Name}" PlaceholderText="Clip group name"
+                       IsVisible="{Binding Timeline.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              <WrapPanel>
+                <Button Content="Group selected clips" Command="{Binding Timeline.GroupSelectionCommand}" Margin="0,0,6,6" />
+                <Button Content="Place a copy at playhead" Command="{Binding Timeline.PlaceCopyCommand}" Margin="0,0,6,6" />
+                <Button Content="Edit clip group" Command="{Binding Timeline.EditGroupCommand}" Margin="0,0,6,6" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
 
-          <StackPanel DockPanel.Dock="Bottom" Spacing="6">
-            <DockPanel>
-              <c:Help DockPanel.Dock="Right"
-                      Text="A scene is a stack of layers. **Select** one to edit it here. **Place at playhead** copies its layers onto new tracks." />
-              <TextBlock Classes="h" Text="Scenes" Margin="0,8,0,0" />
-            </DockPanel>
-            <ListBox ItemsSource="{Binding Effects.Scenes}" SelectedItem="{Binding EditedScene}" MaxHeight="90">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="p:SceneViewModel">
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <!-- Name, Remove and Place work on the scene that is edited: not offered while none is. -->
-            <TextBox Text="{Binding Effects.SelectedScene.Name}" PlaceholderText="Scene name" IsVisible="{Binding IsSceneMode}" />
-            <WrapPanel>
-              <Button Content="Add scene" Command="{Binding AddSceneCommand}" Margin="0,0,6,6" />
-              <Button Content="Remove" Command="{Binding Effects.RemoveSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
-              <Button Content="Place at playhead" Command="{Binding PlaceSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
-              <Button Content="Save as effect" Command="{Binding SaveSceneAsEffectCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6"
-                      ToolTip.Tip="Make an effect of your own from this scene's layers and open it in the designer" />
-            </WrapPanel>
-          </StackPanel>
+          <Expander Name="ScenesSection" c:SectionMemory.Key="Scenes" DockPanel.Dock="Bottom">
+            <Expander.Header>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Classes="section" Text="Scenes" />
+                <c:Help Text="A scene is a stack of layers. **Select** one to edit it here. **Place at playhead** copies its layers onto new tracks." />
+              </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="6">
+              <ListBox ItemsSource="{Binding Effects.Scenes}" SelectedItem="{Binding EditedScene}" MaxHeight="90">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="p:SceneViewModel">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <!-- Name, Remove and Place work on the scene that is edited: not offered while none is. -->
+              <TextBox Text="{Binding Effects.SelectedScene.Name}" PlaceholderText="Scene name" IsVisible="{Binding IsSceneMode}" />
+              <WrapPanel>
+                <Button Content="Add scene" Command="{Binding AddSceneCommand}" Margin="0,0,6,6" />
+                <Button Content="Remove" Command="{Binding Effects.RemoveSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
+                <Button Content="Place at playhead" Command="{Binding PlaceSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
+                <Button Content="Save as effect" Command="{Binding SaveSceneAsEffectCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6"
+                        ToolTip.Tip="Make an effect of your own from this scene's layers and open it in the designer" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
 
           <!-- Designed effects (My effects in the list): made, opened and, from a preset, saved here. -->
           <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
@@ -206,8 +213,8 @@
           <TextBlock Classes="unit" Text="fps" Margin="4,0,8,6" />
           <c:Help Margin="0,0,8,6"
                   Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo." />
-          <ToggleButton Classes="panel" Content="Effects" IsChecked="{Binding LeftOpen}" Margin="0,0,6,6" />
-          <ToggleButton Classes="panel" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
+          <ToggleButton Classes="panel left" Content="Effects" IsChecked="{Binding LeftOpen}" Margin="0,0,6,6" />
+          <ToggleButton Classes="panel right" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
         </WrapPanel>
 
         <ScrollViewer Name="LanesHost" Grid.Row="5" MaxHeight="300" MinHeight="120" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsDesignMode}">
@@ -220,9 +227,9 @@
       </Grid>
 
       <!-- Right: the properties of what is selected. The layers of the scene, or the track and clip of the timeline. -->
-      <Border Name="RightPanel" Classes="sidepanel" Grid.Column="2" Width="360" HorizontalAlignment="Right" Padding="12,0,0,0" Classes.open="{Binding RightOpen}">
+      <Border Name="RightPanel" Classes="sidepanel right" Grid.Column="2" HorizontalAlignment="Right" Padding="12,0,0,0" Classes.open="{Binding RightOpen}">
         <DockPanel>
-        <ToggleButton DockPanel.Dock="Top" Classes="panel" Content="Close" IsChecked="{Binding RightOpen}" HorizontalAlignment="Right" Margin="0,0,12,6" />
+        <ToggleButton DockPanel.Dock="Top" Classes="panel right" Content="Close" IsChecked="{Binding RightOpen}" HorizontalAlignment="Right" Margin="0,0,12,6" />
         <ScrollViewer>
           <StackPanel Margin="0,0,12,0">
             <StackPanel IsVisible="{Binding IsEffectsMode}">
@@ -279,14 +286,28 @@
 
             <StackPanel IsVisible="{Binding IsTimelineMode}">
               <StackPanel Spacing="6" DataContext="{Binding Timeline}" x:DataType="p:TimelineViewModel">
+                <!-- In this order: the track (for all its clips), the clip, the clip's effect. -->
                 <StackPanel Spacing="6" IsVisible="{Binding SelectedTrack, Converter={x:Static ObjectConverters.IsNotNull}}">
-                  <!-- No heading: the section below is headed "Track: <name>" and has the help. -->
-                  <TextBox Text="{Binding SelectedTrack.Name}" PlaceholderText="Track name" />
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="TrackHeading" Classes="h" Text="Track" />
+                    <c:Help Margin="4,8,4,0" Text="Blend, priority, opacity, white light and masks belong to the track: they apply to all its clips." />
+                  </StackPanel>
+                  <DockPanel>
+                    <TextBlock DockPanel.Dock="Left" Text="Name" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Name="TrackName" Text="{Binding SelectedTrack.Name}" PlaceholderText="Track name" />
+                  </DockPanel>
+                  <ContentControl Content="{Binding Editor}">
+                    <ContentControl.ContentTemplate>
+                      <DataTemplate x:DataType="p:LayerViewModel">
+                        <p:LayerEditorView Part="Track" />
+                      </DataTemplate>
+                    </ContentControl.ContentTemplate>
+                  </ContentControl>
                 </StackPanel>
 
                 <StackPanel Spacing="6" IsVisible="{Binding SelectedClip, Converter={x:Static ObjectConverters.IsNotNull}}">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Classes="h" Text="Clip" />
+                    <TextBlock Name="ClipHeading" Classes="h" Text="Clip" />
                     <c:Help Margin="4,8,4,0" Text="Keyframe times of a parameter count from the **clip's start**." />
                   </StackPanel>
                   <Grid ColumnDefinitions="Auto,*,Auto,Auto,*,Auto" RowDefinitions="Auto,Auto">
@@ -367,7 +388,7 @@
                 <ContentControl Content="{Binding Editor}">
                   <ContentControl.ContentTemplate>
                     <DataTemplate x:DataType="p:LayerViewModel">
-                      <p:LayerEditorView />
+                      <p:LayerEditorView Part="Effect" />
                     </DataTemplate>
                   </ContentControl.ContentTemplate>
                 </ContentControl>

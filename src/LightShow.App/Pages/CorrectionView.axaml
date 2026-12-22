@@ -4,11 +4,11 @@
              xmlns:c="using:LightShow.App.Controls"
              x:Class="LightShow.App.Pages.CorrectionView"
              x:DataType="p:CorrectionViewModel">
-  <!-- The Correct and the Check step of the Scan screen: the same 3D view, the sections of the step beside it. -->
-  <!-- ponytail: a fixed side column, made for a desktop window; stack it under the 3D view for the phone when it is used there. -->
-  <DockPanel>
+  <!-- The Correct and the Check step of the Scan screen: the same 3D view, the sections of the step beside it.
+       Container StepArea: on a phone (App.axaml) the sections and the camera picture stack above the 3D view. -->
+  <DockPanel Container.Name="StepArea" Container.Sizing="Width">
     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,12,0,0" FontWeight="SemiBold" />
-    <ScrollViewer DockPanel.Dock="Left" Width="320" Margin="0,0,16,0">
+    <ScrollViewer Name="Side" Classes="side">
       <StackPanel Spacing="6" Margin="0,0,12,0">
         <!-- Both steps -->
         <DockPanel>
@@ -134,7 +134,7 @@
         </StackPanel>
       </StackPanel>
     </ScrollViewer>
-    <Border DockPanel.Dock="Left" Width="520" Background="Black" Margin="0,0,8,0" IsVisible="{Binding IsPlacing}">
+    <Border Name="Placing" Classes="placing" Background="Black" IsVisible="{Binding IsPlacing}">
       <p:GrayImageView Source="{Binding CameraImage}" ClickCommand="{Binding PlaceClickCommand}" Cursor="Cross" />
     </Border>
     <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}"

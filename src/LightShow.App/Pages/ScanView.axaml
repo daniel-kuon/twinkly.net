@@ -4,7 +4,8 @@
              xmlns:c="using:LightShow.App.Controls"
              x:Class="LightShow.App.Pages.ScanView"
              x:DataType="p:ScanViewModel">
-  <DockPanel>
+  <!-- Container StepArea: on a phone (App.axaml) the side column docks on top and the pictures stack. -->
+  <DockPanel Container.Name="StepArea" Container.Sizing="Width">
     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" Spacing="4">
       <Border Background="#40FFA000" Padding="8" IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -13,18 +14,18 @@
           <Button Content="No" Command="{Binding DismissCommand}" />
         </StackPanel>
       </Border>
-      <TextBlock Text="{Binding Guidance}" TextWrapping="Wrap" FontWeight="SemiBold" />
       <TextBlock Text="{Binding DecodedText}" TextWrapping="Wrap" />
       <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
       <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" Foreground="Orange" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
     </StackPanel>
-    <ScrollViewer DockPanel.Dock="Left" Width="296" Margin="0,0,16,0">
+    <!-- In the order of the work: what is scanned, the camera, capture, the views, compute and save. -->
+    <ScrollViewer Name="Side" Classes="side">
       <StackPanel Spacing="6" Margin="0,0,16,0">
         <TextBlock Text="{Binding RescanWarning}" TextWrapping="Wrap" Foreground="Orange"
                    IsVisible="{Binding RescanWarning, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
-        <TextBlock Text="What is scanned" Margin="0,12,0,0" />
-        <ComboBox SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}">
+        <TextBlock Text="What is scanned" />
+        <ComboBox Name="ModeBox" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}">
           <ComboBoxItem Content="Tree (3D, walk around it)" />
           <ComboBoxItem Content="Wall (2D, one picture)" />
         </ComboBox>
@@ -39,34 +40,14 @@
           <TextBlock Text="Wall width" VerticalAlignment="Center" />
         </DockPanel>
 
-        <Border Classes="warning" Margin="0,12,0,0">
-          <TextBlock Text="Capturing flashes the lights in fast patterns." />
-        </Border>
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Content="Capture this view" Command="{Binding AddStopCommand}" Classes="accent" />
-          <Button Content="Stop capture" Command="{Binding CancelCommand}" IsVisible="{Binding AddStopCommand.IsRunning}" />
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Content="Save" Command="{Binding SaveCommand}" Classes="accent" />
-          <Button Content="Compute positions" Command="{Binding SolveCommand}" />
-        </StackPanel>
-        <TextBlock Text="Unsaved views" Foreground="Orange" IsVisible="{Binding Unsaved}" />
-        <ItemsControl ItemsSource="{Binding Stops}" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <Button Content="Remove last view" Command="{Binding RemoveLastStopCommand}" />
-          <Button Content="Start over" Command="{Binding StartOverCommand}" />
-        </StackPanel>
-        <c:CoverageRing Sectors="{Binding Coverage}" StopAngles="{Binding StopAngles}" Width="140" Height="140"
-                        IsVisible="{Binding Coverage, Converter={x:Static ObjectConverters.IsNotNull}}" />
-
-        <CheckBox Content="Demo (simulated lights and camera)" IsChecked="{Binding Demo}" IsEnabled="{Binding !IsBusy}" Margin="0,12,0,0" />
-
         <TextBlock Text="Camera" Margin="0,12,0,0" />
-        <ComboBox ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />
+        <ComboBox Name="CameraBox" ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />
         <Button Content="Start camera" Command="{Binding StartCameraCommand}" />
-
-        <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
-                  IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />
+        <StackPanel Orientation="Horizontal">
+          <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
+                    IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />
+          <c:Help Text="Move the slider until the picture is **nearly black** and the lights are small separate dots. Left is darker." />
+        </StackPanel>
         <DockPanel ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}">
           <DockPanel.IsEnabled>
             <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -79,27 +60,65 @@
                   IsSnapToTickEnabled="True" />
         </DockPanel>
 
-        <DockPanel Margin="0,12,0,0">
-          <TextBlock DockPanel.Dock="Right" Classes="unit" Text="ms" />
-          <TextBox DockPanel.Dock="Right" Classes="num" Width="80" Text="{Binding HoldMs, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
-          <TextBlock Text="Hold per pattern" VerticalAlignment="Center" />
-        </DockPanel>
-        <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
-        <TextBlock Text="Pattern brightness" />
-        <DockPanel>
-          <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
-          <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
-        </DockPanel>
+        <TextBlock Name="Guidance" Text="{Binding Guidance}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,12,0,0" />
+        <Border Classes="warning">
+          <TextBlock Text="Capturing flashes the lights in fast patterns." />
+        </Border>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Name="CaptureButton" Content="Capture this view" Command="{Binding AddStopCommand}" Classes="accent" />
+          <Button Content="Stop capture" Command="{Binding CancelCommand}" IsVisible="{Binding AddStopCommand.IsRunning}" />
+        </StackPanel>
 
-        <CheckBox Content="Save debug frames" IsChecked="{Binding SaveDebugFrames}" />
+        <ItemsControl Name="ViewsList" ItemsSource="{Binding Stops}" />
+        <c:CoverageRing Sectors="{Binding Coverage}" StopAngles="{Binding StopAngles}" Width="140" Height="140"
+                        IsVisible="{Binding Coverage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button Content="Remove last view" Command="{Binding RemoveLastStopCommand}" />
+          <Button Content="Start over" Command="{Binding StartOverCommand}" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+          <Button Name="ComputeButton" Content="Compute positions" Command="{Binding SolveCommand}" />
+          <Button Content="Save" Command="{Binding SaveCommand}" Classes.accent="{Binding Unsaved}" />
+        </StackPanel>
+        <TextBlock Text="Unsaved views" Foreground="Orange" IsVisible="{Binding Unsaved}" />
+
+        <Expander Name="MoreSettings" c:SectionMemory.Key="ScanMore" Margin="0,12,0,0">
+          <Expander.Header>
+            <TextBlock Classes="section" Text="More settings" />
+          </Expander.Header>
+          <StackPanel Spacing="6">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Classes="unit" Text="ms" />
+              <TextBox DockPanel.Dock="Right" Classes="num" Width="80" Text="{Binding HoldMs, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
+              <c:Help DockPanel.Dock="Right"
+                      Text="Usually left as they are: **Hold** 400 ms, **as soon as the lights change** on, **brightness** 0.5. Few LEDs found: lower the brightness, or untick and raise Hold to 700 ms." />
+              <TextBlock Text="Hold per pattern" VerticalAlignment="Center" />
+            </DockPanel>
+            <CheckBox Content="Shorter: take pictures as soon as the lights change" IsChecked="{Binding WaitForChange}" />
+            <TextBlock Text="Pattern brightness" />
+            <DockPanel>
+              <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Brightness, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+              <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
+            </DockPanel>
+            <StackPanel Orientation="Horizontal">
+              <CheckBox Content="Demo (simulated lights and camera)" IsChecked="{Binding Demo}" IsEnabled="{Binding !IsBusy}" />
+              <c:Help Text="Runs the whole scan **without hardware**: the real devices are not touched." />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <CheckBox Content="Save debug frames" IsChecked="{Binding SaveDebugFrames}" />
+              <c:Help Text="Keeps the pictures of each view in **scan-debug** in the workspace, to see why few LEDs were found." />
+            </StackPanel>
+          </StackPanel>
+        </Expander>
       </StackPanel>
     </ScrollViewer>
-    <Grid ColumnDefinitions="*,*">
-      <Border Background="Black" Margin="0,0,8,0">
+    <UniformGrid Name="Pictures" Classes="pictures" ColumnSpacing="8" RowSpacing="8">
+      <Border Background="Black">
         <p:GrayImageView Source="{Binding Preview}" />
       </Border>
-      <c:PointCloudView Grid.Column="1" Positions="{Binding Positions}" Colors="{Binding Colors}" Frustums="{Binding Frustums}"
+      <c:PointCloudView Positions="{Binding Positions}" Colors="{Binding Colors}" Frustums="{Binding Frustums}"
                         Flat="{Binding !IsTree}" Glow="False" Background="#101216" />
-    </Grid>
+    </UniformGrid>
   </DockPanel>
 </UserControl>

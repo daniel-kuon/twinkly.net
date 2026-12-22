@@ -13,7 +13,7 @@ public partial class ShowView : UserControl
         InitializeComponent();
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         // What belongs to the timeline ends the editing of a scene when it is used.
-        foreach (Control area in (Control[])[LanesHost, TimelineBar, GroupsArea])
+        foreach (Control area in (Control[])[LanesHost, TimelineBar, ClipGroupsSection])
             area.AddHandler(PointerPressedEvent, (_, _) =>
             {
                 if (DataContext is ShowViewModel { IsSceneMode: true } vm) vm.EnterTimelineCommand.Execute(null);

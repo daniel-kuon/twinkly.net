@@ -27,6 +27,11 @@
     <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
       <Button DockPanel.Dock="Left" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding !IsDone}" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <!-- A way out of the Scan step: beside Back, so that the scan column above keeps its room. -->
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding IsScan}">
+          <Button Name="ScanLaterButton" Content="Scan later" Command="{Binding ScanLaterCommand}" />
+          <c:Help Text="Ends the setup without a scan. The installation is kept and can be scanned on the **Scan** screen." />
+        </StackPanel>
         <Button Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding !IsDone}" />
         <Button Content="Next" Classes="accent" IsDefault="True" Command="{Binding NextCommand}" IsVisible="{Binding !IsDone}" />
       </StackPanel>
@@ -71,15 +76,16 @@
         <TextBlock DockPanel.Dock="Top" Classes="error" Margin="0,0,0,8" Text="{Binding Devices.Notice}"
                    IsVisible="{Binding Devices.Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <ScrollViewer>
-          <ItemsControl ItemsSource="{Binding Lights}">
+          <!-- Rows as wide as their longest, at most 900 px: the buttons stay near the names. -->
+          <ItemsControl ItemsSource="{Binding Lights}" MaxWidth="900" HorizontalAlignment="Left">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="p:SetupDevice">
-                <Grid ColumnDefinitions="Auto,240,*,Auto" Margin="0,0,0,10">
-                  <CheckBox IsChecked="{Binding Use}" VerticalAlignment="Top" ToolTip.Tip="Set this device up" />
-                  <!-- The name comes from the network: one line, whatever it holds. -->
-                  <TextBox Grid.Column="1" Text="{Binding Item.Name, UpdateSourceTrigger=LostFocus}" MaxLines="1" VerticalAlignment="Top"
-                           ToolTip.Tip="The name the device is listed under" />
-                  <StackPanel Grid.Column="2" Margin="12,0">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+                  <CheckBox IsChecked="{Binding Use}" VerticalAlignment="Top" MinWidth="0" ToolTip.Tip="Set this device up" />
+                  <StackPanel Grid.Column="1" Margin="8,0,12,0">
+                    <!-- The name comes from the network: one line, whatever it holds. -->
+                    <TextBox Text="{Binding Item.Name, UpdateSourceTrigger=LostFocus}" MaxLines="1" MinWidth="140" MaxWidth="240" HorizontalAlignment="Left"
+                             Margin="0,0,0,4" ToolTip.Tip="The name the device is listed under" />
                     <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Item.Summary}" />
                     <TextBlock Classes="hint" Text="{Binding Item.Firmware, StringFormat='Firmware {0}'}"
                                IsVisible="{Binding Item.Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -87,7 +93,7 @@
                                IsVisible="{Binding Item.FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Item.Status}" />
                   </StackPanel>
-                  <Button Grid.Column="3" Content="Test colors" Command="{Binding Item.TestColorsCommand}" VerticalAlignment="Top" />
+                  <Button Grid.Column="2" Content="Test colors" Command="{Binding Item.TestColorsCommand}" VerticalAlignment="Top" />
                 </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -125,16 +131,16 @@
       <!-- 3 Speed: the ticked devices, or the frame-rate test of one of them in their place -->
       <Panel IsVisible="{Binding IsSpeed}">
         <ScrollViewer IsVisible="{Binding Devices.IsListShown}">
-          <ItemsControl ItemsSource="{Binding Ticked}">
+          <ItemsControl ItemsSource="{Binding Ticked}" MaxWidth="900" HorizontalAlignment="Left">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:DeviceItemViewModel">
-                <Grid ColumnDefinitions="240,*,Auto" Margin="0,0,0,10">
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                  <StackPanel Grid.Column="1" Margin="12,0">
+                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="240" HorizontalAlignment="Left" />
                     <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding TimingText}" />
                     <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Status}" />
                   </StackPanel>
-                  <Button Grid.Column="2" Content="Test…" Command="{Binding TestCommand}" VerticalAlignment="Top"
+                  <Button Grid.Column="1" Content="Test…" Command="{Binding TestCommand}" VerticalAlignment="Top"
                           ToolTip.Tip="Opens the frame-rate test. Nothing lights before its Start." />
                 </Grid>
               </DataTemplate>
@@ -153,16 +159,9 @@
       </Panel>
 
       <!-- 4 Scan: the Scan screen's first step as it is -->
-      <DockPanel IsVisible="{Binding IsScan}">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-          <Button Content="Scan later" Command="{Binding ScanLaterCommand}" />
-          <c:Help Text="Ends the setup without a scan. The installation is kept and can be scanned on the **Scan** screen." />
-        </StackPanel>
-        <Border DockPanel.Dock="Top" Classes="warning" Margin="0,0,0,8" IsVisible="{Binding !HasCamera}">
-          <TextBlock Text="No camera here. Scan on a phone: press Scan later." />
-        </Border>
+      <Panel IsVisible="{Binding IsScan}">
         <p:ScanView DataContext="{Binding ScanPage.Scan}" />
-      </DockPanel>
+      </Panel>
 
       <!-- 5 Fix and 6 Check: the Scan screen's Correct and Check steps as they are -->
       <DockPanel IsVisible="{Binding IsFixOrCheck}">

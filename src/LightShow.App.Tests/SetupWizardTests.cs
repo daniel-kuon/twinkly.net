@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -809,7 +810,7 @@ public sealed class SetupWizardTests : IDisposable
         Check(w.ConfirmText, "Keep 'MMM");
         w.DismissCommand.Execute(null);
         await Next(w, SetupStep.Scan);
-        Check(w.Hint, "Capture the lights");
+        Check(w.Hint, "No camera here: press Scan later");
         await Warns("Capture and save a scan first, or press Scan later.");
         await DemoScan(w);
         await Next(w, SetupStep.Fix);
@@ -1161,6 +1162,27 @@ public sealed class SetupWizardTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Without_a_camera_the_scan_hint_says_scan_later()
+    {
+        var w = await OnScan();
+        Assert.Equal("No camera here: press Scan later and scan on a phone.", w.Hint);
+        await w.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task Wizard_rows_keep_their_buttons_near_the_name()
+    {
+        OnNetwork(_bb, "10.0.0.2");
+        var w = await Shown();
+        var window = new Window { Width = 1400, Height = 800, Content = new SetupWizardView { DataContext = w } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var test = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Test colors");
+        Assert.True(test.TranslatePoint(new Avalonia.Point(test.Bounds.Width, 0), window)!.Value.X <= 920);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Without_a_camera_scan_later_ends_with_the_package_route()
     {
         const string route = "Move it to a phone with a package (Settings), scan there, move it back.";
@@ -1398,6 +1420,7 @@ public sealed class SetupWizardTests : IDisposable
             Assert.False(Button("Test colors"));
             Assert.Equal(step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check ? 1 : 0, Clouds()); // one 3D view at most
             Assert.Equal(step == SetupStep.Scan, Button("Scan later"));
+            Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ScanLaterButton").IsEffectivelyVisible);
             // The capture's own button is "Stop capture", and only while one runs: "Cancel" is the wizard's.
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Stop capture");
             if (step == SetupStep.Scan) Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Cancel");
@@ -1406,8 +1429,7 @@ public sealed class SetupWizardTests : IDisposable
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Stop fixing");
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Command == w.FixAllCancelCommand && b.Content as string != "Stop fixing");
             Assert.Equal(step == SetupStep.Fix, Button("Put strays between neighbours"));
-            Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<TextBlock>() // there is no camera in this test
-                .Any(t => t.IsEffectivelyVisible && t.Text == "No camera here. Scan on a phone: press Scan later."));
+            Assert.Equal(step == SetupStep.Scan, Hint() == "No camera here: press Scan later and scan on a phone."); // there is no camera in this test
             Assert.Equal(step == SetupStep.Done, Button("Set up more lights"));
             Assert.Equal(step != SetupStep.Done, Button("Next"));
             Assert.Equal(step != SetupStep.Done, Button("Cancel"));

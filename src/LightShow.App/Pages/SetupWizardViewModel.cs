@@ -104,7 +104,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         SetupStep.Lights => "Tick the lights to set up. Test colors shows which string is which.",
         SetupStep.Installation => "Where do these lights hang? Name it and pick its shape.",
         SetupStep.Speed => "Optional: test how fast each controller shows frames. Next skips it.",
-        SetupStep.Scan => "Capture the lights with the camera, then save.",
+        SetupStep.Scan => HasCamera ? "Capture the lights with the camera, then save." : "No camera here: press Scan later and scan on a phone.",
         SetupStep.Fix => ScanPage.Correction.NeedsALook is var n && n == 0 ? "Nothing to fix: every LED was found."
             : $"{n} LEDs need a look. Fix automatically, then check the rest in the list.",
         SetupStep.Check => ScanPage.Correction.IsFlat ? "Switch the slice on and move it: the lit band should stay clean."

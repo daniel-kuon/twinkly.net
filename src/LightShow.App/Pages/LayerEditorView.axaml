@@ -6,25 +6,32 @@
              x:Class="LightShow.App.Pages.LayerEditorView"
              x:DataType="p:LayerViewModel">
   <!-- An effect with its blending, parameters and masks: the selected layer of a scene, the selected clip and its track
-       on the Show screen. Sections fold; which are open is remembered by their key (c:SectionMemory). -->
+       on the Show screen. Sections fold; which are open is remembered by their key (c:SectionMemory).
+       Part (code-behind): Track shows only the blending and the masks, Effect only the title and the effect's sections. -->
   <StackPanel>
-    <TextBlock Classes="title" Text="{Binding Title}" />
+    <TextBlock Name="EffectTitle" Classes="title" Text="{Binding Title}" />
 
-    <Expander c:SectionMemory.Key="Layer">
+    <Expander Name="LayerSection" c:SectionMemory.Key="Layer">
       <Expander.Header>
         <StackPanel Orientation="Horizontal">
-          <TextBlock Classes="section" Text="{Binding LayerHeader}" />
-          <c:Help Text="{Binding LayerHelp}" />
+          <TextBlock Name="LayerHeading" Classes="section" Text="{Binding LayerHeader}" />
+          <c:Help Name="LayerHelpMark" Text="{Binding LayerHelp}" />
+          <TextBlock Name="LookHeading" Classes="section" Text="Blend and look" />
         </StackPanel>
       </Expander.Header>
       <StackPanel Spacing="6">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <TextBlock Text="Blend" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Blends}" SelectedItem="{Binding Blend}" Width="110" />
-          <TextBlock Text="Priority" VerticalAlignment="Center" Margin="8,0,0,0" />
-          <TextBox Name="PriorityBox" Classes="num" Text="{Binding Priority, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="60" />
-          <c:Help Text="A higher priority draws on top; with the same priority the later one does." />
-        </StackPanel>
+        <!-- Priority goes on below Blend where the panel is narrow -->
+        <WrapPanel ItemSpacing="14" LineSpacing="6">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Blend" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Blends}" SelectedItem="{Binding Blend}" Width="110" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Priority" VerticalAlignment="Center" />
+            <TextBox Name="PriorityBox" Classes="num" Text="{Binding Priority, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="60" />
+            <c:Help Text="A higher priority draws on top; with the same priority the later one does." />
+          </StackPanel>
+        </WrapPanel>
         <DockPanel>
           <TextBlock DockPanel.Dock="Left" Text="Opacity" VerticalAlignment="Center" Width="60" />
           <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Opacity, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
@@ -35,249 +42,252 @@
       </StackPanel>
     </Expander>
 
-    <Expander c:SectionMemory.Key="Color" IsVisible="{Binding HasColorSection}">
-      <Expander.Header>
-        <TextBlock Classes="section" Text="Color" />
-      </Expander.Header>
-      <StackPanel Spacing="2">
-        <StackPanel IsVisible="{Binding HasColor}">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <Border Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
-                    Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
-            <TextBox Classes="mono" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
-          </StackPanel>
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Left" Text="Red" VerticalAlignment="Center" Width="60" />
-            <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-            <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
-          </DockPanel>
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Left" Text="Green" VerticalAlignment="Center" Width="60" />
-            <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-            <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
-          </DockPanel>
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Left" Text="Blue" VerticalAlignment="Center" Width="60" />
-            <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-            <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
-          </DockPanel>
-        </StackPanel>
-        <DockPanel IsVisible="{Binding Palettes, Converter={x:Static ObjectConverters.IsNotNull}}">
-          <TextBlock DockPanel.Dock="Left" Text="Palette" VerticalAlignment="Center" Width="60" />
-          <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding SelectedPalette}" HorizontalAlignment="Stretch">
-            <!-- The closed box shows the chosen entry the same way: its colors, then its name. -->
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="p:PaletteChoice">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Border Width="72" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
-                </StackPanel>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-        </DockPanel>
-      </StackPanel>
-    </Expander>
-
-    <!-- A use of a designed effect: the parameters its design defines, and nothing of what is inside it. -->
-    <Expander Name="DesignSection" c:SectionMemory.Key="Parameters" IsVisible="{Binding IsDesign}">
-      <Expander.Header>
-        <StackPanel Orientation="Horizontal">
-          <TextBlock Classes="section" Text="Parameters" />
-          <c:Help Text="What this effect lets you set. The values belong to this use; **Edit effect…** changes the effect itself, for every use." />
-        </StackPanel>
-      </Expander.Header>
-      <StackPanel Spacing="4">
-        <TextBlock Classes="hint" Text="This effect is not in the show, so it draws nothing. Remove it, or undo what removed the effect."
-                   IsVisible="{Binding IsMissingDesign}" />
-        <ItemsControl ItemsSource="{Binding Params}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="p:ParamViewModel">
-              <p:ParamEditorView />
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <ItemsControl ItemsSource="{Binding DesignColors}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="p:ColorValueViewModel">
-              <DockPanel Margin="0,6,0,0">
-                <TextBox Name="DesignColorBox" DockPanel.Dock="Right" Classes="mono" Width="100" Margin="6,0,0,0" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
-                <Border DockPanel.Dock="Right" Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
-                        Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
-                <DockPanel HorizontalAlignment="Left">
-                  <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
-                          IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                  <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </DockPanel>
-              </DockPanel>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <ItemsControl ItemsSource="{Binding DesignPalettes}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="p:PaletteParamViewModel">
-              <DockPanel Margin="0,6,0,0">
-                <ComboBox DockPanel.Dock="Right" Width="200" Margin="6,0,0,0" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedPalette}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="p:PaletteChoice">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Border Width="56" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-                <DockPanel HorizontalAlignment="Left">
-                  <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
-                          IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                  <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </DockPanel>
-              </DockPanel>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <Button Content="Edit effect…" Command="{Binding EditDesignCommand}" Margin="0,6,0,0"
-                ToolTip.Tip="Open this effect in the designer. What you change there shows in every use." />
-      </StackPanel>
-    </Expander>
-
-    <Expander c:SectionMemory.Key="Effect" IsVisible="{Binding HasEffectSection}">
-      <Expander.Header>
-        <TextBlock Classes="section" Text="Effect" />
-      </Expander.Header>
-      <StackPanel Spacing="4">
-        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasUnit}">
-          <TextBlock Text="Unit" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding StoredUnit}" Width="150">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="fx:CoordinateUnit">
-                <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.UnitText}}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <c:Help Text="**Percent** carries over to other installations. Spheres and balls are round in the room in either unit; a sphere's shell is as thick as the softness." />
-          <CheckBox Content="Shell only" IsChecked="{Binding Shell}" Margin="4,0,0,0" IsVisible="{Binding IsSphere}" />
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasAxis}">
-          <TextBlock Text="Moves along" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Axes}" SelectedItem="{Binding Axis}" Width="70" />
-        </StackPanel>
-        <ItemsControl ItemsSource="{Binding ShapeParams}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="p:ParamViewModel">
-              <p:ParamEditorView />
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
-    </Expander>
-
-    <ItemsControl ItemsSource="{Binding Balls}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate x:DataType="p:BallViewModel">
-          <Expander c:SectionMemory.Key="{Binding Title}">
-            <Expander.Header>
-              <TextBlock Classes="section" Text="{Binding Title}" />
-            </Expander.Header>
-            <StackPanel Spacing="2">
-              <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Remove ball"
-                        Command="{Binding $parent[ItemsControl].((p:LayerViewModel)DataContext).RemoveBallCommand}"
-                        CommandParameter="{Binding}" />
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Border Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
-                          Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
-                  <TextBox Classes="mono" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
-                </StackPanel>
-              </DockPanel>
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="Red" VerticalAlignment="Center" Width="60" />
-                <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-                <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
-              </DockPanel>
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="Green" VerticalAlignment="Center" Width="60" />
-                <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-                <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
-              </DockPanel>
-              <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="Blue" VerticalAlignment="Center" Width="60" />
-                <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-                <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
-              </DockPanel>
-              <ItemsControl ItemsSource="{Binding Params}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="p:ParamViewModel">
-                    <p:ParamEditorView />
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
+    <StackPanel Name="EffectSections">
+      <Expander c:SectionMemory.Key="Color" IsVisible="{Binding HasColorSection}">
+        <Expander.Header>
+          <TextBlock Classes="section" Text="Color" />
+        </Expander.Header>
+        <StackPanel Spacing="2">
+          <StackPanel IsVisible="{Binding HasColor}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Border Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                      Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
+              <TextBox Classes="mono" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
             </StackPanel>
-          </Expander>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
-    <Button Content="Add ball" Command="{Binding AddBallCommand}" IsVisible="{Binding IsBalls}" Margin="0,0,0,6"
-            ToolTip.Tip="Up to 64 balls." />
-
-    <Expander c:SectionMemory.Key="Position" IsVisible="{Binding HasPosition}">
-      <Expander.Header>
-        <StackPanel Orientation="Horizontal">
-          <TextBlock Classes="section" Text="Position" />
-          <c:Help Text="Drag the handle in the view to move it. The view has one once the installation is scanned." />
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Text="Red" VerticalAlignment="Center" Width="60" />
+              <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+              <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
+            </DockPanel>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Text="Green" VerticalAlignment="Center" Width="60" />
+              <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+              <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
+            </DockPanel>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Text="Blue" VerticalAlignment="Center" Width="60" />
+              <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+              <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+            </DockPanel>
+          </StackPanel>
+          <DockPanel IsVisible="{Binding Palettes, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock DockPanel.Dock="Left" Text="Palette" VerticalAlignment="Center" Width="60" />
+            <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding SelectedPalette}" HorizontalAlignment="Stretch">
+              <!-- The closed box shows the chosen entry the same way: its colors, then its name. -->
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="p:PaletteChoice">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Border Width="72" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </DockPanel>
         </StackPanel>
-      </Expander.Header>
-      <ItemsControl ItemsSource="{Binding PositionParams}">
+      </Expander>
+
+      <!-- A use of a designed effect: the parameters its design defines, and nothing of what is inside it. -->
+      <Expander Name="DesignSection" c:SectionMemory.Key="Parameters" IsVisible="{Binding IsDesign}">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Classes="section" Text="Parameters" />
+            <c:Help Text="What this effect lets you set. The values belong to this use; **Edit effect…** changes the effect itself, for every use." />
+          </StackPanel>
+        </Expander.Header>
+        <StackPanel Spacing="4">
+          <TextBlock Classes="hint" Text="This effect is not in the show, so it draws nothing. Remove it, or undo what removed the effect."
+                     IsVisible="{Binding IsMissingDesign}" />
+          <ItemsControl ItemsSource="{Binding Params}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="p:ParamViewModel">
+                <p:ParamEditorView />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding DesignColors}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="p:ColorValueViewModel">
+                <DockPanel Margin="0,6,0,0">
+                  <TextBox Name="DesignColorBox" DockPanel.Dock="Right" Classes="mono" Width="100" Margin="6,0,0,0" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+                  <Border DockPanel.Dock="Right" Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                          Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
+                  <DockPanel HorizontalAlignment="Left">
+                    <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
+                            IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <ItemsControl ItemsSource="{Binding DesignPalettes}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="p:PaletteParamViewModel">
+                <DockPanel Margin="0,6,0,0">
+                  <ComboBox DockPanel.Dock="Right" Width="200" Margin="6,0,0,0" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedPalette}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="p:PaletteChoice">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <Border Width="56" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <DockPanel HorizontalAlignment="Left">
+                    <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
+                            IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="Edit effect…" Command="{Binding EditDesignCommand}" Margin="0,6,0,0"
+                  ToolTip.Tip="Open this effect in the designer. What you change there shows in every use." />
+        </StackPanel>
+      </Expander>
+
+      <Expander c:SectionMemory.Key="Effect" IsVisible="{Binding HasEffectSection}">
+        <Expander.Header>
+          <TextBlock Classes="section" Text="Effect" />
+        </Expander.Header>
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasUnit}">
+            <TextBlock Text="Unit" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding StoredUnit}" Width="150">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="fx:CoordinateUnit">
+                  <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.UnitText}}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <c:Help Text="**Percent** carries over to other installations. Spheres and balls are round in the room in either unit; a sphere's shell is as thick as the softness." />
+            <CheckBox Content="Shell only" IsChecked="{Binding Shell}" Margin="4,0,0,0" IsVisible="{Binding IsSphere}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasAxis}">
+            <TextBlock Text="Moves along" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Axes}" SelectedItem="{Binding Axis}" Width="70" />
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding ShapeParams}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="p:ParamViewModel">
+                <p:ParamEditorView />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Expander>
+
+      <ItemsControl ItemsSource="{Binding Balls}">
         <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="p:ParamViewModel">
-            <p:ParamEditorView />
+          <DataTemplate x:DataType="p:BallViewModel">
+            <Expander c:SectionMemory.Key="{Binding Title}">
+              <Expander.Header>
+                <TextBlock Classes="section" Text="{Binding Title}" />
+              </Expander.Header>
+              <StackPanel Spacing="2">
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Content="Remove ball"
+                          Command="{Binding $parent[ItemsControl].((p:LayerViewModel)DataContext).RemoveBallCommand}"
+                          CommandParameter="{Binding}" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Border Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                            Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
+                    <TextBox Classes="mono" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Text="Red" VerticalAlignment="Center" Width="60" />
+                  <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Red, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                  <Slider Minimum="0" Maximum="1" Value="{Binding Red}" />
+                </DockPanel>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Text="Green" VerticalAlignment="Center" Width="60" />
+                  <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Green, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                  <Slider Minimum="0" Maximum="1" Value="{Binding Green}" />
+                </DockPanel>
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Text="Blue" VerticalAlignment="Center" Width="60" />
+                  <TextBox DockPanel.Dock="Right" Classes="num" Width="70" Margin="6,0,0,0" Text="{Binding Blue, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                  <Slider Minimum="0" Maximum="1" Value="{Binding Blue}" />
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding Params}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="p:ParamViewModel">
+                      <p:ParamEditorView />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Expander>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-    </Expander>
 
-    <Expander c:SectionMemory.Key="Expression" IsVisible="{Binding IsExpression}">
-      <Expander.Header>
-        <TextBlock Classes="section" Text="Expression" />
-      </Expander.Header>
-      <StackPanel Spacing="4">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <TextBlock Text="Channels are" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" Width="110">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="fx:ExpressionMode">
-                <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.ModeText}}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
+      <Button Content="Add ball" Command="{Binding AddBallCommand}" IsVisible="{Binding IsBalls}" Margin="0,0,0,6"
+              ToolTip.Tip="Up to 64 balls." />
+
+      <Expander c:SectionMemory.Key="Position" IsVisible="{Binding HasPosition}">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Classes="section" Text="Position" />
+            <c:Help Text="Drag the handle in the view to move it. The view has one once the installation is scanned." />
+          </StackPanel>
+        </Expander.Header>
+        <ItemsControl ItemsSource="{Binding PositionParams}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:ParamViewModel">
+              <p:ParamEditorView />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Expander>
+
+      <Expander c:SectionMemory.Key="Expression" IsVisible="{Binding IsExpression}">
+        <Expander.Header>
+          <TextBlock Classes="section" Text="Expression" />
+        </Expander.Header>
+        <StackPanel Spacing="4">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Channels are" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" Width="110">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="fx:ExpressionMode">
+                  <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.ModeText}}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Width="96" Text="Base" VerticalAlignment="Center" />
+            <c:Help DockPanel.Dock="Right"
+                    Text="Use **x y z** (0..1), **r**, **a** (angle), **h** (height), **i** (LED number), **t** (seconds), **bass**, **mid**, **treble**, **level**, **beat**.&#10;The **base** is worked out first for every LED; the three channels below read its value as **b**, e.g. b, b, frac(b + 0.33).&#10;A list of the names that fit opens while you type; **Ctrl+Space** lists every name." />
+            <c:ExpressionBox Text="{Binding Base}" Catalog="{Binding ChannelCatalog}" PlaceholderText="Base (optional), e.g. frac(h - t)" />
+          </DockPanel>
+          <TextBlock Classes="error" Text="{Binding BaseError}" IsVisible="{Binding BaseError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel1Label}" VerticalAlignment="Center" />
+            <c:ExpressionBox Text="{Binding Channel1}" Catalog="{Binding ChannelCatalog}" />
+          </DockPanel>
+          <TextBlock Classes="error" Text="{Binding Error1}" IsVisible="{Binding Error1, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel2Label}" VerticalAlignment="Center" />
+            <c:ExpressionBox Text="{Binding Channel2}" Catalog="{Binding ChannelCatalog}" />
+          </DockPanel>
+          <TextBlock Classes="error" Text="{Binding Error2}" IsVisible="{Binding Error2, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel3Label}" VerticalAlignment="Center" />
+            <c:ExpressionBox Text="{Binding Channel3}" Catalog="{Binding ChannelCatalog}" />
+          </DockPanel>
+          <TextBlock Classes="error" Text="{Binding Error3}" IsVisible="{Binding Error3, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Left" Width="96" Text="Base" VerticalAlignment="Center" />
-          <c:Help DockPanel.Dock="Right"
-                  Text="Use **x y z** (0..1), **r**, **a** (angle), **h** (height), **i** (LED number), **t** (seconds), **bass**, **mid**, **treble**, **level**, **beat**.&#10;The **base** is worked out first for every LED; the three channels below read its value as **b**, e.g. b, b, frac(b + 0.33).&#10;A list of the names that fit opens while you type; **Ctrl+Space** lists every name." />
-          <c:ExpressionBox Text="{Binding Base}" Catalog="{Binding ChannelCatalog}" PlaceholderText="Base (optional), e.g. frac(h - t)" />
-        </DockPanel>
-        <TextBlock Classes="error" Text="{Binding BaseError}" IsVisible="{Binding BaseError, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel1Label}" VerticalAlignment="Center" />
-          <c:ExpressionBox Text="{Binding Channel1}" Catalog="{Binding ChannelCatalog}" />
-        </DockPanel>
-        <TextBlock Classes="error" Text="{Binding Error1}" IsVisible="{Binding Error1, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel2Label}" VerticalAlignment="Center" />
-          <c:ExpressionBox Text="{Binding Channel2}" Catalog="{Binding ChannelCatalog}" />
-        </DockPanel>
-        <TextBlock Classes="error" Text="{Binding Error2}" IsVisible="{Binding Error2, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <DockPanel>
-          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel3Label}" VerticalAlignment="Center" />
-          <c:ExpressionBox Text="{Binding Channel3}" Catalog="{Binding ChannelCatalog}" />
-        </DockPanel>
-        <TextBlock Classes="error" Text="{Binding Error3}" IsVisible="{Binding Error3, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      </StackPanel>
-    </Expander>
+      </Expander>
 
-    <Expander c:SectionMemory.Key="Masks">
+    </StackPanel>
+
+    <Expander Name="MasksSection" c:SectionMemory.Key="Masks">
       <Expander.Header>
         <StackPanel Orientation="Horizontal">
           <TextBlock Classes="section" Text="Masks" />

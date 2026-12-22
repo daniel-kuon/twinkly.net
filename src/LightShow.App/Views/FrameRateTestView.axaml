@@ -15,12 +15,17 @@
     </Border>
     <TextBlock Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
                Classes="error" />
-    <ItemsControl ItemsSource="{Binding Levels}">
+    <!-- The results line up after the longest label (a shared column), 12 px from it. -->
+    <ItemsControl ItemsSource="{Binding Levels}" Grid.IsSharedSizeScope="True">
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="vm:TestLevel">
-          <Grid ColumnDefinitions="300,*">
+          <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" SharedSizeGroup="Label" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
             <TextBlock Text="{Binding Label}" />
-            <TextBlock Grid.Column="1" Text="{Binding Result}" />
+            <TextBlock Grid.Column="1" Text="{Binding Result}" TextWrapping="Wrap" />
           </Grid>
         </DataTemplate>
       </ItemsControl.ItemTemplate>
