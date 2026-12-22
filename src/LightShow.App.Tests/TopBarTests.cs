@@ -169,6 +169,83 @@ public sealed class TopBarTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task What_save_and_open_did_or_why_they_failed_shows_in_the_top_bar_on_every_show_screen()
+    {
+        var (window, shell) = Show();
+        shell.NavigateCommand.Execute("Timeline");
+        Dispatcher.UIThread.RunJobs();
+        var bar = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShowFile");
+        Button Named(string text) => bar.Children.OfType<Button>().Single(b => b.Content as string == text);
+        TextBlock Line(string name) => window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == name);
+        var name = bar.Children.OfType<TextBox>().Single();
+        Assert.False(Line("ShowFileStatus").IsEffectivelyVisible);
+        Assert.False(Line("ShowFileError").IsEffectivelyVisible);
+
+        name.Text = "a/b"; // not a file name: the save fails
+        Named("Save").Command!.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Line("ShowFileError").IsEffectivelyVisible);
+        Assert.Contains("cannot be used as a file name", Line("ShowFileError").Text);
+        Assert.Contains("error", Line("ShowFileError").Classes);
+        Assert.False(Line("ShowFileStatus").IsEffectivelyVisible);
+        Assert.Empty(_ws.ShowNames());
+
+        name.Text = "Fine";
+        Named("Save").Command!.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(Line("ShowFileError").IsEffectivelyVisible);
+        Assert.True(Line("ShowFileStatus").IsEffectivelyVisible);
+        Assert.Equal("Saved 'Fine'.", Line("ShowFileStatus").Text);
+        Assert.Contains("hint", Line("ShowFileStatus").Classes);
+
+        // A saved show that cannot be read: the open one stays, and the bar says why.
+        File.WriteAllText(Path.Combine(_ws.ShowsFolder, "Broken.show.json"), "junk");
+        shell.NavigateCommand.Execute("Bake");
+        Dispatcher.UIThread.RunJobs();
+        bar.Children.OfType<ComboBox>().Single().SelectedItem = "Broken";
+        await ((CommunityToolkit.Mvvm.Input.IAsyncRelayCommand)Named("Open").Command!).ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("Fine", shell.Document!.Name);
+        Assert.True(Line("ShowFileError").IsEffectivelyVisible);
+        Assert.False(string.IsNullOrWhiteSpace(Line("ShowFileError").Text));
+        Assert.False(Line("ShowFileStatus").IsEffectivelyVisible);
+    }
+
+    [AvaloniaFact]
+    public void Reading_the_installations_again_leaves_a_correction_that_is_not_saved_alone()
+    {
+        var (window, shell) = Show();
+        var correct = shell.Pages.OfType<CorrectionViewModel>().Single();
+        shell.NavigateCommand.Execute("Correct");
+        Dispatcher.UIThread.RunJobs();
+        var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
+        correct.SelectedIndex = 3;
+        correct.MarkCorrectCommand.Execute(null);
+        Assert.True(correct.IsDirty, correct.Status);
+        int selections = 0;
+        correct.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(correct.Selected)) selections++; };
+
+        correct.Refresh(); // the picker is bound to the list that is read again
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(correct.IsDirty);
+        Assert.Equal(0, selections);
+        Assert.Equal(3, correct.SelectedIndex);
+        Assert.Equal(correct.Selected, picker.SelectedItem);
+
+        // Another installation appears: the list changes in place and the selection stays.
+        var c = Installation.CreateUnscanned([new DeviceInfo("dev-c", "virtual", "x", "Lights c", 8, ColorFormat.Rgb)]);
+        c.Name = "C";
+        _ws.SaveInstallation("c", c);
+        correct.Refresh();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(["a", "b", "c"], correct.Installations.Select(i => i.Id));
+        Assert.True(correct.IsDirty);
+        Assert.Equal(0, selections);
+        Assert.Equal(correct.Selected, picker.SelectedItem);
+    }
+
+    [AvaloniaFact]
     public void Help_shows_bold_runs_in_its_tooltip_and_opens_on_press()
     {
         var help = new Help { Text = "Drag **a clip** to move it.\nSecond line." };
@@ -181,8 +258,9 @@ public sealed class TopBarTests : IDisposable
         Assert.NotEqual(FontWeight.Bold, runs[0].FontWeight);
         Assert.IsType<LineBreak>(tip.Inlines![3]);
 
-        // shown in a window: a click opens the tooltip (touch has no hover)
-        var window = new Window { Width = 300, Height = 200, Content = new StackPanel { Children = { help } } };
+        // shown in a window: a click opens the tooltip (touch has no hover) and it stays until a press elsewhere
+        var other = new Button { Content = "Other", Margin = new Thickness(0, 40, 0, 0) };
+        var window = new Window { Width = 300, Height = 200, Content = new StackPanel { Children = { help, other } } };
         window.Show();
         Assert.Equal(new Size(18, 18), help.Bounds.Size); // the "help" class of App.axaml
         var center = help.TranslatePoint(new Point(help.Bounds.Width / 2, help.Bounds.Height / 2), window)!.Value;
@@ -190,6 +268,26 @@ public sealed class TopBarTests : IDisposable
         window.MouseDown(center, MouseButton.Left);
         window.MouseUp(center, MouseButton.Left);
         Assert.True(ToolTip.GetIsOpen(help));
+        window.MouseDown(center, MouseButton.Left); // again: it does not toggle shut
+        window.MouseUp(center, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(ToolTip.GetIsOpen(help));
+        window.MouseMove(new Point(250, 150)); // the pointer leaving does not close what a click opened
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(ToolTip.GetIsOpen(help));
+
+        var elsewhere = other.TranslatePoint(new Point(5, 5), window)!.Value;
+        window.MouseDown(elsewhere, MouseButton.Left);
+        window.MouseUp(elsewhere, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(ToolTip.GetIsOpen(help));
+
+        window.MouseDown(center, MouseButton.Left);
+        window.MouseUp(center, MouseButton.Left);
+        Assert.True(ToolTip.GetIsOpen(help));
+        other.Focus(); // the keyboard moved on
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(ToolTip.GetIsOpen(help));
 
         help.Text = null;
         Assert.Null(ToolTip.GetTip(help));

@@ -55,9 +55,14 @@
           <StackPanel Name="ShowFile" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding HasShowFile}">
             <TextBox Text="{Binding ShowFile.ShowName}" PlaceholderText="Show name" MinWidth="140" ToolTip.Tip="The name the show is saved under" />
             <Button Content="Save" Command="{Binding ShowFile.SaveShowCommand}" />
-            <Button Content="New" Command="{Binding ShowFile.NewShowCommand}" />
+            <Button Content="New" Command="{Binding ShowFile.NewShowCommand}" IsEnabled="{Binding CanChangeShow}" />
             <ComboBox ItemsSource="{Binding ShowFile.ShowNames}" SelectedItem="{Binding ShowFile.SelectedShowName}" PlaceholderText="Saved shows" MinWidth="140" />
-            <Button Content="Open" Command="{Binding ShowFile.LoadShowCommand}" />
+            <Button Content="Open" Command="{Binding ShowFile.LoadShowCommand}" IsEnabled="{Binding CanChangeShow}" />
+            <!-- What Save, Open or New did, or why it failed: the screens below do not say it. -->
+            <TextBlock Name="ShowFileStatus" Classes="hint" Text="{Binding ShowFile.ShowFileStatus}" VerticalAlignment="Center"
+                       IsVisible="{Binding ShowFile.ShowFileStatus, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+            <TextBlock Name="ShowFileError" Classes="error" Text="{Binding ShowFile.ShowFileError}" VerticalAlignment="Center" MaxWidth="420"
+                       IsVisible="{Binding ShowFile.ShowFileError, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
           </StackPanel>
         </WrapPanel>
       </DockPanel>

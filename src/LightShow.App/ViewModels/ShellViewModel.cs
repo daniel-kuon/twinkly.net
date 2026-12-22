@@ -46,6 +46,11 @@ public sealed partial class ShellViewModel : ObservableObject
         }
         Pages = [.. pages];
         ShowFile = Pages.OfType<EffectTestViewModel>().FirstOrDefault();
+        foreach (var bake in Pages.OfType<BakeViewModel>())
+            bake.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(BakeViewModel.IsBusy)) OnPropertyChanged(nameof(CanChangeShow));
+            };
         CurrentPage = Pages[0];
     }
 
@@ -70,6 +75,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public EffectTestViewModel? ShowFile { get; }
     /// <summary>The current screen works on the open show: the top bar shows <see cref="ShowFile"/>.</summary>
     public bool HasShowFile => ShowFile != null && CurrentPage is EffectTestViewModel or TimelineViewModel or BakeViewModel;
+
+    /// <summary>False while a bake runs: New and Open would take the show away from under it.</summary>
+    public bool CanChangeShow => !Pages.OfType<BakeViewModel>().Any(b => b.IsBusy);
 
     /// <summary>The live output runs: a show, a preview or a check plays on the real lights. Scans and device tests
     /// light LEDs without it.</summary>

@@ -97,6 +97,17 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
     [ObservableProperty] public partial string? SelectedShowName { get; set; }
     /// <summary>The name the show is saved under.</summary>
     [ObservableProperty] public partial string ShowName { get; set; } = "";
+    /// <summary>What Save, Open or New last did, for the top bar (shown on every screen with a show); null after a failure.</summary>
+    [ObservableProperty] public partial string? ShowFileStatus { get; private set; }
+    /// <summary>Why Save or Open last failed, for the top bar; null after a success.</summary>
+    [ObservableProperty] public partial string? ShowFileError { get; private set; }
+
+    private void Said(string? done, string? error = null)
+    {
+        (ShowFileStatus, ShowFileError) = (done, error);
+        Status = done ?? error ?? "";
+    }
+
     /// <summary>What does not fit the installation, e.g. devices the show uses that it does not have; null if all fits.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
 
@@ -234,10 +245,9 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
     public void Refresh()
     {
         string? current = Selected?.Id;
-        Installations.Clear();
         try
         {
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
         }
         catch (Exception e) { Status = e.Message; }
         RefreshShowNames();
@@ -309,6 +319,7 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
         await Stop();
         _document.New(); // comes back through SetShow
         Seed();
+        Said("Started a new show.");
     });
 
     /// <summary>Gives a show that is still empty one layer to start with.</summary>
@@ -327,9 +338,9 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
         try
         {
             _document.Open(name); // comes back through SetShow
-            Status = $"Opened '{name}'.";
+            Said($"Opened '{name}'.");
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Said(null, $"'{name}' could not be opened: {e.Message}"); }
     });
 
     /// <summary>Asks first if that would replace another saved show.</summary>
@@ -340,9 +351,9 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
         {
             _document.Save();
             if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
-            Status = $"Saved '{ShowName.Trim()}'.";
+            Said($"Saved '{ShowName.Trim()}'.");
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Said(null, e.Message); }
         return Task.CompletedTask;
     });
 

@@ -425,10 +425,9 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     public void Refresh()
     {
         string? current = Selected?.Id;
-        Installations.Clear();
         try
         {
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
         }
         catch (Exception e) { Status = e.Message; }
         var now = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);

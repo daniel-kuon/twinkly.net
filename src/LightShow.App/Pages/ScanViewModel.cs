@@ -226,8 +226,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         _loading = true; // rebuilding the list must not throw away the stops captured so far
         try
         {
-            Installations.Clear();
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
         }
         catch (Exception e) { Status = e.Message; }
         var before = Selected;

@@ -23,6 +23,8 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     private readonly BakeService _service;
     private CancellationTokenSource? _running;
     private string? _source;
+    private bool _showChanged; // another show became the open one while a job ran
+    private const string AsItIsNow = "it is baked as it is now, not as it was saved.";
 
     /// <param name="document">The show open on the Effects and Timeline screens (picked in the top bar): it is baked
     /// as it is there, unsaved changes included, also before it was ever saved. Null gives this screen one of its own.</param>
@@ -34,8 +36,12 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
         Document = document ?? new ShowDocument(workspace);
         Document.Changed += () =>
         {
-            _source = null; // another show: its stretch starts over
-            LoadSources();
+            if (IsBusy) _showChanged = true; // the job goes on with the show it began with; see Run
+            else ShowChanged();
+        };
+        Document.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShowDocument.IsDirty) && !IsBusy) NoteUnsaved();
         };
         Backup = new BackupViewModel(workspace);
         Packages = new PackageViewModel(workspace, picker, Refresh);
@@ -72,16 +78,29 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     public void Refresh()
     {
         string? current = Selected?.Id;
-        Installations.Clear();
         try
         {
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
         }
         catch (Exception e) { Status = e.Message; }
         Selected = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         LoadSources(); // the show may have been edited on another screen
+        NoteUnsaved();
         Backup.Refresh();
         Packages.Refresh();
+    }
+
+    private void ShowChanged()
+    {
+        _source = null; // another show: its stretch starts over
+        LoadSources();
+    }
+
+    /// <summary>Says that the open show has unsaved changes, and stops saying so once it has none.</summary>
+    private void NoteUnsaved()
+    {
+        if (Document.IsDirty) Status = $"'{Document.Name.Trim()}' is open with unsaved changes: " + AsItIsNow;
+        else if (Status.EndsWith(AsItIsNow)) Status = "";
     }
 
     /// <summary>The open show as it is on the Effects and Timeline screens, not as it was last saved.</summary>
@@ -89,7 +108,6 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     {
         string? keep = _source;
         Sources.Clear();
-        if (Document.IsDirty) Status = $"'{Document.Name.Trim()}' is open with unsaved changes: it is baked as it is now, not as it was saved.";
         foreach (var s in Document.Show.Scenes) Sources.Add(new BakeSource("Scene: " + s.Name, s, null));
         foreach (var t in Document.Show.Timelines) Sources.Add(new BakeSource("Timeline: " + t.Name, null, t));
         SelectedSource = Sources.FirstOrDefault(s => s.Text == keep) ?? Sources.FirstOrDefault();
@@ -177,6 +195,11 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
         {
             _running = null;
             IsBusy = false;
+            if (_showChanged)
+            {
+                _showChanged = false;
+                ShowChanged();
+            }
         }
     }
 }

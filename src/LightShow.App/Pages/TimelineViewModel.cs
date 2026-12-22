@@ -501,11 +501,10 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     public void Refresh()
     {
         string? current = Selected?.Id;
-        Installations.Clear();
         ShowNames.Clear();
         try
         {
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
             foreach (string name in _document.SavedNames()) ShowNames.Add(name);
         }
         catch (Exception e) { Status = e.Message; }

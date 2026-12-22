@@ -52,8 +52,11 @@ public sealed class BakeTests : IDisposable
         public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Task.CompletedTask;
         /// <summary>The device refuses the frames after it made the movie's entry.</summary>
         public bool RefusesUpload;
-        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
+        /// <summary>If set, the upload waits for it: the bake is running meanwhile.</summary>
+        public TaskCompletionSource? Gate;
+        public async Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
         {
+            if (Gate != null) await Gate.Task;
             if (RefusesUpload)
             {
                 Space = Space with { MovieCount = Space.MovieCount + 1 };
@@ -62,7 +65,6 @@ public sealed class BakeTests : IDisposable
             Log.Add("upload " + UploadName);
             BackupAtUpload = [.. new MovieBackup(ws.BackupFolder).Index];
             (Uploaded, UploadedFps) = (frames, fps);
-            return Task.CompletedTask;
         }
         public Task PlayMovieAsync(CancellationToken ct = default) { Log.Add("play"); return Task.CompletedTask; }
         public Task SetOffAsync(CancellationToken ct = default) { Log.Add("off"); return Task.CompletedTask; }
@@ -276,6 +278,47 @@ public sealed class BakeTests : IDisposable
 
         Assert.Equal(["Timeline: Song 2"], vm.Sources.Select(s => s.Text));
         Assert.Equal(7, vm.To);
+    }
+
+    [Fact]
+    public void The_unsaved_changes_remark_goes_when_the_show_is_saved()
+    {
+        var vm = ViewModel(Installation("a"));
+        Assert.Equal("", vm.Status);
+        vm.Document.Touch(); // edited on another screen
+        vm.Entered();
+        Assert.Contains("unsaved changes", vm.Status);
+        vm.Document.Save(); // from the top bar
+        Assert.Equal("", vm.Status);
+        vm.Entered();
+        Assert.Equal("", vm.Status);
+    }
+
+    [Fact]
+    public async Task A_show_opened_while_a_bake_runs_is_taken_up_when_the_bake_is_done_and_the_top_bar_does_not_offer_it()
+    {
+        var vm = ViewModel(Installation("a"));
+        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address])), document: vm.Document);
+        var shell = new ViewModels.ShellViewModel([effects, vm], new StartupInfo());
+        _ws.SaveShow("Other", new Show { Timelines = [new Timeline { Name = "Song 2", Length = 7 }] });
+        var gate = _net["a"].Gate = new TaskCompletionSource();
+        vm.To = 1;
+        Assert.True(shell.CanChangeShow);
+
+        var bake = vm.BakeCommand.ExecuteAsync(null);
+        Assert.True(vm.IsBusy);
+        Assert.False(shell.CanChangeShow); // New and Open are off in the top bar
+        vm.Document.Open("Other"); // all the same, e.g. the restore offered at the start
+        Assert.Equal(["Scene: Red", "Timeline: Song"], vm.Sources.Select(s => s.Text));
+        Assert.Equal(1, vm.To);
+        gate.SetResult();
+        await bake;
+
+        Assert.Contains("is stored and playing", vm.Status); // of the show that was baked
+        Assert.All(_net["a"].Uploaded!, frame => Assert.All(frame, c => Assert.Equal(Red, c)));
+        Assert.True(shell.CanChangeShow);
+        Assert.Equal(["Scene: Scene 1", "Timeline: Song 2"], vm.Sources.Select(s => s.Text)); // the Effects screen gives a show its first scene
+        Assert.Equal(10, vm.To); // the stretch starts over
     }
 
     [Fact]

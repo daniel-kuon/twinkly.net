@@ -139,12 +139,11 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
     public void Refresh()
     {
         string? current = Selected?.Id, show = SelectedShow;
-        Installations.Clear();
         Shows.Clear();
         Shows.Add(BuiltInShow);
         try
         {
-            foreach (var c in InstallationChoice.Load(_workspace)) Installations.Add(c);
+            InstallationChoice.Reload(Installations, _workspace);
             foreach (string name in _workspace.ShowNames()) Shows.Add(name);
         }
         catch (Exception e) { Status = e.Message; }

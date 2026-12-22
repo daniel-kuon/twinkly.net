@@ -70,6 +70,22 @@ public sealed record InstallationChoice(string Id, string Name)
         return list;
     }
 
+    /// <summary>Makes the list what the workspace has now, changing only what differs. A list that is the same is
+    /// not touched: a picker bound to it would let go of its selection, and the screen would take that for a change
+    /// of installation.</summary>
+    public static void Reload(System.Collections.ObjectModel.ObservableCollection<InstallationChoice> list, Workspace ws)
+    {
+        var now = Load(ws);
+        for (int i = list.Count - 1; i >= 0; i--)
+            if (!now.Contains(list[i])) list.RemoveAt(i);
+        for (int i = 0; i < now.Count; i++)
+        {
+            if (i < list.Count && list[i] == now[i]) continue;
+            list.Remove(now[i]); // it moved
+            list.Insert(i, now[i]);
+        }
+    }
+
     /// <summary>The installation a screen shows after reading the list again: the one every screen shares
     /// (<see cref="AppSettings.LastInstallationId"/>, picked in the top bar), else the one it had, else the first.</summary>
     public static InstallationChoice? Pick(IEnumerable<InstallationChoice> choices, string? shared, string? current) =>
