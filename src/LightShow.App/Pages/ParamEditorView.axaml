@@ -5,28 +5,51 @@
              xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.Pages.ParamEditorView"
              x:DataType="p:ParamViewModel">
-  <!-- One effect parameter: constant, keyframe list, music input or formula. -->
-  <StackPanel Margin="0,8,0,0" Spacing="2">
+  <!-- One effect parameter: fixed value, keys, music input or formula. Line 1: name, "?", value with its unit, the
+       mode switch. Below it what the mode needs. -->
+  <StackPanel Margin="0,6,0,0" Spacing="2">
     <DockPanel>
-      <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" Width="120" />
-      <TextBlock VerticalAlignment="Center">
-        <Run Text="{Binding Label, Mode=OneTime}" /><Run Text="  " /><Run Text="{Binding Unit, Mode=OneTime}" />
-      </TextBlock>
+      <ListBox Name="Mode" DockPanel.Dock="Right" Classes="segmented" Margin="6,0,0,0" VerticalAlignment="Center"
+               ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="p:ParamKind">
+            <TextBlock Text="{Binding Converter={x:Static p:ParamViewModel.KindGlyph}}" HorizontalAlignment="Center"
+                       ToolTip.Tip="{Binding Converter={x:Static p:ParamViewModel.KindName}}" />
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock DockPanel.Dock="Right" Classes="unit" Text="{Binding Unit, Mode=OneTime}" IsVisible="{Binding IsConstant}" />
+      <TextBox DockPanel.Dock="Right" Classes="num" Width="80" IsVisible="{Binding IsConstant}"
+               Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+      <DockPanel HorizontalAlignment="Left">
+        <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
+                IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
     </DockPanel>
-    <DockPanel IsVisible="{Binding IsConstant}">
-      <TextBox DockPanel.Dock="Right" Width="90" Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
-      <Slider Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
-    </DockPanel>
+
+    <Slider IsVisible="{Binding IsConstant}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
+
     <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">
-      <ItemsControl ItemsSource="{Binding Keys}">
-        <ItemsControl.ItemTemplate>
+      <c:KeyStrip Height="16" Margin="8,2" Keys="{Binding Keys}" Span="{Binding Span}" SelectedKey="{Binding SelectedKey}"
+                  ToolTip.Tip="The keys from the start to the end. Click one to pick it." />
+      <ListBox Classes="keys" ItemsSource="{Binding Keys}" SelectedItem="{Binding SelectedKey}">
+        <ListBox.ItemTemplate>
           <DataTemplate x:DataType="p:KeyframeViewModel">
-            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2">
-              <TextBlock Text="at" VerticalAlignment="Center" />
-              <TextBox Text="{Binding Time, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="70" />
-              <TextBlock Text="s:" VerticalAlignment="Center" />
-              <TextBox Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="90" />
-              <ComboBox ItemsSource="{x:Static p:KeyframeViewModel.Easings}" SelectedItem="{Binding Easing}" Width="120"
+            <StackPanel Spacing="2">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="icon" Content="✕" ToolTip.Tip="Remove key"
+                        Command="{Binding $parent[ListBox].((p:ParamViewModel)DataContext).RemoveKeyCommand}"
+                        CommandParameter="{Binding}" />
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="at" VerticalAlignment="Center" Margin="0,0,6,0" />
+                  <TextBox Classes="num" Width="64" Text="{Binding Time, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                  <TextBlock Classes="unit" Text="s" />
+                  <TextBox Classes="num" Width="80" Margin="12,0,0,0" Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+                  <TextBlock Classes="unit" Text="{Binding $parent[ListBox].((p:ParamViewModel)DataContext).Unit}" />
+                </StackPanel>
+              </DockPanel>
+              <ComboBox ItemsSource="{x:Static p:KeyframeViewModel.Easings}" SelectedItem="{Binding Easing}" Width="140"
                         ToolTip.Tip="How the value gets from this key to the next one. Hard cut stays, then jumps.">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="fx:Easing">
@@ -34,26 +57,34 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <Button Content="Remove"
-                      Command="{Binding $parent[ItemsControl].((p:ParamViewModel)DataContext).RemoveKeyCommand}"
-                      CommandParameter="{Binding}" />
             </StackPanel>
           </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+        </ListBox.ItemTemplate>
+      </ListBox>
       <Button Content="Add key" Command="{Binding AddKeyCommand}" />
     </StackPanel>
-    <StackPanel IsVisible="{Binding IsMusic}" Orientation="Horizontal" Spacing="6">
-      <ComboBox ItemsSource="{Binding Inputs}" SelectedItem="{Binding Input}" Width="110" />
-      <TextBox Text="{Binding MusicMin, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="70" />
-      <TextBlock Text="to" VerticalAlignment="Center" />
-      <TextBox Text="{Binding MusicMax, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" Width="70" />
-    </StackPanel>
+
+    <WrapPanel IsVisible="{Binding IsMusic}">
+      <ComboBox ItemsSource="{Binding Inputs}" SelectedItem="{Binding Input}" Width="110" Margin="0,2,12,2" />
+      <StackPanel Orientation="Horizontal" Margin="0,2,12,2" ToolTip.Tip="The value while the music input is silent.">
+        <TextBlock Text="Silent" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <TextBox Classes="num" Width="64" Text="{Binding MusicMin, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+        <TextBlock Classes="unit" Text="{Binding Unit, Mode=OneTime}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,2" ToolTip.Tip="The value at full music input.">
+        <TextBlock Text="Full" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <TextBox Classes="num" Width="64" Text="{Binding MusicMax, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+        <TextBlock Classes="unit" Text="{Binding Unit, Mode=OneTime}" />
+      </StackPanel>
+    </WrapPanel>
+
     <StackPanel IsVisible="{Binding IsFormula}" Spacing="2">
-      <TextBox Text="{Binding Formula}" FontFamily="Consolas,monospace" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
-      <TextBlock TextWrapping="Wrap" Foreground="OrangeRed" Text="{Binding FormulaError}"
+      <DockPanel>
+        <c:Help DockPanel.Dock="Right" Text="{Binding FormulaHint, Mode=OneTime}" />
+        <TextBox Classes="mono" Text="{Binding Formula}" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
+      </DockPanel>
+      <TextBlock Classes="error" Text="{Binding FormulaError}"
                  IsVisible="{Binding FormulaError, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <TextBlock TextWrapping="Wrap" Opacity="0.7" Text="{Binding FormulaHint, Mode=OneTime}" />
     </StackPanel>
   </StackPanel>
 </UserControl>

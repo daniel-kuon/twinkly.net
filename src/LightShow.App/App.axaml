@@ -2,6 +2,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="LightShow.App.App"
              RequestedThemeVariant="Default">
+  <Application.Resources>
+    <!-- Sections (Expander) are a plain heading line that folds its fields away, not the theme's card. -->
+    <x:Double x:Key="ExpanderMinHeight">28</x:Double>
+    <Thickness x:Key="ExpanderHeaderPadding">0</Thickness>
+    <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+    <Thickness x:Key="ExpanderContentPadding">0,2,0,8</Thickness>
+    <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
+    <x:Double x:Key="ExpanderChevronButtonSize">24</x:Double>
+    <Thickness x:Key="ExpanderChevronMargin">4,0</Thickness>
+    <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+    <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
+    <!-- Sliders without the theme's room for tick marks above and below: a row is as high as a text box. -->
+    <GridLength x:Key="SliderPreContentMargin">6</GridLength>
+    <GridLength x:Key="SliderPostContentMargin">6</GridLength>
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
 
@@ -24,6 +39,22 @@
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="MaxWidth" Value="420" />
       <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <!-- A section of a panel and the text of its heading -->
+    <Style Selector="Expander">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- A number to type: one line high beside a slider, digits to the right, the unit after it -->
+    <Style Selector="TextBox.num">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="TextAlignment" Value="Right" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="6,4" />
     </Style>
     <!-- The unit beside a value box -->
     <Style Selector="TextBlock.unit">
@@ -57,6 +88,8 @@
     </Style>
     <!-- A row of choices side by side, one selected -->
     <Style Selector="ListBox.segmented">
+      <!-- All choices are always in view: showing the selected one must not scroll the panel around it. -->
+      <Setter Property="AutoScrollToSelectedItem" Value="False" />
       <Setter Property="ItemsPanel">
         <ItemsPanelTemplate>
           <StackPanel Orientation="Horizontal" />
@@ -66,6 +99,13 @@
     <Style Selector="ListBox.segmented ListBoxItem">
       <Setter Property="Padding" Value="8,2" />
       <Setter Property="MinWidth" Value="28" />
+    </Style>
+    <!-- The keys of a parameter: rows without the list's wide margins -->
+    <Style Selector="ListBox.keys">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.keys ListBoxItem">
+      <Setter Property="Padding" Value="4,3" />
     </Style>
     <!-- The "?" of c:Help -->
     <Style Selector="Button.help">

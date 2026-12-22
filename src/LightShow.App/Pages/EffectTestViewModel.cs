@@ -61,7 +61,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             Operation(_ctx!.Editing, () => Edit(change));
             UpdateHandles();
-        }) { MasksChanged = Validate };
+        }) { MasksChanged = Validate, ClipSeconds = PreviewSeconds };
         _document.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(CanUndo) or nameof(CanRedo)) OnPropertyChanged(e.PropertyName);
@@ -140,6 +140,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [ObservableProperty] public partial bool Loop { get; set; } = true;
     /// <summary>Length of a layer's preview. A group plays for its own length.</summary>
     [ObservableProperty] public partial double PreviewSeconds { get; set; } = 5;
+    /// <summary>The key strips of the parameters span the preview. ponytail: layers already listed keep the span they were
+    /// built with until the scene is listed again; make ParamViewModel.Span observable if that is noticed.</summary>
+    partial void OnPreviewSecondsChanged(double value) => _ctx.ClipSeconds = value;
     /// <summary>Frames per second rendered; applies from the next start.</summary>
     [ObservableProperty] public partial double Fps { get; set; } = 15;
     [ObservableProperty] public partial bool IsPlaying { get; private set; }

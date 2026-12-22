@@ -36,6 +36,10 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Null without an installation or while it has no size (not scanned): then nothing can be converted and
     /// numbers are shown in the unit they are stored in.</summary>
     public LedGeometry? Geometry { get; set; }
+    /// <summary>The track whose settings the layer editor shows (timeline); null for a layer of a scene.</summary>
+    public string? TrackName { get; set; }
+    /// <summary>How long the edited effect plays: the clip's length, or the preview's. The key strips span it.</summary>
+    public double ClipSeconds { get; set; } = 4;
 
     /// <summary>Runs a change to the show while no frame is being rendered.</summary>
     /// <param name="what">The value that changes, if changing it again shortly after belongs to the same undo step
@@ -227,6 +231,27 @@ public sealed partial class ParamViewModel : ObservableObject
     public string Label { get; }
     /// <summary>"m", "%" or empty.</summary>
     public string Unit { get; }
+    /// <summary>What the parameter does, for the "?" beside it; null if nothing is known about it.</summary>
+    public string? Help => ParamHelp.For(Label);
+    /// <summary>Seconds the key strip stands for: how long the effect plays.</summary>
+    public double Span { get; init; }
+    /// <summary>The key picked on the key strip or in the list of keys.</summary>
+    [ObservableProperty] public partial KeyframeViewModel? SelectedKey { get; set; }
+    /// <summary>The kinds as the mode switch shows them.</summary>
+    public static FuncValueConverter<ParamKind, string> KindGlyph { get; } = new(kind => kind switch
+    {
+        ParamKind.Keyframes => "◆",
+        ParamKind.Music => "♫",
+        ParamKind.Formula => "f(x)",
+        _ => "=",
+    });
+    public static FuncValueConverter<ParamKind, string> KindName { get; } = new(kind => kind switch
+    {
+        ParamKind.Keyframes => "Keys",
+        ParamKind.Music => "Music",
+        ParamKind.Formula => "Formula",
+        _ => "Fixed",
+    });
     /// <summary>The slider's range. It grows to hold <see cref="Value"/>, so a slider never cuts a value off.</summary>
     [ObservableProperty] public partial double Min { get; private set; }
     [ObservableProperty] public partial double Max { get; private set; }
@@ -693,9 +718,26 @@ public sealed partial class LayerViewModel : ObservableObject
     [ObservableProperty] public partial bool WhiteLight { get; set; }
     partial void OnWhiteLightChanged(bool value) => Set(() => Layer.WhiteLight = value);
 
+    /// <summary>The heading of blend, priority, opacity and white light: on the timeline they are the track's.</summary>
+    public string LayerHeader => _ctx.TrackName is { } track ? $"Track: {track}" : "Layer";
+    public string LayerHelp => _ctx.TrackName == null
+        ? "How this layer mixes with the layers below it."
+        : "Blend, priority, opacity, white light and masks belong to the track: they apply to all its clips.";
+    /// <summary>The track was renamed.</summary>
+    public void HeaderChanged() => OnPropertyChanged(nameof(LayerHeader));
+
+    /// <summary>All parameters but a ball's; <see cref="ShapeParams"/> and <see cref="PositionParams"/> are these in two parts.</summary>
     public ObservableCollection<ParamViewModel> Params { get; } = [];
+    /// <summary>The parameters that are not the position.</summary>
+    [ObservableProperty] public partial IReadOnlyList<ParamViewModel> ShapeParams { get; private set; } = [];
+    /// <summary>The center (x, y, z), where the effect has one. A ball's is with the ball.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasPosition))] public partial IReadOnlyList<ParamViewModel> PositionParams { get; private set; } = [];
+    public bool HasPosition => PositionParams.Count > 0;
+    /// <summary>Whether there is anything about the effect itself to set.</summary>
+    public bool HasEffectSection => HasUnit || HasAxis || ShapeParams.Count > 0;
 
     public bool HasColor => Layer.Content is ColorEffect;
+    public bool HasColorSection => HasColor || Palettes != null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Red { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Green { get; set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Blue { get; set; }
@@ -888,6 +930,7 @@ public sealed partial class LayerViewModel : ObservableObject
         var effect = Layer.Content;
         Params.Clear();
         Balls.Clear();
+        var centers = new HashSet<string>(); // the parameters that are a coordinate of the center
         if (effect is Balls balls)
             for (int k = 1; k <= balls.Colors.Count; k++)
             {
@@ -898,6 +941,9 @@ public sealed partial class LayerViewModel : ObservableObject
             }
         var ofBalls = Balls.SelectMany(b => b.Params).Select(p => p.Name).ToHashSet();
         foreach (string name in effect.Params.Keys.Where(n => !ofBalls.Contains(n)).Order()) Params.Add(Param(name, name));
+        PositionParams = [.. Params.Where(p => centers.Contains(p.Name))];
+        ShapeParams = [.. Params.Except(PositionParams)];
+        OnPropertyChanged(nameof(HasEffectSection));
         FloorSoftness();
         AddBallCommand.NotifyCanExecuteChanged();
         RemoveBallCommand.NotifyCanExecuteChanged();
@@ -908,6 +954,7 @@ public sealed partial class LayerViewModel : ObservableObject
             // ripples or burst always in percent.
             var dim = label switch { "x" => Dim.X, "y" => Dim.Y, "z" => Dim.Z, "radius" or "inner" => Dim.Length, _ => Dim.None };
             if (effect is not (SphereEffect or Effects.Balls) && (dim == Dim.Length || effect is not (SpherePulse or Ripples or BeatBurst))) dim = Dim.None;
+            if (dim is Dim.X or Dim.Y or Dim.Z) centers.Add(name);
             // StoredUnit is the effect's unit, and already the new one while a change of unit is being stored.
             CoordinateUnit Stored() => HasUnit ? StoredUnit : CoordinateUnit.Percent;
             void Store(ParamValue v)
@@ -920,7 +967,7 @@ public sealed partial class LayerViewModel : ObservableObject
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())
                 ?.Params.GetValueOrDefault(effect is Effects.Balls ? "1." + label : name) is ConstantParam c ? c.Value : 0f;
             return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), Store,
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default);
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default) { Span = _ctx.ClipSeconds };
         }
     }
 }

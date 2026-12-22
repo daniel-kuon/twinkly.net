@@ -1184,4 +1184,178 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(entry.Info, list.Selected!.Info);
         Assert.Empty(calls);
     }
+
+    // ----- property panel -----
+
+    [Fact]
+    public void The_key_strip_finds_the_key_under_the_pointer()
+    {
+        double[] times = [0, 1, 3];
+        Assert.Equal(1, KeyStrip.KeyAt(times, span: 4, width: 400, x: 102));
+        Assert.Equal(2, KeyStrip.KeyAt(times, 4, 400, 300));
+        Assert.Equal(-1, KeyStrip.KeyAt(times, 4, 400, 200));
+        Assert.Equal(0, KeyStrip.KeyAt(times, 0, 400, 3));   // span 0 → the last key or 1 s
+    }
+
+    [Fact]
+    public void Every_effect_parameter_has_a_help_text()
+    {
+        foreach (var info in EffectRegistry.All)
+            foreach (string key in info.Create().Params.Keys)
+                Assert.False(string.IsNullOrWhiteSpace(ParamHelp.For(BallViewModel.ParamLabel(key))), $"{info.TypeName}: {key}");
+        Assert.Null(ParamHelp.For("no such parameter"));
+        Assert.Equal("How gradually the edge fades: 0 is a hard edge.", Add("sphere").Params.First(p => p.Name == "softness").Help);
+    }
+
+    [Fact]
+    public void Position_parameters_are_listed_apart()
+    {
+        var sphere = Add("sphere");
+        Assert.Equal(["x", "y", "z"], sphere.PositionParams.Select(p => p.Label));
+        Assert.True(sphere.HasPosition);
+        Assert.DoesNotContain(sphere.ShapeParams, p => p.Label is "x" or "y" or "z");
+        Assert.Equal(sphere.Params.Count, sphere.ShapeParams.Count + 3);
+        Assert.Contains(sphere.ShapeParams, p => p.Label == "radius");
+
+        var solid = Add("solid");
+        Assert.False(solid.HasPosition);
+        Assert.Empty(solid.PositionParams);
+
+        var balls = Add("balls"); // a ball's position stays with the ball
+        Assert.False(balls.HasPosition);
+        Assert.Contains(balls.Balls[0].Params, p => p.Label == "x");
+        Assert.Equal("Layer", balls.LayerHeader);
+    }
+
+    /// <summary>The visible sections of a layer editor by their header text.</summary>
+    private static Dictionary<string, Avalonia.Controls.Expander> Sections(Avalonia.Controls.Window window) =>
+        window.GetVisualDescendants().OfType<Avalonia.Controls.Expander>().Where(e => e.IsEffectivelyVisible)
+            .ToDictionary(e => ((Visual)e.Header!).GetSelfAndVisualDescendants().OfType<Avalonia.Controls.TextBlock>().First().Text!);
+
+    private static Avalonia.Controls.Window Shown(Avalonia.Controls.Control content, double width = 360, double height = 2000)
+    {
+        var window = new Avalonia.Controls.Window { Width = width, Height = height, Content = content };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void The_layer_editor_shows_its_fields_in_sections()
+    {
+        var balls = Add("balls");
+        balls.AddBallCommand.Execute(null);
+        var window = Shown(new LayerEditorView { DataContext = balls });
+        var sections = Sections(window);
+        Assert.Equal(["Layer", "Effect", "Ball 1", "Ball 2", "Masks"], sections.Keys);
+        Assert.All(sections.Values, e => Assert.True(e.IsExpanded));
+        window.Close();
+
+        window = Shown(new LayerEditorView { DataContext = Add("sphere") });
+        Assert.Equal(["Layer", "Color", "Effect", "Position", "Masks"], Sections(window).Keys);
+        // x, y and z are in Position, the others in Effect
+        var inPosition = Sections(window)["Position"].GetVisualDescendants().OfType<ParamEditorView>().Select(v => ((ParamViewModel)v.DataContext!).Label);
+        Assert.Equal(["x", "y", "z"], inPosition);
+        window.Close();
+
+        window = Shown(new LayerEditorView { DataContext = Add("expression") });
+        Assert.Contains("Expression", Sections(window).Keys);
+        window.Close();
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void A_closed_section_stays_closed_for_the_session()
+    {
+        try
+        {
+            var window = Shown(new LayerEditorView { DataContext = Add("sphere") });
+            Sections(window)["Masks"].IsExpanded = false;
+            window.Close();
+
+            window = Shown(new LayerEditorView { DataContext = Add("solid") });
+            var sections = Sections(window);
+            Assert.False(sections["Masks"].IsExpanded);
+            Assert.True(sections["Layer"].IsExpanded);
+            window.Close();
+        }
+        finally { SectionMemory.Forget(); }
+        var again = Shown(new LayerEditorView { DataContext = Add("solid") });
+        Assert.True(Sections(again)["Masks"].IsExpanded);
+        again.Close();
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void A_parameter_row_has_the_mode_beside_the_value_and_the_unit_beside_it()
+    {
+        Add("sphere");
+        var x = Param("x");
+        var view = new ParamEditorView { DataContext = x };
+        var window = Shown(view, 360, 300);
+        T[] All<T>() where T : Avalonia.Controls.Control => [.. window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible)];
+        double Left(Visual v) => v.TranslatePoint(default, view)!.Value.X;
+
+        var mode = Assert.Single(All<Avalonia.Controls.ListBox>(), l => l.Name == "Mode");
+        Assert.Equal(4, mode.ItemCount);
+        Assert.Equal(0, mode.SelectedIndex);
+        Assert.False(mode.AutoScrollToSelectedItem); // showing the mode must not scroll the panel to it
+        var box = Assert.Single(All<Avalonia.Controls.TextBox>());
+        var unit = Assert.Single(All<Avalonia.Controls.TextBlock>(), t => t.Classes.Contains("unit"));
+        Assert.Equal("m", unit.Text);
+        Assert.True(Left(unit) > Left(box), "the unit is right of the value");
+        Assert.True(Left(mode) > Left(unit), "the mode is right of the unit");
+        Assert.True(box.Bounds.Height < 40, $"the value box is one line high, not {box.Bounds.Height}");
+        Assert.Equal(Math.Round(box.Bounds.Y + box.Bounds.Height / 2), Math.Round(mode.Bounds.Y + mode.Bounds.Height / 2)); // on one line
+        Assert.Contains(All<Help>(), h => h.Text == x.Help);
+        Assert.Equal(("=", "◆", "♫", "f(x)"), (Glyph(ParamKind.Constant), Glyph(ParamKind.Keyframes), Glyph(ParamKind.Music), Glyph(ParamKind.Formula)));
+        Assert.Equal("Keys", ParamViewModel.KindName.Convert(ParamKind.Keyframes, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture));
+
+        mode.SelectedIndex = 1;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ParamKind.Keyframes, x.Kind);
+        Assert.Single(All<KeyStrip>());
+        x.Kind = ParamKind.Formula; // and the switch follows the parameter
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(3, mode.SelectedIndex);
+        Assert.Contains(All<Help>(), h => h.Text == x.FormulaHint);
+        window.Close();
+
+        static object? Glyph(ParamKind kind) => ParamViewModel.KindGlyph.Convert(kind, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Key_rows_fit_a_360_pixel_panel()
+    {
+        _vm.PreviewSeconds = 4;
+        Add("sphere");
+        var x = Param("radius");
+        Assert.Equal(4, x.Span);
+        x.Kind = ParamKind.Keyframes;
+        x.AddKeyCommand.Execute(null);
+        x.Keys[1].Time = 3;
+        var view = new ParamEditorView { DataContext = x };
+        var window = Shown(view, 330, 400);
+
+        foreach (var visual in view.GetVisualDescendants().Where(v => v.IsEffectivelyVisible))
+        {
+            double right = visual.TranslatePoint(new Point(visual.Bounds.Width, 0), view)!.Value.X;
+            Assert.True(right <= 330.5, $"{visual} ends at {right}");
+        }
+        // Each key: time, value and remove on one line, the easing on the next.
+        var rows = view.GetVisualDescendants().OfType<Avalonia.Controls.ListBoxItem>().Where(i => i.DataContext is KeyframeViewModel).ToList();
+        Assert.Equal(2, rows.Count);
+        var boxes = rows[0].GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().Where(b => b.Classes.Contains("num")).ToList();
+        var easing = Assert.Single(rows[0].GetVisualDescendants().OfType<Avalonia.Controls.ComboBox>());
+        Assert.Equal(2, boxes.Count);
+        Assert.True(easing.TranslatePoint(default, view)!.Value.Y >= boxes[0].TranslatePoint(new Point(0, boxes[0].Bounds.Height), view)!.Value.Y);
+
+        var strip = Assert.Single(view.GetVisualDescendants().OfType<KeyStrip>());
+        Assert.Null(x.SelectedKey);
+        var second = strip.TranslatePoint(new Point(3.0 / 4 * strip.Bounds.Width, strip.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(second, Avalonia.Input.MouseButton.Left);
+        window.MouseUp(second, Avalonia.Input.MouseButton.Left);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Same(x.Keys[1], x.SelectedKey);
+        Assert.True(rows[1].IsSelected);
+        window.Close();
+    }
 }

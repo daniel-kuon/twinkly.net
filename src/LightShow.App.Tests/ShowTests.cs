@@ -862,14 +862,33 @@ public sealed class ShowTests : IDisposable
         var bar = Named<WrapPanel>(window, "TimelineBar");
         Assert.Single(bar.Children.Where(c => c.IsVisible).Select(c => Math.Round(c.Bounds.Y + c.Bounds.Height / 2)).Distinct());
 
-        using (var frame = window.CaptureRenderedFrame())
+        Save(png);
+
+        // The property panel: a Balls clip with the first ball's radius on keys, scrolled to that ball.
+        Clip("balls", 6, 3, 3);
+        var radius = timeline.Editor!.Balls[0].Params.First(p => p.Label == "radius");
+        radius.Kind = ParamKind.Keyframes;
+        radius.AddKeyCommand.Execute(null);
+        radius.AddKeyCommand.Execute(null);
+        (radius.Keys[1].Time, radius.Keys[1].Value, radius.Keys[1].Easing) = (1.2, 0.6, Easing.EaseInOut);
+        (radius.Keys[2].Time, radius.Keys[2].Easing) = (2.8, Easing.Hold);
+        radius.SelectedKey = radius.Keys[1];
+        Dispatcher.UIThread.RunJobs();
+        window.GetVisualDescendants().OfType<Expander>().First(e => SectionMemory.GetKey(e) == "Ball 1").BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+        Save(Path.Combine(Path.GetDirectoryName(png)!, "properties.png"));
+
+        void Save(string file)
         {
+            using var frame = window.CaptureRenderedFrame();
             Assert.NotNull(frame);
 #pragma warning disable CS0618 // the plain PNG save is all this needs
-            frame.Save(png);
+            frame.Save(file);
 #pragma warning restore CS0618
+            Assert.True(new FileInfo(file).Length > 10_000, "The picture is empty: " + file);
         }
-        Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
         await _show.LeaveAsync();
         window.Close();
     }

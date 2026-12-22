@@ -793,6 +793,11 @@ public sealed partial class TimelineViewModel : PageViewModel
             Tracks.Add(new TrackViewModel(track, change =>
             {
                 Operation((track, "name"), () => Edit(change));
+                if (track == _proxyTrack)
+                {
+                    _ctx.TrackName = track.Name;
+                    Editor?.HeaderChanged();
+                }
                 Changed?.Invoke();
             }));
             foreach (var clip in tracks[i].Clips)
@@ -1227,6 +1232,8 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority, WhiteLight = track.WhiteLight,
         };
+        // ponytail: the key strips span the clip as long as it is now; a clip made longer shows it once it is selected again.
+        (_ctx.TrackName, _ctx.ClipSeconds) = (track?.Name ?? "", clip?.Duration ?? Length);
         Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
 
         _copy = clip?.Content as GroupInstanceEffect;
