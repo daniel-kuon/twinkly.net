@@ -73,6 +73,27 @@ public sealed class StopCaptureTests
     }
 
     [Fact]
+    public async Task A_stop_whose_send_hangs_still_ends_on_cancel_and_does_not_switch_off_over_it()
+    {
+        var gate = new TaskCompletionSource();
+        var hung = new Troubled(_device) { SendGate = gate.Task };
+        var said = new List<string>();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var stop = new StopCaptureService { Hold = TimeSpan.Zero, Warmup = TimeSpan.Zero, PassGains = [1] }.CaptureAsync(_inst,
+            new Dictionary<string, ILightDevice> { ["dev"] = hung }, new FakeCameraSource(_device, FakeCameraSource.WallFrames(Leds, Codes), Codes),
+            s => { lock (said) said.Add(s); }, cancel.Token);
+        await hung.Hung.WaitAsync(TestContext.Current.CancellationToken);
+        cancel.Cancel();
+
+        // Real time: the router waits twice DeviceOutput.StopGrace for the send.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stop.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
+        Assert.Equal(0, Volatile.Read(ref hung.OffCalls)); // not while it is inside the send
+        lock (said) Assert.Contains(said, s => s.Contains("may still be on"));
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task Camera_movement_above_the_threshold_flags_the_stop_for_a_retake()
     {
         var frames = FakeCameraSource.WallFrames(Leds, Codes, shakePx: 6);

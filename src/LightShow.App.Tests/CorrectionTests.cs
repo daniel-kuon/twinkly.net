@@ -306,6 +306,31 @@ public sealed class CorrectionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_late_request_for_the_lights_after_leaving_lights_nothing()
+    {
+        var vm = Vm();
+        await vm.LeaveAsync();
+
+        vm.OnLights = true; // e.g. placing by camera that ended in the moment the screen was left
+        vm.SelectedIndex = 3;
+        for (int i = 0; i < 20; i++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(0.1));
+            await Task.Delay(2, TestContext.Current.CancellationToken);
+        }
+        Assert.False(_engine.IsRunning);
+        Assert.Empty(_device.SentFrames);
+        Assert.False(vm.OnLights); // the switch does not show what is not so
+
+        vm.Entered(); // the screen shows again: the lights work as before
+        vm.SelectedIndex = 3;
+        vm.OnLights = true;
+        await UntilLit(3);
+        await vm.LeaveAsync();
+        Assert.True(_device.IsOff);
+    }
+
+    [Fact]
     public void A_verification_stop_flags_the_led_that_moved()
     {
         var tree = SyntheticTree.Cone();

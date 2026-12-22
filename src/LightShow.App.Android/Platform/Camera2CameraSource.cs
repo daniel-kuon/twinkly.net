@@ -65,6 +65,10 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
         if (_ids.Length == 0) ListCameras();
         if (cameraIndex < 0 || cameraIndex >= _ids.Length) throw new InvalidOperationException("No such camera.");
         await EnsurePermissionAsync(ct);
+        // Outside the try: a start that is given up completes them, so that a camera or session that arrives late is
+        // closed by its callback instead of being left open with nobody holding it.
+        var opened = new TaskCompletionSource<CameraDevice>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var configured = new TaskCompletionSource<CameraCaptureSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             string id = _ids[cameraIndex];
@@ -84,11 +88,9 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
             _reader = ImageReader.NewInstance(size.Width, size.Height, ImageFormatType.Yuv420888, 2);
             _reader.SetOnImageAvailableListener(new ImageListener(this), _handler);
 
-            var opened = new TaskCompletionSource<CameraDevice>(TaskCreationOptions.RunContinuationsAsynchronously);
             Manager.OpenCamera(id, new DeviceCallback(opened), _handler);
             _camera = await opened.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
-            var configured = new TaskCompletionSource<CameraCaptureSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             _camera.CreateCaptureSession([_reader.Surface!], new SessionCallback(configured), _handler);
             var session = await configured.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
@@ -97,9 +99,14 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
             _session = session;
             if (!Apply()) throw new InvalidOperationException("The camera did not start.");
         }
-        catch (Exception e) when (e is not System.OperationCanceledException)
+        catch (Exception e)
         {
+            // Also when cancelled (the screen was left while the camera was starting): what is open is closed.
+            // One that arrived when the wait for it had already ended is taken here, so that StopAsync closes it.
+            if (!opened.TrySetCanceled() && opened.Task.IsCompletedSuccessfully) _camera ??= opened.Task.Result;
+            if (!configured.TrySetCanceled() && configured.Task.IsCompletedSuccessfully) _session ??= configured.Task.Result;
             await StopAsync();
+            if (e is System.OperationCanceledException) throw;
             throw new InvalidOperationException($"The camera could not be started: {e.Message}", e);
         }
     }
@@ -236,7 +243,10 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
 
     private sealed class DeviceCallback(TaskCompletionSource<CameraDevice> opened) : CameraDevice.StateCallback
     {
-        public override void OnOpened(CameraDevice camera) => opened.TrySetResult(camera);
+        public override void OnOpened(CameraDevice camera)
+        {
+            if (!opened.TrySetResult(camera)) camera.Close(); // the start was given up: nobody else would close it
+        }
 
         public override void OnDisconnected(CameraDevice camera)
         {
@@ -253,7 +263,10 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
 
     private sealed class SessionCallback(TaskCompletionSource<CameraCaptureSession> configured) : CameraCaptureSession.StateCallback
     {
-        public override void OnConfigured(CameraCaptureSession session) => configured.TrySetResult(session);
+        public override void OnConfigured(CameraCaptureSession session)
+        {
+            if (!configured.TrySetResult(session)) session.Close(); // the start was given up
+        }
         public override void OnConfigureFailed(CameraCaptureSession session) =>
             configured.TrySetException(new InvalidOperationException("The camera does not deliver this picture format."));
     }

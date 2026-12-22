@@ -109,9 +109,10 @@ public sealed partial class DevicesViewModel : PageViewModel
     private readonly IDeviceDiscovery _discovery;
     private readonly TimeProvider _time;
     private DeviceRegistry _registry = new();
-    private CancellationTokenSource _identify = new(); // cancelled when the screen is left: ends Identify and Test colors, also one still waiting for the lights
-    private Task _identifying = Task.CompletedTask;    // every Identify and Test colors that has not ended yet
+    private CancellationTokenSource _identify = new(); // cancelled when the screen is left: ends Identify, Test colors and opening the frame-rate test, also one still waiting for the lights or the device
+    private Task _identifying = Task.CompletedTask;    // every Identify, Test colors and opening of the frame-rate test that has not ended yet
     private IDisposable? _testLease; // the session's hardware lease, held while the frame-rate test is open
+    private int _leases;             // hardware leases this screen holds itself (Identify, Test colors, the frame-rate test)
 
     public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices", "Setup")
     {
@@ -201,8 +202,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         if (Test is not { } test) return;
         await test.StopAsync(); // never throws
         Test = null;
-        _testLease?.Dispose();
-        _testLease = null;
+        Release(ref _testLease);
     }
 
     /// <summary>Searches the network, then reads every device that answered: new ones are added, a known one gets its
@@ -211,6 +211,11 @@ public sealed partial class DevicesViewModel : PageViewModel
     private async Task DiscoverAsync(CancellationToken ct)
     {
         if (IsReadOnly) return; // the notice says why
+        if (Busy() is { } busy)
+        {
+            Notice = busy;
+            return;
+        }
         Notice = null;
         Status = "Searching the network…";
         var problems = new List<string>();
@@ -223,6 +228,11 @@ public sealed partial class DevicesViewModel : PageViewModel
 
             for (int i = 0; i < found.Count; i++)
             {
+                if (Busy() is { } taken) // since the search began: the rest is not read
+                {
+                    problems.Add(taken);
+                    break;
+                }
                 Status = $"Reading device {i + 1} of {found.Count}…";
                 try
                 {
@@ -259,6 +269,11 @@ public sealed partial class DevicesViewModel : PageViewModel
             Notice = $"'{address}' is not an IP address or host name.";
             return;
         }
+        if (Busy() is { } busy)
+        {
+            Notice = busy;
+            return;
+        }
 
         try
         {
@@ -274,6 +289,29 @@ public sealed partial class DevicesViewModel : PageViewModel
     }
 
     internal static bool IsAddress(string text) => Uri.CheckHostName(text) != UriHostNameType.Unknown;
+
+    /// <summary>Why a device cannot be connected, read, moved or removed now, or null: something else holds the hardware
+    /// lease (e.g. a bake that goes on after its screen was left), and connecting logs the device in again or closes
+    /// it under that. Identify, Test colors and the frame-rate test take the lease themselves instead; while this
+    /// screen holds it, its devices are guarded by <see cref="DeviceItemViewModel.IsBusy"/> as before.</summary>
+    internal string? Busy() => _leases == 0 && _session.HardwareOwner is { } owner
+        ? NetText.OneLine($"'{owner}' is using the lights; try again when it is done.", 120, "…") : null;
+
+    private void Release(ref IDisposable? lease)
+    {
+        if (lease == null) return;
+        lease.Dispose();
+        lease = null;
+        _leases--;
+    }
+
+    /// <summary>True if the device is not to be touched now; its status then says why.</summary>
+    private bool Refused(DeviceItemViewModel item)
+    {
+        if (Busy() is not { } busy) return false;
+        item.Status = busy;
+        return true;
+    }
 
     /// <summary>Connects to whatever answers at the address and puts it into the registry. True if it was not known.</summary>
     private async Task<bool> AddAtAsync(string driver, string address, CancellationToken ct)
@@ -311,6 +349,7 @@ public sealed partial class DevicesViewModel : PageViewModel
 
     internal void ChangeAddress(DeviceItemViewModel item, string address)
     {
+        if (Refused(item)) return; // the old address stays
         Put(item.Info with { Address = address });
         item.Status = "Not connected";
         _ = _session.DisconnectAsync(item.Info.Id); // the connection goes to the old address; closing does not throw
@@ -318,6 +357,7 @@ public sealed partial class DevicesViewModel : PageViewModel
 
     internal async Task RemoveAsync(DeviceItemViewModel item)
     {
+        if (Refused(item)) return;
         _registry.Remove(item.Info.Id);
         Save();
         Items.Remove(item);
@@ -325,7 +365,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         await _session.DisconnectAsync(item.Info.Id);
     }
 
-    internal Task ConnectAsync(DeviceItemViewModel item) => WithDeviceAsync(item, _ => Task.CompletedTask);
+    internal Task ConnectAsync(DeviceItemViewModel item) => Refused(item) ? Task.CompletedTask : WithDeviceAsync(item, _ => Task.CompletedTask);
 
     /// <summary>Blinks the device white a few times so the user sees which one it is, then switches it off.</summary>
     internal Task IdentifyAsync(DeviceItemViewModel item) =>
@@ -359,31 +399,51 @@ public sealed partial class DevicesViewModel : PageViewModel
             {
                 await device.SetOffAsync();
             }
-        }, owner);
+        }, owner, ct: stop);
+        return Joined(run);
+    }
+
+    /// <summary>The run is one <see cref="LeaveAsync"/> waits for.</summary>
+    private Task Joined(Task run)
+    {
         _identifying = _identifying.IsCompleted ? run : Task.WhenAll(_identifying, run);
         return run;
     }
 
-    internal Task OpenTestAsync(DeviceItemViewModel item) => WithDeviceAsync(item, device =>
+    /// <summary>Opens the frame-rate test of the device. If the screen is left while the device is still being
+    /// reached, no test opens and the lease is given back: nobody would see the test to close it.</summary>
+    internal Task OpenTestAsync(DeviceItemViewModel item)
     {
-        Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time,
-            () => _session.ReconnectAsync(item.Info.Id, ReconnectTries));
-        return Task.CompletedTask;
-    }, owner: "the frame-rate test", keepLease: true); // held while the test is open: nothing else lights the device meanwhile
+        var visit = _identify.Token; // the visit this press belongs to
+        return Joined(WithDeviceAsync(item, device =>
+        {
+            if (!visit.IsCancellationRequested)
+                Test = new FrameRateTestViewModel(device, item.Info, model => Put(item.Info with { Timing = model }), _time,
+                    () => _session.ReconnectAsync(item.Info.Id, ReconnectTries));
+            return Task.CompletedTask;
+        }, owner: "the frame-rate test", keepLease: true, ct: visit)); // held while the test is open: nothing else lights the device meanwhile
+    }
 
     /// <summary>Connects and runs <paramref name="action"/>; failures end up in the item's status. A device that was
     /// connected before is connected again first: its login may have run out or been taken by the Twinkly phone app,
     /// and the device interface has no cheaper question to ask than logging in.</summary>
     /// <param name="owner">For an action that lights the device: the name it holds the session's hardware lease under.</param>
-    /// <param name="keepLease">The lease is not given back when the action is done but kept in <see cref="_testLease"/>.</param>
-    private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action, string? owner = null, bool keepLease = false)
+    /// <param name="keepLease">The lease is not given back when the action is done but kept in <see cref="_testLease"/>,
+    /// unless <paramref name="ct"/> was cancelled meanwhile.</param>
+    /// <param name="ct">Cancelled when the screen is left: ends the wait for the lights and for the device.</param>
+    private async Task WithDeviceAsync(DeviceItemViewModel item, Func<ILightDevice, Task> action, string? owner = null, bool keepLease = false,
+        CancellationToken ct = default)
     {
         item.IsBusy = true;
         IDisposable? lease = null;
         try
         {
             if (owner != null)
-                try { lease = await _session.AcquireAsync(owner); }
+                try
+                {
+                    lease = await _session.AcquireAsync(owner, ct);
+                    _leases++;
+                }
                 catch (InvalidOperationException e)
                 {
                     item.Status = e.Message; // something else is using the lights
@@ -391,14 +451,18 @@ public sealed partial class DevicesViewModel : PageViewModel
                 }
             bool stale = _session.Find(item.Info.Id) != null;
             item.Status = "Connecting…";
-            var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id);
-            if (stale) await _session.ReconnectAsync(item.Info.Id, ReconnectTries);
+            var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id, ct: ct);
+            if (stale) await _session.ReconnectAsync(item.Info.Id, ReconnectTries, ct);
             item.Connected(device);
             if (device.PixelCount != item.Info.PixelCount || device.ColorFormat != item.Info.Format) // e.g. changed in the Twinkly app
                 Put(item.Info with { PixelCount = device.PixelCount, Format = device.ColorFormat });
             await action(device);
-            if (keepLease) (_testLease, lease) = (lease, null);
+            if (keepLease && !ct.IsCancellationRequested) (_testLease, lease) = (lease, null);
             if (!IsReadOnly) Notice = null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            item.Status = _session.Find(item.Info.Id) != null ? "Connected" : "Not connected"; // the screen was left; nothing went wrong
         }
         catch (Exception e)
         {
@@ -406,7 +470,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         }
         finally
         {
-            lease?.Dispose();
+            Release(ref lease);
             item.IsBusy = false;
         }
     }

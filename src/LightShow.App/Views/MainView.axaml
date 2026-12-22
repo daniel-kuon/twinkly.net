@@ -53,6 +53,8 @@
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,6,0,0">
           <TextBlock Name="LightsState" Text="{Binding LightsText}" VerticalAlignment="Center" />
+          <Button Name="TurnOffButton" Content="Turn off" Command="{Binding TurnOffCommand}" IsVisible="{Binding LightsOn}"
+                  Margin="8,0,0,0" VerticalAlignment="Center" ToolTip.Tip="Stops what plays on the lights and switches them off" />
           <c:Help Text="On while a show, a preview or a check plays on the real lights. Scans and device tests light LEDs on their own." />
         </StackPanel>
         <!-- Wraps on a narrow window. Not usable while a question is open or the screen before is still stopping. -->

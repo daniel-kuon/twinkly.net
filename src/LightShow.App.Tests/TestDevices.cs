@@ -42,6 +42,8 @@ internal sealed class FlakyDevice(VirtualDevice inner) : ILightDevice
     public bool FailSends;
     /// <summary>Switching off does not return before this completes.</summary>
     public Task OffGate = Task.CompletedTask;
+    /// <summary>Connecting does not return before this completes, unless its token is cancelled.</summary>
+    public Task ConnectGate = Task.CompletedTask;
     public VirtualDevice Inner => inner;
     public string Id => inner.Id;
     public string Name => inner.Name;
@@ -49,10 +51,11 @@ internal sealed class FlakyDevice(VirtualDevice inner) : ILightDevice
     public ColorFormat ColorFormat => inner.ColorFormat;
     public DeviceCapabilities Capabilities => inner.Capabilities;
 
-    public Task ConnectAsync(CancellationToken ct = default)
+    public async Task ConnectAsync(CancellationToken ct = default)
     {
         Connects++;
-        return FailConnects-- > 0 ? Task.FromException(new IOException("no answer")) : Task.CompletedTask;
+        await ConnectGate.WaitAsync(ct);
+        if (FailConnects-- > 0) throw new IOException("no answer");
     }
 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>

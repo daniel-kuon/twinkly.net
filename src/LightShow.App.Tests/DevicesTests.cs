@@ -333,6 +333,89 @@ public sealed class DevicesTests : IDisposable
         Assert.Null(_session.HardwareOwner);
     }
 
+    [Fact]
+    public async Task A_frame_rate_test_opened_while_the_screen_is_left_holds_nothing()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new FlakyDevice(new VirtualDevice("ff", 5)) { ConnectGate = gate.Task };
+        _net["10.0.0.9"] = slow;
+        Register(new DeviceInfo("ff", "virtual", "10.0.0.9", "Slow", 5, ColorFormat.Rgb));
+        var vm = Vm();
+        var item = vm.Items[0];
+
+        var open = item.TestCommand.ExecuteAsync(null);
+        await Until(() => slow.Connects == 1, "the connect to begin");
+        await vm.LeaveAsync().WaitAsync(TimeSpan.FromSeconds(5), Ct); // to another screen while the device is slow to answer
+        gate.SetResult();
+        await open;
+
+        Assert.Null(vm.Test);
+        Assert.Null(_session.HardwareOwner);
+        Assert.False(item.IsBusy);
+        Assert.DoesNotContain("cancel", item.Status, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Device_calls_wait_while_another_owner_has_the_lights()
+    {
+        const string busy = "'Bake' is using the lights; try again when it is done.";
+        var flaky = new FlakyDevice(new VirtualDevice("ff", 5));
+        _net["10.0.0.9"] = flaky;
+        _net["10.0.0.2"] = new VirtualDevice("bb", 20);
+        _found.Add(new("virtual", "10.0.0.2", "Twinkly_BB"));
+        Register(new DeviceInfo("ff", "virtual", "10.0.0.9", "Flaky", 5, ColorFormat.Rgb));
+        var vm = Vm();
+        var item = vm.Items[0];
+        await item.ConnectCommand.ExecuteAsync(null);
+        Assert.Equal(1, flaky.Connects);
+
+        using (await _session.AcquireAsync("Bake", Ct)) // e.g. a bake that goes on after its screen was left
+        {
+            await item.ConnectCommand.ExecuteAsync(null);
+            Assert.Equal(1, flaky.Connects);
+            Assert.Equal(busy, item.Status);
+
+            await vm.DiscoverCommand.ExecuteAsync(null);
+            Assert.Equal(busy, vm.Notice);
+            vm.NewAddress = "10.0.0.2";
+            await vm.AddCommand.ExecuteAsync(null);
+            Assert.Equal(busy, vm.Notice);
+            Assert.Same(item, Assert.Single(vm.Items));
+
+            item.Address = "10.0.0.8";
+            Assert.Equal("10.0.0.9", item.Address);
+            Assert.Equal(busy, item.Status);
+            Assert.NotNull(_session.Find("ff")); // still connected: the owner is using it
+
+            await item.RemoveCommand.ExecuteAsync(null);
+            Assert.Same(item, Assert.Single(vm.Items));
+            Assert.Equal("10.0.0.9", Assert.Single(_ws.LoadRegistry().Devices).Address);
+        }
+
+        // The lights are free again: the same calls go through.
+        await item.ConnectCommand.ExecuteAsync(null);
+        Assert.Equal(2, flaky.Connects);
+        Assert.Equal("Connected", item.Status);
+        await vm.DiscoverCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.Items.Count);
+    }
+
+    [Fact]
+    public async Task Stopping_the_frame_rate_test_does_not_switch_off_a_device_that_hangs_in_a_send()
+    {
+        var gate = new TaskCompletionSource();
+        var hung = new Troubled(new VirtualDevice("ff", Leds)) { SendGate = gate.Task };
+        var test = new FrameRateTestViewModel(hung, Tree, _ => { }, _time);
+        await test.StartCommand.ExecuteAsync(null);
+        await hung.Hung.WaitAsync(Ct);
+
+        await Advance(test.StopAsync(), TimeSpan.FromSeconds(1)); // gives the send twice DeviceOutput.StopGrace
+
+        Assert.Equal(0, Volatile.Read(ref hung.OffCalls)); // not while it is inside the send
+        Assert.Contains("lights may still be on", test.Notice);
+        gate.SetResult();
+    }
+
     private static readonly DeviceInfo Wall = new("bb", "virtual", "10.0.0.2", "Wall", 20, ColorFormat.Rgb);
 
     private async Task Advance(Task running, TimeSpan step)

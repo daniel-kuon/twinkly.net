@@ -94,7 +94,7 @@ public sealed class StopCaptureService
                 var lit = Rgb.White * Math.Clamp(Brightness * gain, 0.02f, 1f);
                 for (int i = 0; i < frame.Length; i++) frame[i] = on(i) ? lit : Rgb.Black;
                 await router.SendAsync(frame, ct);
-                await Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync()));
+                await Task.WhenAll(router.Outputs.Values.Select(o => o.WhenIdleAsync())).WaitAsync(ct); // a send that hangs must not make the stop deaf to Cancel
                 if (router.Outputs.Values.FirstOrDefault(o => o.LastError != null) is { } failed)
                     throw new IOException($"Sending to the lights failed: {failed.LastError!.Message}", failed.LastError);
             }

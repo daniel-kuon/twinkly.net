@@ -35,13 +35,16 @@ public sealed partial class ShellViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(LightsOn));
                 OnPropertyChanged(nameof(LightsText));
+                TurnOffCommand.NotifyCanExecuteChanged();
             };
         startup.PropertyChanged += (_, _) => OnPropertyChanged(nameof(Notice));
         if (document != null)
         {
             document.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(ShowDocument.ConfirmText)) OnPropertyChanged(nameof(CanInteract));
+                if (e.PropertyName != nameof(ShowDocument.ConfirmText)) return;
+                OnPropertyChanged(nameof(CanInteract));
+                TurnOffCommand.NotifyCanExecuteChanged();
             };
             document.OfferRestore();
         }
@@ -101,10 +104,23 @@ public sealed partial class ShellViewModel : ObservableObject
     public string LightsText => LightsOn ? "Lights on" : "Lights off";
 
     /// <summary>The screen that was left is still stopping what it did (e.g. switching its lights off).</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInteract))] public partial bool IsLeaving { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInteract)), NotifyCanExecuteChangedFor(nameof(TurnOffCommand))]
+    public partial bool IsLeaving { get; private set; }
 
-    /// <summary>False while the screen must not be used: the one before is still stopping, or a question is open.</summary>
-    public bool CanInteract => !IsLeaving && Document?.ConfirmText == null;
+    /// <summary>The app is closing (<see cref="ShutdownAsync"/> was called): nothing more is to be started.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanInteract)), NotifyCanExecuteChangedFor(nameof(TurnOffCommand))]
+    public partial bool IsClosing { get; private set; }
+
+    /// <summary>False while the screen must not be used: the one before is still stopping, the app is closing, or a
+    /// question is open.</summary>
+    public bool CanInteract => !IsLeaving && !IsClosing && Document?.ConfirmText == null;
+
+    private bool CanTurnOff => CanInteract && LightsOn;
+
+    /// <summary>Stops what plays on the lights and switches them off, from whatever screen: the screen that shows is
+    /// left as for another screen (so it stops what it does), the live output ends, and the screen is entered again.</summary>
+    [RelayCommand(CanExecute = nameof(CanTurnOff))]
+    private Task TurnOffAsync() => SwitchAsync(CurrentPage, CurrentPage, stopOutput: true);
 
     partial void OnCurrentPageChanged(PageViewModel oldValue, PageViewModel newValue)
     {
@@ -143,9 +159,10 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>The screen that was left stops first; only then the new one is entered, so their device commands
     /// never overlap.</summary>
-    private async Task SwitchAsync(PageViewModel? old, PageViewModel now)
+    /// <param name="stopOutput">The live output is stopped as well, once <paramref name="old"/> has stopped.</param>
+    private async Task SwitchAsync(PageViewModel? old, PageViewModel now, bool stopOutput = false)
     {
-        var all = _leaving = Task.WhenAll(_leaving, Leave(old)); // also one that was left before and is not done yet
+        var all = _leaving = Task.WhenAll(_leaving, Leave(old, stopOutput)); // also one that was left before and is not done yet
         if (!all.IsCompleted)
         {
             IsLeaving = true;
@@ -176,20 +193,35 @@ public sealed partial class ShellViewModel : ObservableObject
         (now as InstallationsViewModel)?.Refresh();
     }
 
-    private static async Task Leave(PageViewModel? page)
+    private async Task Leave(PageViewModel? page, bool stopOutput = false)
     {
-        try
+        var left = Quiet();
+        if (stopOutput && _output != null)
         {
-            if (page != null) await page.LeaveAsync();
+            // The screen first, so that it stops in its own order. One that hangs does not keep the lights on.
+            try { await left.WaitAsync(LeaveWait); }
+            catch (TimeoutException) { }
+            await _output.StopAsync(); // never throws
         }
-        catch (Exception) { /* a screen that fails to stop must not keep the next one from showing */ }
+        await left;
+
+        async Task Quiet()
+        {
+            try
+            {
+                if (page != null) await page.LeaveAsync();
+            }
+            catch (Exception) { /* a screen that fails to stop must not keep the next one from showing */ }
+        }
     }
 
     /// <summary>The app is closing: the current screen stops what it does and the live output ends, lights off.
+    /// From the call on the screen cannot be used (<see cref="IsClosing"/>), so nothing is lit behind the stop.
     /// Never faults.</summary>
     public Task ShutdownAsync()
     {
-        try { Document?.Flush(); } // first and at once: the rest can take seconds
+        IsClosing = true;
+        try { Document?.Flush(); } // at once: the rest can take seconds
         catch (Exception) { /* closing anyway */ }
         return Task.WhenAll(_leaving, Leave(CurrentPage), _output?.StopAsync() ?? Task.CompletedTask);
     }
@@ -202,8 +234,15 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         if (_shutDown) return; // Android calls from OnStop and again from OnDestroy: once is all there is to do
         _shutDown = true;
-        _ = ShutdownAsync();
+        _ = ReopenAsync(ShutdownAsync());
         LightsOffNow(limit);
+
+        // Android keeps the process, and with it this shell, when the activity is finished and started again.
+        async Task ReopenAsync(Task shutdown)
+        {
+            await shutdown;
+            IsClosing = false;
+        }
     }
 
     /// <summary>For the ways out that cannot wait for <see cref="ShutdownAsync"/> (a crash, the process ending): stops the live output and switches every connected device off, blocking for at most

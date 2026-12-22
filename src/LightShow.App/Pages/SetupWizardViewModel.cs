@@ -483,6 +483,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         var ticked = Ticked.ToList();
         if (ticked.Count == 0) return Warn("Tick at least one device.");
         if (!await LeaveStepAsync(SetupStep.Installation)) return false;
+        if (Devices.Busy() is { } busy) return Warn(busy); // e.g. a bake that goes on: its devices are not connected again under it
         foreach (var item in ticked)
         {
             await item.ConnectCommand.ExecuteAsync(null); // never throws: what went wrong is the item's status

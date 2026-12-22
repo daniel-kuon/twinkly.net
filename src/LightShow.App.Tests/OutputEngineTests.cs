@@ -16,12 +16,14 @@ public sealed class OutputEngineTests
     private readonly Dictionary<string, ILightDevice> _net = [];
     private readonly List<Rgb[]> _frames = [];
     private readonly List<OutputStatus> _statuses = [];
+    private readonly DeviceSession _session;
     private readonly OutputEngine _engine;
 
     public OutputEngineTests()
     {
         _net["dev"] = _device;
-        _engine = new OutputEngine(new DeviceSession((_, address) => _net[address], _time), _time, a => a());
+        _session = new DeviceSession((_, address) => _net[address], _time);
+        _engine = new OutputEngine(_session, _time, a => a());
         _engine.FrameRendered += f => { lock (_frames) _frames.Add(f); };
         _engine.StatusChanged += () => { lock (_statuses) _statuses.Add(_engine.Status); };
     }
@@ -30,9 +32,9 @@ public sealed class OutputEngineTests
     private Rgb Last { get { lock (_frames) return _frames[^1][0]; } }
     private int Sent => _device.SentFrames.Count + _device.SolidColors.Count;
 
-    private Task Start() => _engine.StartAsync(
+    private Task Start(string owner = "the live output") => _engine.StartAsync(
         Installation.CreateUnscanned(_net.Values.Select(d => new DeviceInfo(d.Id, "virtual", d.Id, d.Id, d.PixelCount, ColorFormat.Rgb))),
-        new Show(), Fps, TestContext.Current.CancellationToken);
+        new Show(), Fps, TestContext.Current.CancellationToken, owner);
 
     private static async Task Until(Func<bool> condition, string what)
     {
@@ -264,6 +266,59 @@ public sealed class OutputEngineTests
     }
 
     [Fact]
+    public async Task A_start_waiting_behind_another_is_cancelled_by_stop_and_holds_no_lease()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new Flaky(new VirtualDevice("slow", Leds)) { ConnectGate = gate.Task };
+        _net["slow"] = slow;
+        var a = Start("A");
+        await Until(() => slow.Connects > 0, "the first start to connect");
+        var b = Start("B"); // waits its turn behind A
+
+        await _engine.StopAsync(); // e.g. the screen is left
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => b.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)); // at once: it never took the lights
+        gate.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => a);
+        Assert.Null(_session.HardwareOwner);
+        Assert.False(_engine.IsRunning);
+        Assert.Equal(1, slow.Connects);
+
+        await Start("C"); // and the engine starts as before
+        Assert.Equal("C", _session.HardwareOwner);
+        await _engine.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_device_that_hangs_in_a_send_while_it_is_reconnected_is_not_switched_off_over_it()
+    {
+        var bad = new Flaky(new VirtualDevice("bad", Leds));
+        _net["bad"] = bad;
+        using var hold = new ManualResetEventSlim();
+        // Holds the reconnect back before it stops the old output, so that the device's own retry gets in first.
+        _engine.StatusChanged += () => { if (_engine.Status == OutputStatus.Reconnecting) hold.Wait(TimeSpan.FromSeconds(10)); };
+        await Start();
+        _engine.Play(TestPattern.Chase);
+        await Step();
+        await Until(() => bad.Inner.SentFrames.Count > 0, "the device to be lit");
+
+        bad.Down = true;
+        await StepUntil(() => _engine.Status == OutputStatus.Reconnecting, "reconnecting");
+        var gate = new TaskCompletionSource();
+        bad.SendGate = gate.Task; // the retry never returns, whatever its token says
+        await StepUntil(() => Volatile.Read(ref bad.Hanging) > 0, "a send to hang");
+        hold.Set();
+        await StepUntil(() => bad.Connects > 1, "the old output to be given up"); // twice DeviceOutput.StopGrace
+
+        await _engine.StopAsync();
+
+        Assert.Equal(0, Volatile.Read(ref bad.OffCalls)); // not while it is inside the send
+        Assert.True(_device.IsOff);
+        Assert.Contains("'bad' did not stop sending in time; its lights may still be on.", _engine.StatusText);
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task A_timeline_shows_its_first_frame_while_the_latency_puts_it_before_the_start()
     {
         await Start();
@@ -383,7 +438,9 @@ public sealed class OutputEngineTests
     private sealed class Flaky(VirtualDevice inner) : ILightDevice
     {
         public volatile bool Down;
-        public int Connects;
+        /// <summary>While set, a send does not return before it completes, whatever its token says.</summary>
+        public volatile Task? SendGate;
+        public int Connects, Hanging, OffCalls;
         /// <summary>Connecting does not return before this completes.</summary>
         public Task ConnectGate = Task.CompletedTask;
         public VirtualDevice Inner => inner;
@@ -400,10 +457,20 @@ public sealed class OutputEngineTests
             await ConnectGate;
             await Try(() => inner.ConnectAsync(ct));
         }
-        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Try(() => inner.SendFrameAsync(frame, ct));
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>
+            SendGate is { } gate ? HangAsync(gate) : Try(() => inner.SendFrameAsync(frame, ct));
+        private async Task HangAsync(Task gate)
+        {
+            Interlocked.Increment(ref Hanging);
+            await gate.ConfigureAwait(false);
+        }
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
         public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
-        public Task SetOffAsync(CancellationToken ct = default) => Try(() => inner.SetOffAsync(ct));
+        public Task SetOffAsync(CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref OffCalls);
+            return Try(() => inner.SetOffAsync(ct));
+        }
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }

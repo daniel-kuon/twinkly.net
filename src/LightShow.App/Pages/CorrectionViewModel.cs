@@ -333,6 +333,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     private string? _id;
     private LedGeometry? _geometry;
     private bool _syncingRows, _mine, _busy, _again;
+    private bool _left; // the screen (or its step) was left and not entered again: nothing may light, however late it asks
     private volatile Rgb[]? _sliceFrame; // read by the output thread
     private volatile int _blink = -1;
     private Task _sync = Task.CompletedTask;
@@ -450,7 +451,11 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
 
     private static string Label(Led led) => $"{led.Ref.DeviceId} #{led.Ref.LocalIndex} · {led.Status} ({led.Confidence:P0})";
 
-    public override void Entered() => Refresh();
+    public override void Entered()
+    {
+        _left = false;
+        Refresh();
+    }
 
     /// <summary>Reads the installations again (another screen may have scanned or renamed one).</summary>
     public void Refresh()
@@ -795,6 +800,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
                 _startedCamera |= await GapFillService.StartCameraAsync(_camera, Verification.Cameras, Verification.CameraIndex, CameraStartTimeout, ct);
                 fix = await GapFill.LocateAsync(inst, devices, _camera!, s => _post(() => Status = s), ct);
             }
+            ct.ThrowIfCancellationRequested(); // cancelled in the moment it was done (the screen was left): no placing
             if (_inst != inst) return;
             (_fix, IsPlacing) = (fix, true);
             if (!HasSelection) SelectNextGap(-1);
@@ -928,9 +934,10 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
             do
             {
                 _again = false;
+                if (_left) OnLights = false; // asked for after the screen was left: the switch does not stay on for the next visit
                 _sliceFrame = OnLights ? Slice.Frame((float)Math.Clamp(Brightness, 0.02, 1)) : null;
                 _blink = OnLights && HasSelection ? SelectedIndex : -1;
-                bool want = _inst != null && (_sliceFrame != null || _blink >= 0);
+                bool want = !_left && _inst != null && (_sliceFrame != null || _blink >= 0);
                 if (want && !_mine)
                 {
                     try
@@ -969,6 +976,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
 
     public override async Task LeaveAsync()
     {
+        _left = true; // first: whatever ends late from here on lights nothing
         try
         {
             Verification.CaptureCancelCommand.Execute(null);

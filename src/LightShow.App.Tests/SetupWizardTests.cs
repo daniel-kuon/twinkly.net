@@ -483,6 +483,21 @@ public sealed class SetupWizardTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Next_on_the_lights_step_says_when_another_owner_has_the_lights()
+    {
+        OnNetwork(_bb, "10.0.0.2");
+        var w = await Shown();
+        using (await _session.AcquireAsync("Bake", TestContext.Current.CancellationToken)) // a bake that goes on in the background
+        {
+            await w.NextCommand.ExecuteAsync(null);
+            await Until(() => !w.IsSwitching, "the step to settle");
+            Assert.Equal(SetupStep.Lights, w.Step);
+            Assert.Equal("'Bake' is using the lights; try again when it is done.", w.Warning);
+        }
+        await Next(w, SetupStep.Installation);
+    }
+
+    [AvaloniaFact]
     public async Task A_step_that_is_slow_to_stop_is_waited_for_and_one_that_hangs_does_not_lock_the_wizard()
     {
         var gate = new TaskCompletionSource();

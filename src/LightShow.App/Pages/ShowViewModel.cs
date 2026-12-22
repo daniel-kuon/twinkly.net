@@ -23,6 +23,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     private readonly OutputEngine? _output;
     private bool _isCurrent;     // the Show screen is the one showing
     private bool _enter;         // the screen was entered during a part switch: the part that shows is entered when that is done
+    private int _switches;       // part switches that have not ended yet
     private PageViewModel? _heir; // the part a calibration left the running output to; if its start fails, nobody else stops it
 
     /// <param name="output">The live output both parts and the calibration play on.</param>
@@ -183,7 +184,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         if (Mode == mode) return;
         bool samePart = IsEffectsMode && mode != ShowMode.Timeline;
-        PageViewModel left = mode == ShowMode.Timeline ? Effects : Timeline, entered = mode == ShowMode.Timeline ? Timeline : Effects;
+        PageViewModel left = mode == ShowMode.Timeline ? Effects : Timeline;
         Mode = mode;             // the view changes at once
         var closed = mode == ShowMode.Design ? Task.CompletedTask : Effects.EditDesign(null); // also stops what the designer lit
         if (samePart || !_isCurrent) // Entered() enters the active part later
@@ -192,12 +193,13 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
             return;
         }
         IsSwitching = true;
+        _switches++;
         try { await Task.WhenAll(left.LeaveAsync(), closed); }
         catch (Exception) { /* as the shell: a part that fails to stop must not keep the other from showing */ }
-        finally { IsSwitching = false; }
-        if (!_isCurrent) return;
-        if (_enter) Enter();                    // the screen was left and entered again meanwhile: all of it is entered
-        else if (Mode == mode) entered.Entered(); // a later switch wins
+        finally { IsSwitching = --_switches > 0; } // an earlier or a later switch may still be stopping its part
+        if (IsSwitching || !_isCurrent) return;  // the last switch to end enters
+        if (_enter) Enter();                     // the screen was left and entered again meanwhile: all of it is entered
+        else (IsEffectsMode ? (PageViewModel)Effects : Timeline).Entered(); // the part of the mode that won
     }
 
     public override void Entered()

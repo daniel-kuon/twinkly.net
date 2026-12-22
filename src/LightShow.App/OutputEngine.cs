@@ -56,7 +56,8 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     private Run? _run;
     private Source? _base, _preview;
     private double _latency;
-    private int _stops;            // counts StopAsync calls (under Sync), so a start that was connecting notices
+    // Cancelled and replaced by every StopAsync: a start that is connecting, or waiting behind another one, gives up.
+    private CancellationTokenSource _gen = new(); // never disposed: starts hold its token
     private Rgb[]? _pendingFrame;  // rendered, not yet handed to FrameRendered
     private volatile OutputState _state = new(OutputStatus.Stopped, "");
 
@@ -94,17 +95,19 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     /// <exception cref="InvalidOperationException">The installation has no LEDs, a device does not match it, or
     /// something else is using the lights (<see cref="DeviceSession.AcquireAsync"/>).</exception>
     /// <exception cref="OperationCanceledException"><see cref="StopAsync"/> was called while the devices were being
-    /// connected (e.g. the app is closing): nothing was started.</exception>
+    /// connected or while this start waited for one before it (e.g. the screen was left, the app is closing): nothing
+    /// was started and the lease is not held.</exception>
     /// <remarks>Also throws what connecting a device throws; all devices must answer.</remarks>
     // ponytail: all or nothing at the start; begin with the devices that answer and reconnect the rest if that is wanted.
     public async Task StartAsync(Installation inst, Show show, double? fps = null, CancellationToken ct = default, string owner = "the live output")
     {
+        var gen = Volatile.Read(ref _gen).Token; // a stop from here on is meant for this start too
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, gen);
+        ct = both.Token;
         await _starting.WaitAsync(ct);
         try
         {
-            await StopAsync();
-            int stops;
-            lock (Sync) stops = _stops;
+            await StopRunAsync();
             if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs.");
             var lease = await session.AcquireAsync(owner, ct);
             Run? run = null;
@@ -128,7 +131,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
                     }
                 lock (Sync)
                 {
-                    if (stops != _stops) throw new OperationCanceledException("Stopped while connecting.");
+                    if (gen.IsCancellationRequested) throw new OperationCanceledException("Stopped while connecting.");
                     _run = run;
                 }
             }
@@ -245,15 +248,18 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
 
     /// <summary>Stops rendering and switches the devices off; returns when that is done. Never throws: if a device
     /// could not be switched off, <see cref="StatusText"/> says so. A <see cref="StartAsync"/> that is still
-    /// connecting gives up instead of starting afterwards.</summary>
-    public async Task StopAsync()
+    /// connecting, or waiting for one before it, gives up instead of starting afterwards.</summary>
+    public Task StopAsync()
+    {
+        Interlocked.Exchange(ref _gen, new CancellationTokenSource()).Cancel();
+        return StopRunAsync();
+    }
+
+    /// <summary>Stops what runs, for the next start: starts that are under way are left alone.</summary>
+    private async Task StopRunAsync()
     {
         Run? run;
-        lock (Sync)
-        {
-            _stops++;
-            run = _run;
-        }
+        lock (Sync) run = _run;
         if (run == null) return;
         run.Stop.Cancel();
         await run.Done.Task;
@@ -346,13 +352,20 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             end = $"The lights could not be switched off: {e.Message}";
         }
         // Devices that were being reconnected are in no router, but may be lit: one try each, whatever comes of it.
-        string[] failed;
-        lock (Sync) failed = [.. run.Failed];
+        // Not one that was still inside a send when its router was stopped: the two calls would overlap.
+        string[] failed, hung;
+        lock (Sync)
+        {
+            hung = [.. run.Failed.Where(run.Hung.Contains)];
+            failed = [.. run.Failed.Except(hung)];
+        }
         try
         {
             Task.WaitAll([.. failed.Select(id => TurnOffAsync(id))]);
         }
         catch (Exception) { /* TurnOffAsync does not throw; a device that throws synchronously might */ }
+        if (hung.Length > 0)
+            end = "The lights could not be switched off: " + string.Join(" ", hung.Select(id => $"'{id}' did not stop sending in time; its lights may still be on."));
         return end;
     }
 
@@ -428,6 +441,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             lock (Sync)
             {
                 run.Failed.Remove(info.Id);
+                run.Hung.Remove(info.Id);
                 allBack = run.Failed.Count == 0;
             }
             await SwapRouterAsync(run);
@@ -445,7 +459,11 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         await run.Swapping.WaitAsync();
         try
         {
-            if (run.Router is { } old) await old.StopAsync(turnOff: false);
+            if (run.Router is { } old)
+            {
+                await old.StopAsync(turnOff: false);
+                lock (Sync) run.Hung.UnionWith(old.Outputs.Where(o => o.Value.Abandoned).Select(o => o.Key));
+            }
             run.Router = NewRouter(run);
         }
         finally
@@ -481,6 +499,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly SemaphoreSlim Swapping = new(1, 1);
         public readonly HashSet<string> Failed = [];  // devices being reconnected (under Sync)
+        public readonly HashSet<string> Hung = [];    // devices whose send had not ended when their router was stopped (under Sync)
         public readonly List<Task> Reconnects = [];   // (under Sync)
         public volatile FrameRouter? Router;
         public readonly AutoResetEvent Tick = new(false); // not disposed: a timer callback may still be on its way after the end

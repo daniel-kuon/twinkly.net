@@ -62,6 +62,8 @@ public sealed class ShowTests : IDisposable
     private sealed class SlowConnect(VirtualDevice inner) : ILightDevice
     {
         public Task ConnectGate = Task.CompletedTask;
+        /// <summary>Switching off does not return before this completes.</summary>
+        public Task OffGate = Task.CompletedTask;
         public string Id => inner.Id;
         public string Name => inner.Name;
         public int PixelCount => inner.PixelCount;
@@ -75,7 +77,11 @@ public sealed class ShowTests : IDisposable
         public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => inner.SendFrameAsync(frame, ct);
         public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
         public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
-        public Task SetOffAsync(CancellationToken ct = default) => inner.SetOffAsync(ct);
+        public async Task SetOffAsync(CancellationToken ct = default)
+        {
+            await OffGate;
+            await inner.SetOffAsync(ct);
+        }
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
@@ -158,6 +164,28 @@ public sealed class ShowTests : IDisposable
         Assert.Same(show.Timeline.Library, show.Library);
         Assert.Null(show.EditedScene);
         Assert.False(show.IsSwitching);
+    }
+
+    [AvaloniaFact]
+    public async Task Two_part_switches_in_a_row_stay_switching_until_both_are_done()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null); // the timeline, on the lights
+        Assert.True(show.Timeline.IsOutputOn && _engine.IsRunning, show.Status);
+        var gate = new TaskCompletionSource();
+        _slow.OffGate = gate.Task; // the lights are slow to go off
+
+        show.EditedScene = show.Effects.Scenes[0];          // the timeline is left: still stopping
+        await show.EnterTimelineCommand.ExecuteAsync(null); // and back at once: the scene part has nothing to stop
+        Assert.True(show.IsSwitching);
+        Assert.True(_engine.IsRunning); // the timeline's lights are not off yet
+
+        gate.SetResult();
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+        Assert.Equal(ShowMode.Timeline, show.Mode);
     }
 
     [AvaloniaFact]

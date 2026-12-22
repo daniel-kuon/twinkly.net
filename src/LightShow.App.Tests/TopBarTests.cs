@@ -13,6 +13,7 @@ using LightShow.App.Pages;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
 using LightShow.Core;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LightShow.App.Tests;
 
@@ -348,6 +349,160 @@ public sealed class TopBarTests : IDisposable
         Assert.False(shell.LightsOn);
         Assert.Equal("Lights off", shell.LightsText);
         lock (raised) Assert.Contains(nameof(ShellViewModel.LightsText), raised);
+        Assert.True(device.IsOff);
+    }
+
+    /// <summary>The app's shell on the Show screen, over a device that answers, with white playing on the lights.</summary>
+    private async Task<(ShellViewModel Shell, OutputEngine Engine, VirtualDevice Device)> LitShell()
+    {
+        var device = new VirtualDevice("dev-a", 8);
+        var services = App.ConfigureServices(_ws, _settings)
+            .AddSingleton<IDeviceDiscovery>(new ListDiscovery([]))
+            .AddSingleton<DeviceFactory>((_, _) => device)
+            .BuildServiceProvider();
+        var shell = services.GetRequiredService<ShellViewModel>();
+        shell.NavigateCommand.Execute("Show");
+        await Until(() => !shell.IsLeaving, "the Show screen to be entered");
+        Assert.False(shell.TurnOffCommand.CanExecute(null)); // nothing is lit
+        var engine = services.GetRequiredService<OutputEngine>();
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: TestContext.Current.CancellationToken, owner: "a test");
+        engine.Play(TestPattern.White);
+        await Until(() => !device.IsOff, "the lights to be lit");
+        return (shell, engine, device);
+    }
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Timed out waiting for: " + what);
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Turn_off_stops_what_plays_and_stays_on_the_screen()
+    {
+        var (shell, _, device) = await LitShell();
+        Assert.True(shell.LightsOn);
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
+
+        await shell.TurnOffCommand.ExecuteAsync(null);
+
+        Assert.False(shell.LightsOn);
+        Assert.True(device.IsOff);
+        Assert.IsType<ShowViewModel>(shell.CurrentPage);
+        Assert.True(shell.CanInteract);
+        Assert.False(shell.TurnOffCommand.CanExecute(null));
+    }
+
+    private sealed class SlowPage(string title) : PageViewModel(title)
+    {
+        public int Entries;
+        public TaskCompletionSource Left { get; } = new();
+        public override void Entered() => Entries++;
+        public override Task LeaveAsync() => Left.Task;
+    }
+
+    [Fact]
+    public async Task Turn_off_waits_while_the_screen_is_leaving_or_asking()
+    {
+        var device = new VirtualDevice("dev-a", 8);
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
+        var document = new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a());
+        SlowPage a = new("A"), b = new("B");
+        var shell = new ShellViewModel([a, b], new StartupInfo(), engine, document);
+        int changes = 0;
+        shell.TurnOffCommand.CanExecuteChanged += (_, _) => changes++;
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: TestContext.Current.CancellationToken, owner: "a test");
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
+        Assert.True(changes > 0); // the button hears that the lights went on
+
+        await document.Ask("Really?", () => Task.CompletedTask); // a question is open
+        Assert.False(shell.TurnOffCommand.CanExecute(null));
+        document.DismissCommand.Execute(null);
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
+
+        shell.NavigateCommand.Execute("B"); // A is still stopping
+        Assert.True(shell.IsLeaving);
+        Assert.False(shell.TurnOffCommand.CanExecute(null));
+        a.Left.SetResult();
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
+
+        // Turn off leaves the screen that shows, stops the output, and enters the screen again.
+        var off = shell.TurnOffCommand.ExecuteAsync(null);
+        Assert.True(shell.IsLeaving);
+        Assert.True(engine.IsRunning); // the screen stops first what it does
+        b.Left.SetResult();
+        await off;
+        Assert.False(shell.LightsOn);
+        Assert.True(device.IsOff);
+        Assert.Same(b, shell.CurrentPage);
+        Assert.Equal(2, b.Entries);
+        Assert.False(shell.IsLeaving);
+    }
+
+    [Fact]
+    public async Task Turn_off_switches_the_lights_off_even_if_the_screen_hangs_while_stopping()
+    {
+        var device = new VirtualDevice("dev-a", 8);
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
+        var page = new SlowPage("A"); // never done leaving
+        var startup = new StartupInfo();
+        var shell = new ShellViewModel([page], startup, engine) { LeaveWait = TimeSpan.FromMilliseconds(50) };
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: TestContext.Current.CancellationToken, owner: "a test");
+
+        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        for (int i = 0; i < 1000 && shell.LightsOn; i++) await Task.Delay(5, TestContext.Current.CancellationToken);
+
+        Assert.False(shell.LightsOn);
+        Assert.True(device.IsOff);
+        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        Assert.False(shell.IsLeaving);
+        page.Left.SetResult();
+    }
+
+    [Fact]
+    public void Closing_blocks_the_screen()
+    {
+        var page = new SlowPage("A");
+        var shell = new ShellViewModel([page], new StartupInfo());
+        Assert.True(shell.CanInteract);
+        var raised = new List<string?>();
+        shell.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        _ = shell.ShutdownAsync();
+
+        Assert.True(shell.IsClosing);
+        Assert.False(shell.CanInteract);
+        Assert.Contains(nameof(ShellViewModel.CanInteract), raised);
+        page.Left.SetResult();
+    }
+
+    [AvaloniaFact]
+    public async Task The_turn_off_button_shows_only_while_the_lights_are_on()
+    {
+        var device = new VirtualDevice("dev-a", 8);
+        var ui = Dispatcher.UIThread; // this test's own: the engine's thread never asks for "the" dispatcher
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => ui.Post(a));
+        var shell = new ShellViewModel([new PageViewModel("A")], new StartupInfo(), engine);
+        var window = new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "TurnOffButton");
+        Assert.False(button.IsVisible);
+        Assert.Equal("Turn off", button.Content);
+        Assert.Equal("Stops what plays on the lights and switches them off", ToolTip.GetTip(button));
+
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: TestContext.Current.CancellationToken, owner: "a test");
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(button.IsVisible);
+        Assert.True(button.IsEffectivelyEnabled);
+
+        button.Command!.Execute(null);
+        await Until(() => !button.IsVisible, "the button to go");
         Assert.True(device.IsOff);
     }
 }

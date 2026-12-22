@@ -307,6 +307,11 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
             await StopPlayAsync();
             if (_output is not var (output, _)) return;
             await output.DisposeAsync();
+            if (output.Abandoned) // still inside a send that would not end: a switch-off would overlap it
+            {
+                Notice = "The device did not stop sending in time; its lights may still be on.";
+                return;
+            }
             try
             {
                 using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
