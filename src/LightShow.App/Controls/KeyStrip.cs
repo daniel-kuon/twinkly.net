@@ -9,8 +9,8 @@ using LightShow.App.Pages;
 
 namespace LightShow.App.Controls;
 
-/// <summary>A parameter's keys as diamonds on a line from the clip's start to its end. A press selects the key under
-/// the pointer.</summary>
+/// <summary>A parameter's keys as diamonds on a line from the clip's start to its end (half a diamond in from either
+/// edge). A press selects the key under the pointer.</summary>
 public sealed class KeyStrip : Control
 {
     public static readonly StyledProperty<IList<KeyframeViewModel>?> KeysProperty =
@@ -41,6 +41,9 @@ public sealed class KeyStrip : Control
                 best = i;
         return best;
     }
+
+    /// <summary>Half the width of a diamond.</summary>
+    private double Radius => Math.Min(Bounds.Height / 2, 6);
 
     private static double Seconds(IReadOnlyList<double> times, double span) => Math.Max(Math.Max(span, 1), times.Count == 0 ? 0 : times.Max());
 
@@ -87,7 +90,7 @@ public sealed class KeyStrip : Control
     {
         base.OnPointerPressed(e);
         if (Keys is not { } keys) return;
-        int at = KeyAt([.. keys.Select(k => k.Time)], Span, Bounds.Width, e.GetPosition(this).X);
+        int at = KeyAt([.. keys.Select(k => k.Time)], Span, Bounds.Width - 2 * Radius, e.GetPosition(this).X - Radius);
         if (at < 0) return;
         SelectedKey = keys[at];
         e.Handled = true;
@@ -95,7 +98,8 @@ public sealed class KeyStrip : Control
 
     public override void Render(DrawingContext context)
     {
-        double w = Bounds.Width, mid = Bounds.Height / 2, r = Math.Min(mid, 6);
+        // The line starts and ends half a diamond inside, so the first and the last key are whole and can be pressed.
+        double r = Radius, w = Bounds.Width - 2 * r, mid = Bounds.Height / 2;
         context.DrawRectangle(Track, null, new Rect(Bounds.Size), 3, 3); // also what a press lands on
         if (Keys is not { Count: > 0 } keys) return;
         var accent = this.TryFindResource("SystemAccentColor", ActualThemeVariant, out object? found) && found is Color c ? c : Colors.DodgerBlue;
@@ -104,7 +108,7 @@ public sealed class KeyStrip : Control
         double seconds = Seconds([.. keys.Select(k => k.Time)], Span);
         foreach (var key in keys)
         {
-            double x = key.Time / seconds * w;
+            double x = r + key.Time / seconds * w;
             var diamond = new PolylineGeometry([new Point(x, mid - r), new Point(x + r, mid), new Point(x, mid + r), new Point(x - r, mid)], true);
             context.DrawGeometry(fill, ReferenceEquals(key, SelectedKey) ? selected : null, diamond);
         }

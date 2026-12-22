@@ -1249,7 +1249,25 @@ public sealed class EffectEditorTests : IDisposable
         var sections = Sections(window);
         Assert.Equal(["Layer", "Effect", "Ball 1", "Ball 2", "Masks"], sections.Keys);
         Assert.All(sections.Values, e => Assert.True(e.IsExpanded));
+
+        // The "?" in a heading opens its help; the section stays open. A click on the heading beside it folds it.
+        var masks = sections["Masks"];
+        var help = ((Visual)masks.Header!).GetVisualDescendants().OfType<Help>().Single();
+        Click(help, help.Bounds.Width / 2);
+        Assert.True(masks.IsExpanded);
+        var heading = ((Visual)masks.Header!).GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().First();
+        Click(heading, 2);
+        Assert.False(masks.IsExpanded);
+        SectionMemory.Forget();
         window.Close();
+
+        void Click(Visual on, double x)
+        {
+            var at = on.TranslatePoint(new Point(x, on.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
 
         window = Shown(new LayerEditorView { DataContext = Add("sphere") });
         Assert.Equal(["Layer", "Color", "Effect", "Position", "Masks"], Sections(window).Keys);
@@ -1313,9 +1331,17 @@ public sealed class EffectEditorTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Equal(ParamKind.Keyframes, x.Kind);
         Assert.Single(All<KeyStrip>());
+        // The whole choice says what it is, not only its glyph.
+        Assert.Equal(["Fixed", "Keys", "Music", "Formula"], All<Avalonia.Controls.ListBoxItem>().Where(i => i.DataContext is ParamKind).Select(Avalonia.Controls.ToolTip.GetTip));
         x.Kind = ParamKind.Formula; // and the switch follows the parameter
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Equal(3, mode.SelectedIndex);
+        // A formula gives the value as it is saved: here 0 to 1, whatever unit the numbers are shown in.
+        var formula = Assert.Single(All<Avalonia.Controls.TextBox>());
+        var saved = Assert.Single(All<Avalonia.Controls.TextBlock>(), t => t.Classes.Contains("unit"));
+        Assert.Equal(("0–1", "0–1"), (saved.Text, x.FormulaUnit));
+        Assert.True(Left(saved) > Left(formula));
+        Assert.Equal("", Param("softness").FormulaUnit);
         Assert.Contains(All<Help>(), h => h.Text == x.FormulaHint);
         window.Close();
 
@@ -1356,6 +1382,35 @@ public sealed class EffectEditorTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Same(x.Keys[1], x.SelectedKey);
         Assert.True(rows[1].IsSelected);
+
+        // The first and the last diamond are whole inside the strip: a press at either end finds them.
+        x.Keys[1].Time = 4;
+        Press(1);
+        Assert.Same(x.Keys[0], x.SelectedKey);
+        Press(strip.Bounds.Width - 1);
+        Assert.Same(x.Keys[1], x.SelectedKey);
+        Press(strip.Bounds.Width / 2);
+        Assert.Same(x.Keys[1], x.SelectedKey); // nothing there
+
+        // Up and Down in a number box belong to the box: the other key is not picked and the box keeps the focus.
+        boxes[0].Focus();
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.ArrowUp, Avalonia.Input.RawInputModifiers.None);
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.ArrowDown, Avalonia.Input.RawInputModifiers.None);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Same(x.Keys[1], x.SelectedKey);
+        Assert.True(boxes[0].IsFocused);
+
+        // The strip follows the length of what plays.
+        _vm.PreviewSeconds = 8;
+        Assert.Equal((8, 8), (x.Span, strip.Span));
         window.Close();
+
+        void Press(double at)
+        {
+            var point = strip.TranslatePoint(new Point(at, strip.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(point, Avalonia.Input.MouseButton.Left);
+            window.MouseUp(point, Avalonia.Input.MouseButton.Left);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
     }
 }

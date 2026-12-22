@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
              x:Class="LightShow.App.App"
              RequestedThemeVariant="Default">
   <Application.Resources>
@@ -106,6 +107,10 @@
     </Style>
     <Style Selector="ListBox.keys ListBoxItem">
       <Setter Property="Padding" Value="4,3" />
+    </Style>
+    <!-- The mode switch of a parameter: each choice says its name -->
+    <Style Selector="ListBox.modes ListBoxItem" x:DataType="p:ParamKind">
+      <Setter Property="ToolTip.Tip" Value="{Binding Converter={x:Static p:ParamViewModel.KindName}}" />
     </Style>
     <!-- The "?" of c:Help -->
     <Style Selector="Button.help">

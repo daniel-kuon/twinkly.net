@@ -1610,6 +1610,8 @@ public sealed class TimelineTests : IDisposable
         Assert.Equal("Track: Base", _vm.Editor!.LayerHeader);
         Assert.Contains("belong to the track", _vm.Editor.LayerHelp);
         Assert.Equal(6, Brightness.Span); // the key strip spans the clip
+        clip.Duration = 3;
+        Assert.Equal(3, Brightness.Span); // also when its length changes
 
         var seen = new List<string?>();
         _vm.Editor.PropertyChanged += (_, e) => seen.Add(e.PropertyName);

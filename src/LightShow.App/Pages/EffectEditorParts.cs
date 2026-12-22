@@ -234,7 +234,10 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>What the parameter does, for the "?" beside it; null if nothing is known about it.</summary>
     public string? Help => ParamHelp.For(Label);
     /// <summary>Seconds the key strip stands for: how long the effect plays.</summary>
-    public double Span { get; init; }
+    [ObservableProperty] public partial double Span { get; set; }
+    /// <summary>What a formula's result is counted in: "m", "0–1" (percent is saved as a share), or empty for a plain number.
+    /// Not <see cref="Unit"/>: a formula gives the value as it is saved, not as it is shown.</summary>
+    public string FormulaUnit { get; init; } = "";
     /// <summary>The key picked on the key strip or in the list of keys.</summary>
     [ObservableProperty] public partial KeyframeViewModel? SelectedKey { get; set; }
     /// <summary>The kinds as the mode switch shows them.</summary>
@@ -725,6 +728,11 @@ public sealed partial class LayerViewModel : ObservableObject
         : "Blend, priority, opacity, white light and masks belong to the track: they apply to all its clips.";
     /// <summary>The track was renamed.</summary>
     public void HeaderChanged() => OnPropertyChanged(nameof(LayerHeader));
+    /// <summary>What is edited plays for another length now (<see cref="EditorContext.ClipSeconds"/>): the key strips span it.</summary>
+    public void SpanChanged()
+    {
+        foreach (var p in Params.Concat(Balls.SelectMany(b => b.Params))) p.Span = _ctx.ClipSeconds;
+    }
 
     /// <summary>All parameters but a ball's; <see cref="ShapeParams"/> and <see cref="PositionParams"/> are these in two parts.</summary>
     public ObservableCollection<ParamViewModel> Params { get; } = [];
@@ -967,7 +975,11 @@ public sealed partial class LayerViewModel : ObservableObject
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())
                 ?.Params.GetValueOrDefault(effect is Effects.Balls ? "1." + label : name) is ConstantParam c ? c.Value : 0f;
             return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), Store,
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default) { Span = _ctx.ClipSeconds };
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default)
+            {
+                Span = _ctx.ClipSeconds,
+                FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",
+            };
         }
     }
 }

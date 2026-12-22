@@ -9,12 +9,11 @@
        mode switch. Below it what the mode needs. -->
   <StackPanel Margin="0,6,0,0" Spacing="2">
     <DockPanel>
-      <ListBox Name="Mode" DockPanel.Dock="Right" Classes="segmented" Margin="6,0,0,0" VerticalAlignment="Center"
+      <ListBox Name="Mode" DockPanel.Dock="Right" Classes="segmented modes" Margin="6,0,0,0" VerticalAlignment="Center"
                ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="p:ParamKind">
-            <TextBlock Text="{Binding Converter={x:Static p:ParamViewModel.KindGlyph}}" HorizontalAlignment="Center"
-                       ToolTip.Tip="{Binding Converter={x:Static p:ParamViewModel.KindName}}" />
+            <TextBlock Text="{Binding Converter={x:Static p:ParamViewModel.KindGlyph}}" HorizontalAlignment="Center" />
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
@@ -31,12 +30,12 @@
     <Slider IsVisible="{Binding IsConstant}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
 
     <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">
-      <c:KeyStrip Height="16" Margin="8,2" Keys="{Binding Keys}" Span="{Binding Span}" SelectedKey="{Binding SelectedKey}"
+      <c:KeyStrip Height="16" Margin="0,2" Keys="{Binding Keys}" Span="{Binding Span}" SelectedKey="{Binding SelectedKey}"
                   ToolTip.Tip="The keys from the start to the end. Click one to pick it." />
       <ListBox Classes="keys" ItemsSource="{Binding Keys}" SelectedItem="{Binding SelectedKey}">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="p:KeyframeViewModel">
-            <StackPanel Spacing="2">
+            <StackPanel Spacing="2" KeyDown="OnKeyRowKeyDown">
               <DockPanel>
                 <Button DockPanel.Dock="Right" Classes="icon" Content="✕" ToolTip.Tip="Remove key"
                         Command="{Binding $parent[ListBox].((p:ParamViewModel)DataContext).RemoveKeyCommand}"
@@ -81,6 +80,8 @@
     <StackPanel IsVisible="{Binding IsFormula}" Spacing="2">
       <DockPanel>
         <c:Help DockPanel.Dock="Right" Text="{Binding FormulaHint, Mode=OneTime}" />
+        <TextBlock DockPanel.Dock="Right" Classes="unit" Text="{Binding FormulaUnit, Mode=OneTime}"
+                   ToolTip.Tip="What the formula's result is counted in: the value as it is saved." />
         <TextBox Classes="mono" Text="{Binding Formula}" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
       </DockPanel>
       <TextBlock Classes="error" Text="{Binding FormulaError}"

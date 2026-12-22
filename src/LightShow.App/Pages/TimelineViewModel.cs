@@ -824,6 +824,11 @@ public sealed partial class TimelineViewModel : PageViewModel
         var (start, duration) = Fit(Number(vm.Start, 0), Number(vm.Duration, MinClipSeconds), moved: vm.Start != clip.Start);
         Edit(() => (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) = (start, duration, Number(vm.FadeIn, 0), Number(vm.FadeOut, 0)));
         vm.Load(vm.TrackIndex, vm.Title); // what was out of range shows as it was stored
+        if (vm == SelectedClip && Editor is { } editor) // its key strips span the clip
+        {
+            _ctx.ClipSeconds = clip.Duration;
+            editor.SpanChanged();
+        }
         Changed?.Invoke();
     });
 
@@ -1232,7 +1237,6 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority, WhiteLight = track.WhiteLight,
         };
-        // ponytail: the key strips span the clip as long as it is now; a clip made longer shows it once it is selected again.
         (_ctx.TrackName, _ctx.ClipSeconds) = (track?.Name ?? "", clip?.Duration ?? Length);
         Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
 

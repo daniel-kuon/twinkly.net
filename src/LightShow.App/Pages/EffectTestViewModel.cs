@@ -140,9 +140,12 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [ObservableProperty] public partial bool Loop { get; set; } = true;
     /// <summary>Length of a layer's preview. A group plays for its own length.</summary>
     [ObservableProperty] public partial double PreviewSeconds { get; set; } = 5;
-    /// <summary>The key strips of the parameters span the preview. ponytail: layers already listed keep the span they were
-    /// built with until the scene is listed again; make ParamViewModel.Span observable if that is noticed.</summary>
-    partial void OnPreviewSecondsChanged(double value) => _ctx.ClipSeconds = value;
+    /// <summary>The key strips of the parameters span the preview.</summary>
+    partial void OnPreviewSecondsChanged(double value)
+    {
+        _ctx.ClipSeconds = value;
+        foreach (var layer in Layers) layer.SpanChanged();
+    }
     /// <summary>Frames per second rendered; applies from the next start.</summary>
     [ObservableProperty] public partial double Fps { get; set; } = 15;
     [ObservableProperty] public partial bool IsPlaying { get; private set; }

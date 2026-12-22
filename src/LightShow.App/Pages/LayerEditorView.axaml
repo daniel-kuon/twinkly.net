@@ -157,7 +157,7 @@
       <Expander.Header>
         <StackPanel Orientation="Horizontal">
           <TextBlock Classes="section" Text="Position" />
-          <c:Help Text="Drag the handle in the view to move it." />
+          <c:Help Text="Drag the handle in the view to move it. The view has one once the installation is scanned." />
         </StackPanel>
       </Expander.Header>
       <ItemsControl ItemsSource="{Binding PositionParams}">
