@@ -13,8 +13,9 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <!-- One of the two shows, so one 3D view is on screen at a time. -->
-    <Panel>
+    <!-- One of the two shows, so one 3D view is on screen at a time. Not usable before the step that was left has
+         stopped: its lights are off first. -->
+    <Panel IsEnabled="{Binding !IsSwitching}">
       <Panel IsVisible="{Binding IsScanStep}">
         <p:ScanView DataContext="{Binding Scan}" />
       </Panel>

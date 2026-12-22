@@ -44,7 +44,7 @@
             <TextBlock Text="Axis" VerticalAlignment="Center" />
             <ComboBox ItemsSource="{Binding Slice.Axes}" SelectedItem="{Binding Slice.Axis}" Width="80" />
             <TextBlock Text="Thickness" VerticalAlignment="Center" />
-            <NumericUpDown Value="{Binding Slice.Thickness}" Minimum="0" Increment="0.01" FormatString="0.###" Width="110" />
+            <TextBox Name="ThicknessBox" Classes="num" Width="72" Text="{Binding Slice.Thickness, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Margin="0" Text="{Binding Slice.Unit}" />
           </StackPanel>
           <DockPanel>
@@ -75,7 +75,7 @@
                     IsVisible="{Binding Verification.Cameras.Count}" />
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="Misplaced from" VerticalAlignment="Center" />
-            <NumericUpDown Value="{Binding Verification.ThresholdPixels}" Minimum="1" Increment="1" FormatString="0.#" Width="120" />
+            <TextBox Name="ThresholdBox" Classes="num" Width="72" Text="{Binding Verification.ThresholdPixels, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Margin="0" Text="px" />
           </StackPanel>
           <TextBlock Text="{Binding Verification.Status}" TextWrapping="Wrap" />
@@ -91,8 +91,10 @@
         <TextBlock Classes="hint" Text="{Binding SelectedText}" />
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Text="Step" VerticalAlignment="Center" />
-          <NumericUpDown Value="{Binding Step}" Minimum="0" Increment="0.01" FormatString="0.###" Width="130" />
+          <TextBox Name="StepBox" Classes="num" Width="72" Text="{Binding Step, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
           <TextBlock Classes="unit" Margin="0" Text="{Binding StepUnit}" />
+          <Button Classes="icon" Content="−" Command="{Binding ChangeStepCommand}" CommandParameter="-" ToolTip.Tip="A smaller step" />
+          <Button Classes="icon" Content="+" Command="{Binding ChangeStepCommand}" CommandParameter="+" ToolTip.Tip="A larger step" />
         </StackPanel>
         <UniformGrid Columns="6">
           <Button Content="X−" Command="{Binding NudgeCommand}" CommandParameter="X-" HorizontalAlignment="Stretch" />

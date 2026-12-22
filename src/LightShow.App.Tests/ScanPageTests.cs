@@ -54,11 +54,11 @@ public sealed class ScanPageTests : IDisposable
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
     }
 
-    private ScanPageViewModel Page(ICameraSource? camera = null)
+    private ScanPageViewModel Page(ICameraSource? camera = null, TimeSpan? leaveWait = null)
     {
         var session = new DeviceSession((_, _) => _device, _time);
         return new ScanPageViewModel(new ScanViewModel(_ws, _settings, camera, session, _engine, a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero },
-            new CorrectionViewModel(_ws, _settings, _engine, session, camera, a => a()));
+            new CorrectionViewModel(_ws, _settings, _engine, session, camera, a => a())) { LeaveWait = leaveWait ?? TimeSpan.FromSeconds(5) };
     }
 
     private async Task Until(Func<bool> condition, string what = "the step to change")
@@ -272,6 +272,153 @@ public sealed class ScanPageTests : IDisposable
         Assert.Equal("a", page.Scan.Selected!.Id);
         Assert.Same(page.Scan.Selected, picker.SelectedItem);
         Assert.Equal("a", _settings.LastInstallationId);
+    }
+
+    // ----- fix round 1 -----
+
+    [AvaloniaFact]
+    public async Task While_the_step_that_was_left_is_stopping_the_screen_and_the_picker_cannot_be_used()
+    {
+        var gate = new TaskCompletionSource();
+        var page = Page(new ScanWizardTests.StuckCamera(opens: false, gate.Task));
+        var shell = new ShellViewModel([page], new StartupInfo(), _engine, settings: _settings);
+        var window = new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
+        var correct = window.GetVisualDescendants().OfType<CorrectionView>().Single();
+        var scan = window.GetVisualDescendants().OfType<ScanView>().Single();
+        Assert.True(picker.IsEffectivelyEnabled && scan.IsEffectivelyEnabled);
+
+        page.Step = ScanStep.Correct; // the camera takes its time to stop
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(page.IsSwitching);
+        Assert.False(shell.CanPickInstallation);
+        Assert.False(picker.IsEffectivelyEnabled);
+        Assert.True(correct.IsEffectivelyVisible);
+        Assert.False(correct.IsEffectivelyEnabled); // "On the real lights", "Find camera": not before the scan's lights are off
+        Assert.False(scan.IsEffectivelyEnabled);
+
+        gate.SetResult();
+        await Until(() => !page.IsSwitching);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(shell.CanPickInstallation);
+        Assert.True(picker.IsEffectivelyEnabled && correct.IsEffectivelyEnabled);
+        window.Close();
+    }
+
+    [Fact]
+    public async Task A_step_that_hangs_while_stopping_does_not_lock_the_screen()
+    {
+        var page = Page(new ScanWizardTests.StuckCamera(opens: false, new TaskCompletionSource().Task), TimeSpan.FromMilliseconds(50));
+        _settings.LastInstallationId = "a";
+        page.Entered();
+        _settings.LastInstallationId = "b";
+        page.Step = ScanStep.Correct;
+        Assert.True(page.IsSwitching);
+        var sw = Stopwatch.StartNew();
+        await Until(() => !page.IsSwitching);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), "The page's own limit ends the wait, not the camera's.");
+        Assert.Equal("b", page.Correction.Selected!.Id); // entered all the same
+    }
+
+    /// <summary>A camera whose permission question stays open until the gate opens, whatever is cancelled.</summary>
+    private sealed class SlowPermission(Task gate) : ICameraSource
+    {
+        public IReadOnlyList<string> ListCameras() => ["Camera"];
+        public Task EnsurePermissionAsync(CancellationToken ct = default) => gate;
+        public Task StartAsync(int cameraIndex, CancellationToken ct = default) => Task.CompletedTask;
+        public Task StopAsync() => Task.CompletedTask;
+        public bool IsRunning => false;
+        public (int Min, int Max)? ExposureRange => null;
+        public bool SetExposure(int? value) => false;
+        public bool LockExposureAndWhiteBalance() => false;
+        public int Orientation => 0;
+        public Task<LightShow.Scanning.GrayImage> NextFrameAsync(CancellationToken ct = default) => new TaskCompletionSource<LightShow.Scanning.GrayImage>().Task.WaitAsync(ct);
+        public event Action<LightShow.Scanning.GrayImage>? FrameArrived { add { } remove { } }
+    }
+
+    [Fact]
+    public async Task Going_to_check_waits_until_placing_by_camera_has_ended()
+    {
+        var gate = new TaskCompletionSource();
+        var page = Page(new SlowPermission(gate.Task));
+        _settings.LastInstallationId = "a";
+        page.Step = ScanStep.Correct;
+        page.Entered();
+        page.Correction.SelectedIndex = 3;
+        var locate = page.Correction.LocateCameraCommand.ExecuteAsync(null); // "Find camera": still starting the camera
+        Assert.False(locate.IsCompleted, page.Correction.Status);
+
+        page.Step = ScanStep.Check;
+        Assert.True(page.IsSwitching);
+        Assert.True(page.Correction.IsCheckStep);
+        gate.SetResult();
+        await Until(() => !page.IsSwitching);
+        Assert.True(locate.IsCompleted);
+        Assert.False(page.Correction.IsPlacing);
+        Assert.False(Lit);
+
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+        Assert.Equal(3, page.Correction.SelectedIndex); // the same part: it is not read again
+    }
+
+    [AvaloniaFact]
+    public void The_correction_number_boxes_take_a_comma_and_a_point_in_german()
+    {
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var (window, page) = Show();
+            var vm = page.Correction;
+            Assert.Empty(window.GetVisualDescendants().OfType<NumericUpDown>());
+            TextBox Box(string name) => window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == name);
+            void Type(string name, string text)
+            {
+                var box = Box(name);
+                box.Focus();
+                box.Text = text;
+                window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            page.Step = ScanStep.Correct;
+            Dispatcher.UIThread.RunJobs();
+            Type("StepBox", "0,05");
+            Assert.Equal(0.05, vm.Step);
+            Type("StepBox", "0.02");
+            Assert.Equal(0.02, vm.Step);
+            Assert.Equal("0,02", Box("StepBox").Text);
+            Type("StepBox", "-3");
+            Assert.Equal(0, vm.Step);
+            Assert.Equal("0", Box("StepBox").Text);
+            vm.ChangeStepCommand.Execute("+");
+            vm.ChangeStepCommand.Execute("+");
+            Assert.Equal(0.02, vm.Step);
+            vm.ChangeStepCommand.Execute("-");
+            vm.ChangeStepCommand.Execute("-");
+            vm.ChangeStepCommand.Execute("-");
+            Assert.Equal(0, vm.Step);
+
+            page.Step = ScanStep.Check;
+            Dispatcher.UIThread.RunJobs();
+            Type("ThicknessBox", "0,25");
+            Assert.Equal(0.25, vm.Slice.Thickness);
+            Type("ThicknessBox", "0.5");
+            Assert.Equal(0.5, vm.Slice.Thickness);
+            Type("ThicknessBox", "-1");
+            Assert.Equal(0, vm.Slice.Thickness);
+            Type("ThresholdBox", "7,5");
+            Assert.Equal(7.5, vm.Verification.ThresholdPixels);
+            Type("ThresholdBox", "4.5");
+            Assert.Equal(4.5, vm.Verification.ThresholdPixels);
+            Type("ThresholdBox", "0");
+            Assert.Equal(1, vm.Verification.ThresholdPixels);
+            window.Close();
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
     }
 
     private static string Here([CallerFilePath] string path = "") => path;

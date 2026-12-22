@@ -96,7 +96,11 @@ public sealed partial class SliceCheckViewModel : ObservableObject
         if (LightShow.App.Controls.NumberText.Clamp(value, Minimum, Maximum) is var inRange && inRange != value) Position = inRange; // comes back here
         else Update();
     }
-    partial void OnThicknessChanged(double value) => Update();
+    partial void OnThicknessChanged(double value)
+    {
+        if (!(value >= 0)) Thickness = 0; // comes back here
+        else Update();
+    }
 
     private (float Min, float Size) Extent()
     {
@@ -179,6 +183,11 @@ public sealed partial class VerificationViewModel : ObservableObject
     [ObservableProperty] public partial string Status { get; private set; } = "";
     /// <summary>An LED counts as misplaced when it is seen farther than this many pixels from where it should appear.</summary>
     [ObservableProperty] public partial double ThresholdPixels { get; set; } = 6;
+
+    partial void OnThresholdPixelsChanged(double value)
+    {
+        if (!(value >= 1)) ThresholdPixels = 1; // comes back here
+    }
     /// <summary>The camera a capture starts when none is running; the list is filled by the first capture.</summary>
     // ponytail: the camera is picked after the first try (listing cameras can hang on a stuck webcam, so it is not done
     // on entering the screen); share the scan screen's choice through the settings if that annoys.
@@ -395,18 +404,24 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     [ObservableProperty] public partial double Step { get; set; }
     public string StepUnit => _settings.DisplayUnit == CoordinateUnit.Percent ? "%" : "m";
     private double DefaultStep => _settings.DisplayUnit == CoordinateUnit.Percent ? 1 : 0.02;
+    /// <summary>One step of the nudge step up ("+") or down, not below zero.</summary>
+    [RelayCommand]
+    private void ChangeStep(string direction) => Step = Math.Round(Step + (direction == "+" ? 1 : -1) * (_settings.DisplayUnit == CoordinateUnit.Percent ? 1 : 0.01), 3);
+
+    partial void OnStepChanged(double value)
+    {
+        if (!(value >= 0)) Step = 0; // comes back here
+    }
+
     /// <summary>The Check step of the Scan screen shows (slice check, automatic check) in place of the Correct step
     /// (list, gaps, placing by camera). What belongs to the step that is left ends with it.</summary>
     [ObservableProperty] public partial bool IsCheckStep { get; set; }
 
     partial void OnIsCheckStepChanged(bool value)
     {
-        if (value) _ = StopPlacing(); // also ends a gap pass: its buttons are not on the Check step
-        else
-        {
-            Slice.IsOn = false;
-            Verification.CaptureCancelCommand.Execute(null);
-        }
+        if (value) return; // placing by camera and a gap pass end too: the Scan screen waits for StopPlacingCommand
+        Slice.IsOn = false;
+        Verification.CaptureCancelCommand.Execute(null);
     }
 
     /// <summary>There are corrections that are not saved yet.</summary>

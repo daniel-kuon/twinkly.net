@@ -15,6 +15,7 @@ public enum ScanStep { Scan, Correct, Check }
 public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
 {
     private bool _isCurrent; // the Scan screen is the one showing
+    private bool _enter;     // the part that shows has not been entered since it was shown or since the screen was left
     private Task _leaving = Task.CompletedTask;
 
     public ScanPageViewModel(ScanViewModel scan, CorrectionViewModel correction) : base("Scan")
@@ -23,6 +24,9 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
         scan.PropertyChanged += (_, e) => PartChanged(scan, e.PropertyName);
         correction.PropertyChanged += (_, e) => PartChanged(correction, e.PropertyName);
     }
+
+    /// <summary>How long a step waits for the one before to stop; then it is entered anyway (as the shell's).</summary>
+    public TimeSpan LeaveWait { get; init; } = TimeSpan.FromSeconds(5);
 
     public ScanViewModel Scan { get; }
     public CorrectionViewModel Correction { get; }
@@ -45,35 +49,48 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
 
     partial void OnStepChanged(ScanStep oldValue, ScanStep newValue)
     {
-        Correction.IsCheckStep = newValue == ScanStep.Check;
-        if (oldValue == ScanStep.Scan == IsScanStep) return; // Correct and Check are the same part
+        Correction.IsCheckStep = newValue == ScanStep.Check; // ends the slice and a check capture when Check is left
+        bool otherPart = oldValue == ScanStep.Scan != IsScanStep; // Correct and Check are the same part
         // The top bar's picker takes the other part's list. Its selection is not announced yet: the shell would share
         // what the part had when it was last shown, before it has taken the shared installation (Enter).
-        OnPropertyChanged(nameof(Installations));
-        if (_isCurrent) _ = SwitchAsync(IsScanStep ? Correction : Scan); // else Entered() enters the step later
+        if (otherPart) OnPropertyChanged(nameof(Installations));
+        if (!_isCurrent)
+        {
+            _enter |= otherPart; // nothing runs: Entered() enters the step later
+            return;
+        }
+        _enter |= otherPart;
+        _ = SwitchAsync(otherPart ? (IsScanStep ? (PageViewModel)Correction : Scan).LeaveAsync()
+            : newValue == ScanStep.Check ? Correction.StopPlacingCommand.ExecuteAsync(null) // placing by camera and a gap pass have their buttons on Correct
+            : Correction.Verification.CaptureCommand.ExecutionTask ?? Task.CompletedTask);  // cancelled above
     }
 
-    /// <summary>What the part that is left lit is off before the part that shows is entered (the order matters, as in
-    /// <see cref="ShellViewModel"/>).</summary>
-    private async Task SwitchAsync(PageViewModel left)
+    /// <summary>What the step that is left does has ended (its lights are off) before the step that shows can be used,
+    /// and before its part is entered (the order matters, as in <see cref="ShellViewModel"/>). A step that hangs
+    /// while stopping does not lock the screen: after <see cref="LeaveWait"/> the next one is entered anyway; what
+    /// the other still holds, it holds through the hardware lease.</summary>
+    private async Task SwitchAsync(Task leave)
     {
-        var all = _leaving = Task.WhenAll(_leaving, Leave(left)); // also a part that was left before and is not done yet
+        var all = _leaving = Task.WhenAll(_leaving, Quiet(leave)); // also a step that was left before and is not done yet
         IsSwitching = true;
-        await all;
+        try { await all.WaitAsync(LeaveWait); }
+        catch (TimeoutException) { /* entered anyway */ }
         if (_leaving != all) return; // changed again meanwhile: that change goes on from here
+        _leaving = Task.CompletedTask;
         IsSwitching = false;
-        if (_isCurrent) Enter();
+        if (_isCurrent && _enter) Enter();
     }
 
-    private static async Task Leave(PageViewModel part)
+    private static async Task Quiet(Task leave)
     {
-        try { await part.LeaveAsync(); }
+        try { await leave; }
         catch (Exception) { /* as the shell: a part that fails to stop must not keep the other from showing */ }
     }
 
     /// <summary>The step's part takes the installation every screen shares; what it really has goes to the top bar.</summary>
     private void Enter()
     {
+        _enter = false;
         Active.Entered();
         OnPropertyChanged(nameof(Selected));
     }
@@ -81,7 +98,8 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
     public override void Entered()
     {
         _isCurrent = true;
-        if (!IsSwitching) Enter(); // else the change of step that is under way does it
+        if (IsSwitching) _enter = true; // the change of step that is under way does it
+        else Enter();
     }
 
     /// <summary>Leaving the screen stops both parts: the lights are off when the task is done.</summary>

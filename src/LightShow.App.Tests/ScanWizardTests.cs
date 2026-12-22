@@ -409,11 +409,11 @@ public sealed class ScanWizardTests : IDisposable
     }
 
     /// <summary>A webcam that opens and then never delivers, or never even opens.</summary>
-    internal sealed class StuckCamera(bool opens) : ICameraSource
+    internal sealed class StuckCamera(bool opens, Task? stop = null) : ICameraSource
     {
         public IReadOnlyList<string> ListCameras() => ["Stuck"];
         public Task StartAsync(int cameraIndex, CancellationToken ct = default) => opens ? Task.CompletedTask : new TaskCompletionSource().Task;
-        public Task StopAsync() => Task.CompletedTask;
+        public Task StopAsync() => stop ?? Task.CompletedTask;
         public bool IsRunning => false;
         public (int Min, int Max)? ExposureRange => null;
         public bool SetExposure(int? value) => false;

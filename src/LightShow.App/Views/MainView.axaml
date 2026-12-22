@@ -50,7 +50,7 @@
         <!-- Wraps on a narrow window. Not usable while a question is open or the screen before is still stopping. -->
         <WrapPanel IsEnabled="{Binding CanInteract}">
           <ComboBox Name="InstallationPicker" ItemsSource="{Binding Installations}" SelectedItem="{Binding InstallationPage.Selected}"
-                    IsVisible="{Binding InstallationPage, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    IsVisible="{Binding InstallationPage, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding CanPickInstallation}"
                     PlaceholderText="Installation" MinWidth="180" Margin="0,0,16,4" ToolTip.Tip="The installation every screen works on" />
           <StackPanel Name="ShowFile" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding HasShowFile}">
             <TextBox Text="{Binding ShowFile.ShowName}" PlaceholderText="Show name" MinWidth="140" ToolTip.Tip="The name the show is saved under" />

@@ -60,7 +60,7 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>Something the user should know whatever screen is showing, e.g. settings that could not be read.</summary>
     public string? Notice => _startup.Notice;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShowFile), nameof(IsShowPage))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShowFile), nameof(IsShowPage), nameof(CanPickInstallation))]
     public partial PageViewModel CurrentPage { get; set; }
 
     /// <summary>The current screen if it works on an installation: the top bar shows its selection. What is picked
@@ -69,6 +69,10 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The list of <see cref="InstallationPage"/>, for the top bar's picker. Apart from the page so that the
     /// picker can be moved in steps, see <see cref="OnCurrentPageChanged"/>.</summary>
     [ObservableProperty] public partial ObservableCollection<InstallationChoice>? Installations { get; private set; }
+
+    /// <summary>False while the current screen is changing its part (a step of the Scan screen is still stopping):
+    /// the installation is not to be changed under it.</summary>
+    public bool CanPickInstallation => CurrentPage is not ScanPageViewModel { IsSwitching: true };
 
     /// <summary>The Show screen, for what the top bar has of it: the show's file and undo.</summary>
     public ShowViewModel? ShowPage { get; }
@@ -115,6 +119,7 @@ public sealed partial class ShellViewModel : ObservableObject
         if (e.PropertyName == nameof(IInstallationPage.Selected)) Share(page);
         // A screen of several parts (the Scan screen's steps) shows another part's list: the picker moves as between screens.
         else if (e.PropertyName == nameof(IInstallationPage.Installations) && page == CurrentPage) ShowInstallationsOf(page as IInstallationPage);
+        else if (e.PropertyName == nameof(ScanPageViewModel.IsSwitching)) OnPropertyChanged(nameof(CanPickInstallation));
     }
 
     /// <summary>The screen's installation becomes the one every screen takes. A screen without one (an empty list, or
