@@ -17,6 +17,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// Keeps groups nested in groups, each with several copies, from multiplying into millions.</summary>
     public const int MaxGroupsPerFrame = 256;
 
+    /// <summary>Most seconds replayed after a seek, however long the modifiers remember. A trail that never fades, or one
+    /// whose decay is a formula, would otherwise be replayed from the start of its clip on every seek.</summary>
+    public const double MaxReplaySeconds = 20;
+
     private delegate void Composer<T>(IEnumerable<(Layer, double)> active, EffectContext c, Span<T> output);
 
     private readonly Dictionary<object, string> _definitionJson = new(ReferenceEqualityComparer.Instance);
@@ -118,7 +122,8 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// <summary>Renders <paramref name="t"/> at <paramref name="time"/> seconds. If the time went backwards or jumped ahead by more
     /// than 0.5 s, all effects are reset and the clips active now are replayed, so remembered trails and particles are what
     /// they would be after playing straight through. The replay starts no earlier than the modifiers can remember
-    /// (<see cref="Modifier.GetMemorySeconds"/>), so its cost does not grow with the length of the clips.
+    /// (<see cref="Modifier.GetMemorySeconds"/>) and no earlier than <see cref="MaxReplaySeconds"/> before
+    /// <paramref name="time"/>, so its cost does not grow with the length of the clips.
     /// With <see cref="LiveMode"/> on, a forward jump is not replayed at all.</summary>
     /// <param name="music">Music analysis at <paramref name="time"/>.</param>
     /// <param name="output">One entry per LED of the installation.</param>
@@ -155,7 +160,8 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         var clips = t.Tracks.SelectMany(track => track.Clips);
         // ponytail: replays from the earliest clip active now, but no further back than the modifiers active now remember.
         // A modifier that also depended on a clip that has already ended (or on an earlier modifier's leftovers) is only
-        // approximated; replay from 0 if that ever shows.
+        // approximated, and so is anything remembered for longer than MaxReplaySeconds (a trail that never fades, a
+        // memory that is unknown because a formula sets it); replay from 0 on a background thread if that ever shows.
         Render(t, clips.Select(c => c.Content), Active, time, music, output, ref latest, compose, replayFrom: () =>
         {
             var now = clips.Where(c => time >= c.Start && time < c.Start + c.Duration).ToList();
@@ -163,9 +169,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             // first rendered: those steps saw the wrong frame below and must have been forgotten again at the target time.
             // The modifiers of a designed effect count like the clip's own: its use replays them from the same steps.
             double memory = now.Select(c => c.Content)
-                                .SelectMany(e => DesignOf(e) is { } design ? design.Contents : [e])
-                                .OfType<Modifier>().Sum(m => m.GetMemorySeconds())
-                            + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
+                               .SelectMany(e => DesignOf(e) is { } design ? design.Contents : [e])
+                               .OfType<Modifier>().Sum(m => m.GetMemorySeconds());
+            // Not Math.Min: the sum is NaN when a memory is, and that counts as "never forgets" too.
+            memory = (memory <= MaxReplaySeconds ? memory : MaxReplaySeconds) + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
             return Math.Max(now.Select(c => c.Start).DefaultIfEmpty(time).Min(), time - memory);
         });
     }

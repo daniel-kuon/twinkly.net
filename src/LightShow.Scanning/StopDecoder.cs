@@ -12,7 +12,7 @@ public sealed class DecodeDiagnostics
     public int ReferenceBlobs, EndBlobs;
     public int Decoded;
     public float DriftPixels;
-    /// <summary>The pattern frame that could not be aligned (nothing is decoded then), or -1.</summary>
+    /// <summary>The pattern frame that could not be aligned or has another size than AllOff (nothing is decoded then), or -1.</summary>
     public int UnalignedFrame = -1;
     public int[] PatternBlobs = [];
     /// <summary>Pattern-frame blobs that caused <see cref="DropReason.Suspect"/> drops: no reference blob within reach,
@@ -56,6 +56,11 @@ public static class StopDecoder
     /// or when another blob decodes to the same id. If a pattern frame cannot be aligned, nothing is returned;
     /// a frame with fewer than 3 blobs counts as aligned only if the drift is under 2 px.
     /// </para>
+    /// <para>
+    /// The size of every pattern frame and of AllOnEnd is checked against AllOff before anything is looked at. If one
+    /// differs (a camera that changed its resolution during the stop), nothing is returned, the drift is +∞ and
+    /// <see cref="DecodeDiagnostics.UnalignedFrame"/> is that frame's index (the number of pattern frames for AllOnEnd).
+    /// </para>
     /// </summary>
     public static StopObservations Decode(StopCapture c, CodeBook codes, DecodeDiagnostics? diagnostics = null)
     {
@@ -65,6 +70,14 @@ public static class StopDecoder
             throw new ArgumentException($"Expected {codes.Bits} pattern frames, got {c.PatternFrames.Count}.", nameof(c));
         int w = c.AllOnStart.Width, h = c.AllOnStart.Height;
         bool Inside(Vector2 p) => p.X >= EdgeMarginPx && p.Y >= EdgeMarginPx && p.X <= w - 1 - EdgeMarginPx && p.Y <= h - 1 - EdgeMarginPx;
+
+        for (var frame = 0; frame <= c.PatternFrames.Count; frame++)
+        {
+            var image = frame < c.PatternFrames.Count ? c.PatternFrames[frame] : c.AllOnEnd;
+            if (image.Width == c.AllOff.Width && image.Height == c.AllOff.Height) continue;
+            d.UnalignedFrame = frame;
+            return new StopObservations(w, h, new Dictionary<int, Observation>(), float.PositiveInfinity);
+        }
 
         var options = new BlobOptions();
         var reference = BlobDetector.Detect(c.AllOnStart, c.AllOff, options);

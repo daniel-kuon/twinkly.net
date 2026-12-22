@@ -89,4 +89,12 @@ public class BakeIsolationTests
             Baker.Render(new ShowRenderer(new Show(), LedGeometry.From(inst)), Kit.Timeline(), 0, 1, 2, inst, 3382));
         Assert.Contains("40", ex.Message);
     }
+
+    [Theory, InlineData(0, 0, 10), InlineData(double.NaN, 0, 10), InlineData(30, 5, 5), InlineData(30, 6, 5)]
+    public void Baker_refuses_a_bake_of_no_frames(double fps, double from, double to)
+    {
+        var inst = Tree();
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Baker.Render(new ShowRenderer(new Show(), LedGeometry.From(inst)), Kit.Timeline(), from, to, fps, inst, 3382));
+    }
 }

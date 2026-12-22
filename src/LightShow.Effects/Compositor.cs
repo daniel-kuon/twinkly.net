@@ -1,3 +1,4 @@
+using System.Buffers;
 using LightShow.Core;
 
 namespace LightShow.Effects;
@@ -23,14 +24,27 @@ public static class Compositor
     {
         CheckLength(c, output.Length);
         // Blended like Compose, with the light kept apart from how much of the LED is covered.
-        var light = new Rgb[output.Length];
-        var cover = new float[output.Length];
-        Blend(active, c, light, cover);
-        for (int i = 0; i < output.Length; i++)
+        // Rented, not allocated: this runs for every step of every group and designed effect.
+        var lightArray = ArrayPool<Rgb>.Shared.Rent(output.Length);
+        var coverArray = ArrayPool<float>.Shared.Rent(output.Length);
+        try
         {
-            float a = cover[i];
-            var color = a > 0f ? (light[i] * (1f / a)).Clamp01() : Rgb.Black;
-            output[i] = new Rgba(color.R, color.G, color.B, a);
+            Span<Rgb> light = lightArray.AsSpan(0, output.Length);
+            Span<float> cover = coverArray.AsSpan(0, output.Length);
+            light.Clear();
+            cover.Clear();
+            Blend(active, c, light, cover);
+            for (int i = 0; i < output.Length; i++)
+            {
+                float a = cover[i];
+                var color = a > 0f ? (light[i] * (1f / a)).Clamp01() : Rgb.Black;
+                output[i] = new Rgba(color.R, color.G, color.B, a);
+            }
+        }
+        finally
+        {
+            ArrayPool<Rgb>.Shared.Return(lightArray);
+            ArrayPool<float>.Shared.Return(coverArray);
         }
     }
 
@@ -45,10 +59,25 @@ public static class Compositor
     private static void Blend(IEnumerable<(Layer layer, double localTime)> active, EffectContext c, Span<Rgb> light, Span<float> cover)
     {
         var g = c.Geometry;
-        var rendered = new Rgba[g.Count];
+        // Rented: at 16 bytes per LED a new array per call lands on the large object heap just above 5000 LEDs.
+        var array = ArrayPool<Rgba>.Shared.Rent(g.Count);
+        try
+        {
+            Blend(active, c, light, cover, array.AsSpan(0, g.Count));
+        }
+        finally
+        {
+            ArrayPool<Rgba>.Shared.Return(array);
+        }
+    }
+
+    private static void Blend(IEnumerable<(Layer layer, double localTime)> active, EffectContext c, Span<Rgb> light, Span<float> cover,
+        Span<Rgba> rendered)
+    {
+        var g = c.Geometry;
         foreach (var (layer, localTime) in active.Where(a => a.layer.Enabled).OrderBy(a => a.layer.Priority))
         {
-            Array.Clear(rendered);
+            rendered.Clear();
             layer.Content.Render(c, localTime, light, rendered);
             for (int i = 0; i < rendered.Length; i++)
             {

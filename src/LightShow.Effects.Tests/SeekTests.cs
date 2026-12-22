@@ -198,4 +198,28 @@ public class SeekTests
             }
         }
     }
+
+    [Theory, InlineData("decay = 1"), InlineData("decay = formula 0.5 + 0*t")]
+    public void Seeking_deep_into_a_clip_that_never_forgets_is_bounded(string decay)
+    {
+        var inst = new Installation();
+        for (int i = 0; i < 1000; i++)
+            inst.Leds.Add(new Led { Ref = new LedRef("a", i), Position = new Vector3(i % 10 * 0.1f, i / 10 * 0.02f, 0) });
+        var g = LedGeometry.From(inst);
+        var trail = new Trail();
+        trail.Params["decay"] = decay == "decay = 1" ? new ConstantParam(1f) : new ExpressionParam("0.5 + 0*t");
+        Assert.Equal(double.PositiveInfinity, trail.GetMemorySeconds());
+        var tl = Kit.Timeline(
+            Kit.Track(1, Kit.Clip(Kit.Solid(Kit.Red), duration: 3600)),
+            Kit.Track(2, Kit.Clip(trail, duration: 3600)));
+        var r = new ShowRenderer(new Show(), g);
+        r.At(tl, 0, g);
+
+        var watch = Stopwatch.StartNew();
+        var frame = r.At(tl, 3000, g);
+        watch.Stop();
+
+        Assert.All(frame, c => Assert.Equal(1f, c.R, 1e-3f));
+        Assert.True(watch.ElapsedMilliseconds < 500, $"Seek took {watch.ElapsedMilliseconds} ms.");
+    }
 }

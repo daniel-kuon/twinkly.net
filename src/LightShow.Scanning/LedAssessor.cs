@@ -9,7 +9,8 @@ public static class LedAssessor
 {
     public const int MinObservations = 2;
     public const double MaxResidualPx = 2, MinTriangulationAngleDeg = 5;
-    /// <summary>An LED farther than this many median neighbor spacings from both chain neighbors is an outlier.</summary>
+    /// <summary>An LED farther than this many median neighbor spacings from both chain neighbors is an outlier; the first
+    /// and the last LED of a device when that far from both of the two LEDs next to it.</summary>
     public const double OutlierSpacingFactor = 3;
 
     /// <summary>
@@ -20,7 +21,9 @@ public static class LedAssessor
     /// <item><b>Measured</b>: observations ≥ 2, residual ≤ 2 px and triangulation angle ≥ 5°.</item>
     /// <item><b>Uncertain</b>: has an estimate that fails one of those limits, or is a chain outlier: farther
     /// than 3 × the device's median neighbor spacing (× the index gap, where LEDs in between have no estimate)
-    /// from the nearest estimated LED on <i>both</i> sides. LEDs with an estimate on one side only are not tested.</item>
+    /// from the nearest estimated LED on <i>both</i> sides. The first and the last estimated LED of a device have
+    /// one side only: they are outliers when that far from both the next estimated LED and the one after it, so a
+    /// wrong second LED does not flag a good first one. A device with fewer than 3 estimates is not tested.</item>
     /// <item><b>Interpolated</b>: no estimate. Linear by local index between the nearest Measured LEDs before
     /// and after it on the device; a copy of the nearest one when there is none on one side; the centroid of
     /// the device's Uncertain estimates when it has no Measured LED; the centroid of all Measured LEDs when
@@ -57,14 +60,19 @@ public static class LedAssessor
         foreach (var device in devices)
         {
             var estimated = device.Where(l => l.Status != LedStatus.Interpolated).ToArray();
-            int Gap(int k) => estimated[k + 1].Ref.LocalIndex - estimated[k].Ref.LocalIndex;
-            float Dist(int k) => Vector3.Distance(estimated[k].Position, estimated[k + 1].Position);
+            int Gap(int a, int b) => Math.Abs(estimated[b].Ref.LocalIndex - estimated[a].Ref.LocalIndex);
+            float Dist(int a, int b) => Vector3.Distance(estimated[a].Position, estimated[b].Position);
 
-            var spacings = Enumerable.Range(0, Math.Max(0, estimated.Length - 1)).Where(k => Gap(k) == 1).Select(Dist).Order().ToArray();
+            var spacings = Enumerable.Range(0, Math.Max(0, estimated.Length - 1)).Where(k => Gap(k, k + 1) == 1).Select(k => Dist(k, k + 1)).Order().ToArray();
             if (spacings.Length == 0 || !(spacings[spacings.Length / 2] > 0)) continue;
             var limit = OutlierSpacingFactor * spacings[spacings.Length / 2];
-            for (var k = 1; k < estimated.Length - 1; k++)
-                if (Dist(k - 1) > limit * Gap(k - 1) && Dist(k) > limit * Gap(k))
+            bool Far(int k, int from) => Dist(k, from) > limit * Gap(k, from);
+            int last = estimated.Length - 1;
+            if (last < 2) continue;
+            for (var k = 0; k <= last; k++)
+                if (k == 0 ? Far(0, 1) && Far(0, 2)
+                    : k == last ? Far(last, last - 1) && Far(last, last - 2)
+                    : Far(k, k - 1) && Far(k, k + 1))
                     estimated[k].Status = LedStatus.Uncertain;
         }
 

@@ -14,6 +14,8 @@ public static class Baker
     /// <returns>Per device id: the frames, each with one color per pixel in local index order. Every device gets the same number of frames.</returns>
     /// <exception cref="InvalidOperationException">The stretch needs more than <paramref name="maxFramesSmallestDevice"/> frames,
     /// or the show or the timeline contains an effect type that was never registered with <see cref="EffectJson"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fps"/> is not a number above 0, or <paramref name="to"/>
+    /// is not after <paramref name="from"/>: there would be no frame to render.</exception>
     /// <exception cref="ArgumentException">An LED of <paramref name="inst"/> belongs to no device in <see cref="Installation.Devices"/>,
     /// or lies beyond that device's pixel count.</exception>
     public static IReadOnlyDictionary<string, IReadOnlyList<Rgb[]>> Render(
@@ -33,6 +35,12 @@ public static class Baker
                 throw new ArgumentException(
                     $"An LED is number {led.Ref.LocalIndex} of device '{led.Ref.DeviceId}', which has only {pixelCount} pixels.", nameof(inst));
         }
+
+        // No frames would be an empty movie, which still takes one of the places in a device's movie list.
+        if (!(double.IsFinite(fps) && fps > 0))
+            throw new ArgumentOutOfRangeException(nameof(fps), fps, "The frame rate must be a number above 0.");
+        if (!(to > from))
+            throw new ArgumentOutOfRangeException(nameof(to), to, $"The stretch must end after it starts ({from:0.##} s).");
 
         int count = Math.Max(0, (int)Math.Ceiling((to - from) * fps - 1e-6));
         if (count > maxFramesSmallestDevice)

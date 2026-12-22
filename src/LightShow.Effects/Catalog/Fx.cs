@@ -17,12 +17,16 @@ public abstract class CatalogEffect : Effect
     protected Vector3 CenterNow(EffectContext c, double localTime) => new(P("x", c, localTime), P("y", c, localTime), P("z", c, localTime));
 
     private const double Step = 1.0 / 60.0;
+    private const int WindowSteps = 600; // 10 s
     private readonly Dictionary<string, (int Steps, double Sum)> _phases = [];
 
     /// <summary>Distance travelled so far at the speed given by parameter <paramref name="name"/>: its integral from 0 to
     /// <paramref name="localTime"/>. A changing speed therefore speeds the motion up or slows it down instead of making it jump.
-    /// A constant speed gives exactly speed × time. Anything else is summed on a fixed 1/60 s grid starting at 0, so the result
-    /// depends only on <paramref name="localTime"/>, not on which frames were rendered before; progress is remembered between calls.</summary>
+    /// A constant speed gives exactly speed × time. Anything else is summed on a fixed 1/60 s grid starting at 0, and progress
+    /// is remembered between calls. Up to 10 s the result depends only on <paramref name="localTime"/>, not on which frames were
+    /// rendered before. Starting later than that with nothing remembered (after a reset, a seek back, or in a fresh copy),
+    /// only the last 10 s are summed and the time before counts at their average speed: exact for a formula that gives a
+    /// constant, approximate for a speed that moves. So the cost never grows with the time played.</summary>
     protected float Phase(string name, EffectContext c, double localTime)
     {
         if (!Params.TryGetValue(name, out var speed)) return 0f;
@@ -41,6 +45,12 @@ public abstract class CatalogEffect : Effect
         int target = (int)Math.Min(localTime / Step, int.MaxValue);
         var (steps, sum) = _phases.GetValueOrDefault(name);
         if (steps > target) (steps, sum) = (0, 0.0); // went back in time
+        if (steps == 0 && target > WindowSteps)
+        {
+            double window = 0;
+            for (int s = target - WindowSteps; s < target; s++) window += SpeedAt((s + 0.5) * Step) * Step;
+            (steps, sum) = (target, window * target / WindowSteps);
+        }
         for (; steps < target; steps++) sum += SpeedAt((steps + 0.5) * Step) * Step;
         _phases[name] = (steps, sum);
         double rest = localTime - target * Step;

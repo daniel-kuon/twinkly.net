@@ -47,6 +47,9 @@ public static class FrameAligner
     private const double MinInlierFraction = 0.7;
     // A sample that reaches the inlier target is not trusted on its own: a few more samples get the chance to beat it.
     private const int Trials = 40, TrialsAfterSuccess = 4, Seed = 12345;
+    // How far a point can have moved between two frames of one stop. Trying every reference point as its partner
+    // took seconds per frame at 5000 LEDs. Widen for footage that moves more.
+    private const float MinPartnerPx = 50, PartnerDiagonalFraction = 0.15f;
 
     /// <summary>
     /// The similarity that maps <paramref name="moving"/> points onto <paramref name="reference"/> points,
@@ -57,7 +60,8 @@ public static class FrameAligner
     /// <para>
     /// RANSAC on 2-point samples: a random moving pair is tried against every reference pair it could
     /// correspond to, hypotheses are scored by nearest-neighbour inliers, and the winner is refit by least
-    /// squares over its inliers.
+    /// squares over its inliers. A point is only tried against reference points within 50 px or 15 % of the
+    /// diagonal of the reference points' bounding box (the larger of the two): hand shake moves nothing further.
     /// </para>
     /// </summary>
     public static Similarity2D? Align(IReadOnlyList<Vector2> reference, IReadOnlyList<Vector2> moving, float inlierPx = 3)
@@ -69,7 +73,11 @@ public static class FrameAligner
         var rng = new Random(Seed);
         var order = Enumerable.Range(0, moving.Count).ToArray();
         rng.Shuffle(order);
-        var near = new List<int>();
+        var shuffled = Array.ConvertAll(order, i => moving[i]); // the points in the order they are counted in
+        List<int> near = [], partners = [];
+        Vector2 min = reference[0], max = min;
+        foreach (var p in reference) (min, max) = (Vector2.Min(min, p), Vector2.Max(max, p));
+        var reach = Math.Max(MinPartnerPx, PartnerDiagonalFraction * Vector2.Distance(min, max));
 
         Fit? best = null;
         var bestCount = 0;
@@ -89,15 +97,17 @@ public static class FrameAligner
             var length = Vector2.Distance(a, b);
             if (length < 1e-3f) continue;
 
-            foreach (var a2 in reference)
+            grid.Within(a, reach, partners);
+            foreach (var partner in partners)
             {
+                var a2 = reference[partner];
                 grid.Within(a2 + (b - a), 0.4f * length, near); // covers the scale / rotation limits
                 foreach (var j in near)
                 {
-                    var fit = Fit.FromPairs([(a, a2), (b, reference[j])]);
+                    var fit = Fit.FromTwo(a, a2, b, reference[j]);
                     if (!fit.WithinLimits) continue;
                     // On a tie the smaller motion wins: a regular LED layout also fits shifted by one pitch.
-                    var count = Count(fit, moving, order, grid, inlierPx, bestCount);
+                    var count = Count(fit, shuffled, grid, inlierPx, bestCount);
                     var motion = Vector2.DistanceSquared(a, a2);
                     if (count > bestCount || (count == bestCount && motion < bestMotion)) (best, bestCount, bestMotion) = (fit, count, motion);
                 }
@@ -119,13 +129,13 @@ public static class FrameAligner
     }
 
     /// <summary>Inliers of <paramref name="fit"/>, or fewer than <paramref name="toBeat"/> as soon as it cannot reach that.</summary>
-    private static int Count(Fit fit, IReadOnlyList<Vector2> moving, int[] order, PointGrid grid, float inlierPx, int toBeat)
+    private static int Count(Fit fit, Vector2[] shuffled, PointGrid grid, float inlierPx, int toBeat)
     {
         var count = 0;
-        for (var k = 0; k < order.Length; k++)
+        for (var k = 0; k < shuffled.Length; k++)
         {
-            if (grid.Nearest(fit.Apply(moving[order[k]]), inlierPx) >= 0) count++;
-            if (count + order.Length - k - 1 < toBeat) return count;
+            if (grid.Nearest(fit.Apply(shuffled[k]), inlierPx) >= 0) count++;
+            if (count + shuffled.Length - k - 1 < toBeat) return count;
             // A correct sample puts nearly every point on a reference point; chance hits are a few percent.
             if (k == 11 && count < 6) return count;
         }
@@ -142,6 +152,15 @@ public static class FrameAligner
 
         public Similarity2D ToSimilarity() =>
             new((float)Math.Sqrt(A * A + B * B), (float)Math.Atan2(B, A), new Vector2((float)Tx, (float)Ty));
+
+        /// <summary>The similarity taking <paramref name="a"/> onto <paramref name="a2"/> and <paramref name="b"/> onto
+        /// <paramref name="b2"/>; a and b must differ. What <see cref="FromPairs"/> gives for the two pairs, without a list.</summary>
+        public static Fit FromTwo(Vector2 a, Vector2 a2, Vector2 b, Vector2 b2)
+        {
+            double x = b.X - a.X, y = b.Y - a.Y, u = b2.X - a2.X, v = b2.Y - a2.Y, norm = x * x + y * y;
+            double p = (x * u + y * v) / norm, q = (x * v - y * u) / norm;
+            return new Fit(p, q, a2.X - (p * a.X - q * a.Y), a2.Y - (q * a.X + p * a.Y));
+        }
 
         /// <summary>Least-squares similarity taking each From onto its To.</summary>
         public static Fit FromPairs(IReadOnlyList<(Vector2 From, Vector2 To)> pairs)
@@ -168,38 +187,54 @@ public static class FrameAligner
     }
 }
 
-/// <summary>Uniform grid over a point set for radius queries.</summary>
+/// <summary>Uniform grid over a point set for radius queries: the points of cell c are <c>_items[_start[c].._start[c + 1]]</c>.
+/// Flat arrays, because alignment asks millions of times.</summary>
 internal sealed class PointGrid
 {
     private const float Cell = 16;
-    private readonly IReadOnlyList<Vector2> _points;
-    private readonly Dictionary<(int, int), List<int>> _cells = [];
+    private const int MaxCellsPerAxis = 1024; // points further out share the cells at the edge
+    private readonly Vector2[] _points;
+    private readonly float _x0, _y0; // cell coordinates of the first column and row
+    private readonly int _nx = 1, _ny = 1;
+    private readonly int[] _start, _items;
 
     public PointGrid(IReadOnlyList<Vector2> points)
     {
-        _points = points;
-        for (var i = 0; i < points.Count; i++)
+        _points = [.. points];
+        if (_points.Length > 0)
         {
-            var key = Key(points[i]);
-            if (!_cells.TryGetValue(key, out var list)) _cells[key] = list = [];
-            list.Add(i);
+            Vector2 min = _points[0], max = min;
+            foreach (var p in _points) (min, max) = (Vector2.Min(min, p), Vector2.Max(max, p));
+            (_x0, _y0) = (MathF.Floor(min.X / Cell), MathF.Floor(min.Y / Cell));
+            _nx = (int)Math.Clamp(MathF.Floor(max.X / Cell) - _x0 + 1, 1, MaxCellsPerAxis);
+            _ny = (int)Math.Clamp(MathF.Floor(max.Y / Cell) - _y0 + 1, 1, MaxCellsPerAxis);
         }
+        _start = new int[_nx * _ny + 1];
+        _items = new int[_points.Length];
+        var cellOf = new int[_points.Length];
+        for (var i = 0; i < _points.Length; i++)
+        {
+            cellOf[i] = Row(_points[i].Y) * _nx + Column(_points[i].X);
+            _start[cellOf[i] + 1]++;
+        }
+        for (var c = 0; c < _start.Length - 1; c++) _start[c + 1] += _start[c];
+        var next = _start[..^1];
+        for (var i = 0; i < _points.Length; i++) _items[next[cellOf[i]]++] = i;
     }
 
-    private static (int, int) Key(Vector2 p) => ((int)MathF.Floor(p.X / Cell), (int)MathF.Floor(p.Y / Cell));
+    // Clamped, so a point within reach of p always lies in a cell between those of p - radius and p + radius.
+    private int Column(float x) => (int)Math.Clamp(MathF.Floor(x / Cell) - _x0, 0, _nx - 1);
+    private int Row(float y) => (int)Math.Clamp(MathF.Floor(y / Cell) - _y0, 0, _ny - 1);
 
     /// <summary>Fills <paramref name="result"/> with the indices of all points within <paramref name="radius"/> of <paramref name="p"/>.</summary>
     public void Within(Vector2 p, float radius, List<int> result)
     {
         result.Clear();
-        var (x0, y0) = Key(p - new Vector2(radius));
-        var (x1, y1) = Key(p + new Vector2(radius));
-        for (var y = y0; y <= y1; y++)
-            for (var x = x0; x <= x1; x++)
-                if (_cells.TryGetValue((x, y), out var list))
-                    foreach (var i in list)
-                        if (Vector2.DistanceSquared(_points[i], p) <= radius * radius)
-                            result.Add(i);
+        int x0 = Column(p.X - radius), x1 = Column(p.X + radius), y1 = Row(p.Y + radius);
+        for (var y = Row(p.Y - radius); y <= y1; y++)
+            for (int k = _start[y * _nx + x0], end = _start[y * _nx + x1 + 1]; k < end; k++)
+                if (Vector2.DistanceSquared(_points[_items[k]], p) <= radius * radius)
+                    result.Add(_items[k]);
     }
 
     /// <summary>Index of the point nearest to <paramref name="p"/> within <paramref name="radius"/>, or -1.</summary>
@@ -207,14 +242,11 @@ internal sealed class PointGrid
     {
         var best = -1;
         var bestD2 = radius * radius;
-        var (x0, y0) = Key(p - new Vector2(radius));
-        var (x1, y1) = Key(p + new Vector2(radius));
-        for (var y = y0; y <= y1; y++)
-            for (var x = x0; x <= x1; x++)
-                if (_cells.TryGetValue((x, y), out var list))
-                    foreach (var i in list)
-                        if (Vector2.DistanceSquared(_points[i], p) is var d2 && d2 <= bestD2)
-                            (best, bestD2) = (i, d2);
+        int x0 = Column(p.X - radius), x1 = Column(p.X + radius), y1 = Row(p.Y + radius);
+        for (var y = Row(p.Y - radius); y <= y1; y++)
+            for (int k = _start[y * _nx + x0], end = _start[y * _nx + x1 + 1]; k < end; k++)
+                if (Vector2.DistanceSquared(_points[_items[k]], p) is var d2 && d2 <= bestD2)
+                    (best, bestD2) = (_items[k], d2);
         return best;
     }
 }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 
 namespace LightShow.Scanning;
@@ -37,63 +38,95 @@ public static class BlobDetector
         for (var i = 0; i < a.Length; i++)
             if (a[i] - d[i] >= o.MinDelta) hot.Add(i);
 
-        // Uphill neighbour of each hot pixel (itself for a peak). Ties are ordered by index so that an
-        // exactly flat top has one peak.
-        var uphill = new Dictionary<int, int>(hot.Count);
-        foreach (var i in hot)
+        // Two maps over the whole picture, -1 where a pixel is not hot. Arrays, not dictionaries, and every chain is
+        // shortened as it is walked: a frame that is bright all over (a lamp switched on, the exposure jumped) costs
+        // one pass, not one walk across the plateau per pixel. Its blobs are larger than MaxArea and dropped below.
+        int[] peakOf = ArrayPool<int>.Shared.Rent(a.Length), joined = ArrayPool<int>.Shared.Rent(a.Length);
+        try
         {
-            int x = i % w, y = i / w, best = i, bestDelta = a[i] - d[i];
-            for (var ny = Math.Max(0, y - 1); ny <= Math.Min(h - 1, y + 1); ny++)
-                for (var nx = Math.Max(0, x - 1); nx <= Math.Min(w - 1, x + 1); nx++)
-                {
-                    var n = ny * w + nx;
-                    var delta = a[n] - d[n];
-                    if (delta > bestDelta || (delta == bestDelta && n > best)) (best, bestDelta) = (n, delta);
-                }
-            uphill[i] = best;
-        }
-        var basin = new Dictionary<int, int>(hot.Count); // pixel -> its peak pixel
-        foreach (var i in hot)
-        {
-            var peak = i;
-            while (uphill[peak] != peak) peak = uphill[peak];
-            basin[i] = peak;
-        }
+            peakOf.AsSpan(0, a.Length).Fill(-1);
+            joined.AsSpan(0, a.Length).Fill(-1);
 
-        // Union-find over peaks: join basins that touch at a pixel pair nearly as bright as the lower peak.
-        var joined = new Dictionary<int, int>();
-        int Find(int peak)
-        {
-            while (joined.TryGetValue(peak, out var next)) peak = next;
-            return peak;
-        }
-        foreach (var i in hot)
-        {
-            int x = i % w, peak = basin[i];
-            // Right, down-left, down, down-right: every adjacent pair once. Rows past the end are not hot.
-            foreach (var n in (ReadOnlySpan<int>)[x + 1 < w ? i + 1 : -1, x > 0 ? i + w - 1 : -1, i + w, x + 1 < w ? i + w + 1 : -1])
+            // Uphill neighbour of each hot pixel (itself for a peak). Ties are ordered by index so that an
+            // exactly flat top has one peak.
+            foreach (var i in hot)
             {
-                if (!basin.TryGetValue(n, out var other) || other == peak) continue;
-                var saddle = Math.Min(a[i] - d[i], a[n] - d[n]);
-                if (saddle < MergeSaddle * Math.Min(a[peak] - d[peak], a[other] - d[other])) continue;
-                int p = Find(peak), q = Find(other);
-                if (p != q) joined[p] = q;
+                int x = i % w, y = i / w, best = i, bestDelta = a[i] - d[i];
+                for (var ny = Math.Max(0, y - 1); ny <= Math.Min(h - 1, y + 1); ny++)
+                    for (var nx = Math.Max(0, x - 1); nx <= Math.Min(w - 1, x + 1); nx++)
+                    {
+                        var n = ny * w + nx;
+                        var delta = a[n] - d[n];
+                        if (delta > bestDelta || (delta == bestDelta && n > best)) (best, bestDelta) = (n, delta);
+                    }
+                peakOf[i] = best;
             }
-        }
+            // From here on: pixel -> its peak pixel. Everything on the way up gets the peak written back.
+            foreach (var i in hot)
+            {
+                var peak = i;
+                while (peakOf[peak] != peak) peak = peakOf[peak];
+                for (var p = i; p != peak;)
+                {
+                    var next = peakOf[p];
+                    peakOf[p] = peak;
+                    p = next;
+                }
+            }
 
-        var sums = new Dictionary<int, (double W, double X, double Y, int Area, int Peak)>();
-        foreach (var i in hot)
+            // Union-find over peaks: join basins that touch at a pixel pair nearly as bright as the lower peak.
+            // joined[peak] is the peak it was joined to; negative for the one that stands for its blob.
+            int Find(int peak)
+            {
+                while (joined[peak] >= 0)
+                {
+                    var next = joined[peak];
+                    if (joined[next] >= 0) joined[peak] = joined[next];
+                    peak = next;
+                }
+                return peak;
+            }
+            foreach (var i in hot)
+            {
+                int x = i % w, peak = peakOf[i];
+                // Right, down-left, down, down-right: every adjacent pair once.
+                foreach (var n in (ReadOnlySpan<int>)[x + 1 < w ? i + 1 : -1, x > 0 ? i + w - 1 : -1, i + w, x + 1 < w ? i + w + 1 : -1])
+                {
+                    if (n < 0 || n >= a.Length) continue;
+                    var other = peakOf[n];
+                    if (other < 0 || other == peak) continue;
+                    var saddle = Math.Min(a[i] - d[i], a[n] - d[n]);
+                    if (saddle < MergeSaddle * Math.Min(a[peak] - d[peak], a[other] - d[other])) continue;
+                    int p = Find(peak), q = Find(other);
+                    if (p != q) joined[p] = q;
+                }
+            }
+
+            // Blobs in the order their first pixel comes; joined[peak] = -2 - (number of the blob) once it has one.
+            var sums = new List<(double W, double X, double Y, int Area, int Peak)>();
+            foreach (var i in hot)
+            {
+                var delta = a[i] - d[i];
+                var key = Find(peakOf[i]);
+                if (joined[key] == -1)
+                {
+                    joined[key] = -2 - sums.Count;
+                    sums.Add(default);
+                }
+                var s = sums[-2 - joined[key]];
+                sums[-2 - joined[key]] = (s.W + delta, s.X + delta * (double)(i % w), s.Y + delta * (double)(i / w), s.Area + 1, Math.Max(s.Peak, delta));
+            }
+
+            var blobs = new List<Blob>(sums.Count);
+            foreach (var s in sums)
+                if (s.Area >= o.MinArea && s.Area <= o.MaxArea)
+                    blobs.Add(new Blob(new Vector2((float)(s.X / s.W), (float)(s.Y / s.W)), s.Area, s.Peak) { Flux = (float)s.W });
+            return blobs;
+        }
+        finally
         {
-            var delta = a[i] - d[i];
-            var key = Find(basin[i]);
-            var s = sums.GetValueOrDefault(key);
-            sums[key] = (s.W + delta, s.X + delta * (double)(i % w), s.Y + delta * (double)(i / w), s.Area + 1, Math.Max(s.Peak, delta));
+            ArrayPool<int>.Shared.Return(peakOf);
+            ArrayPool<int>.Shared.Return(joined);
         }
-
-        var blobs = new List<Blob>(sums.Count);
-        foreach (var s in sums.Values)
-            if (s.Area >= o.MinArea && s.Area <= o.MaxArea)
-                blobs.Add(new Blob(new Vector2((float)(s.X / s.W), (float)(s.Y / s.W)), s.Area, s.Peak) { Flux = (float)s.W });
-        return blobs;
     }
 }

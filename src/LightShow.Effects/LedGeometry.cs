@@ -182,22 +182,28 @@ public sealed class LedGeometry
         static float Norm(float v, float min, float size) => size > 0f ? (v - min) / size : 0.5f;
     }
 
-    // ponytail: brute-force O(n²) scan with a sort per LED, run once. Fine up to ~2000 LEDs; use a spatial grid beyond that.
+    // ponytail: brute-force O(n²) scan that keeps the 6 nearest so far, run once: about 25 ms at 5000 LEDs.
+    // Search the rings of the grid Nearest uses beyond 20 000.
     private int[][] BuildNeighbors()
     {
+        var position = Position;
         var result = new int[Count][];
-        var distance = new float[Count];
-        var order = new int[Count];
+        int keep = Math.Min(Count - 1, NeighborCount);
+        Span<float> distance = stackalloc float[NeighborCount];
         for (int i = 0; i < Count; i++)
         {
+            var nearest = result[i] = new int[keep];
+            int found = 0;
             for (int j = 0; j < Count; j++)
             {
-                order[j] = j;
-                distance[j] = j == i ? float.NegativeInfinity : Vector3.DistanceSquared(Position[i], Position[j]);
+                if (j == i) continue;
+                float d = Vector3.DistanceSquared(position[i], position[j]);
+                // Ties break by index so the result is deterministic: a later LED never moves ahead of one equally far.
+                if (found == keep && !(d < distance[keep - 1])) continue;
+                int at = found < keep ? found++ : keep - 1;
+                for (; at > 0 && d < distance[at - 1]; at--) (distance[at], nearest[at]) = (distance[at - 1], nearest[at - 1]);
+                (distance[at], nearest[at]) = (d, j);
             }
-            // Ties break by index so the result is deterministic; self sorts first and is skipped.
-            Array.Sort(order, (a, b) => distance[a] != distance[b] ? distance[a].CompareTo(distance[b]) : a.CompareTo(b));
-            result[i] = order[1..Math.Min(Count, NeighborCount + 1)];
         }
         return result;
     }

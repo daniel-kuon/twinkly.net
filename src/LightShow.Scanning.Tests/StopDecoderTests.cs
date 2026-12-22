@@ -318,4 +318,76 @@ public class StopDecoderTests(ITestOutputHelper output)
                 pixels[y * image.Width + x] = image[x - dx, y - dy];
         return new GrayImage(image.Width, image.Height, pixels);
     }
+
+    [Fact]
+    public void Detect_on_an_all_bright_1280x720_frame_is_fast_and_finds_nothing()
+    {
+        // A lamp switched on or the exposure jumped: the whole frame is one flat, bright plateau.
+        var lit = new GrayImage(1280, 720, Enumerable.Repeat((byte)255, 1280 * 720).ToArray());
+        var dark = new GrayImage(1280, 720, new byte[1280 * 720]);
+        BlobDetector.Detect(lit, dark); // JIT
+        var sw = Stopwatch.StartNew();
+        var blobs = BlobDetector.Detect(lit, dark);
+        var ms = sw.ElapsedMilliseconds;
+        output.WriteLine($"all-bright 1280x720: {ms} ms");
+
+        Assert.Empty(blobs);
+        Assert.True(ms < 200, $"{ms} ms");
+    }
+
+    [Fact]
+    public void Detect_keeps_two_touching_leds_apart()
+    {
+        // Two 3x3 spots of 200 side by side with one column of 120 between them: one connected area, two peaks.
+        var lit = Paint(Paint(Paint(new GrayImage(32, 32, new byte[32 * 32]), 9, 9, 3, 200), 12, 9, 3, 120), 13, 9, 3, 200);
+
+        var blobs = BlobDetector.Detect(lit, new GrayImage(32, 32, new byte[32 * 32]));
+
+        Assert.Equal(2, blobs.Count);
+    }
+
+    [Fact]
+    public void Decode_drops_the_view_when_a_frame_has_another_size()
+    {
+        // An Android camera that switches resolution in the middle of a stop.
+        var capture = SyntheticFrames.Render(Tree, Cams[3], Codes, 8, 1, seed: 5);
+        var frames = capture.PatternFrames.ToArray();
+        frames[2] = new GrayImage(640, 360, new byte[640 * 360]);
+        var diagnostics = new DecodeDiagnostics();
+
+        var result = StopDecoder.Decode(capture with { PatternFrames = frames }, Codes, diagnostics);
+
+        Assert.Empty(result.ById);
+        Assert.Equal(2, diagnostics.UnalignedFrame);
+    }
+
+    [Fact]
+    public void Align_5000_points_is_fast_and_junk_is_refused_fast()
+    {
+        var rng = new Random(11);
+        Vector2 Random() => new(rng.NextSingle() * 1280, rng.NextSingle() * 720);
+        var reference = Enumerable.Range(0, 5000).Select(_ => Random()).ToArray();
+        var shift = new Vector2(4, -3); // the motion that takes a moving point onto its reference point
+        var half = reference.Where((_, i) => i % 2 == 0).Select(p => p - shift).ToArray();
+        var junk = half.Take(1250).Concat(Enumerable.Range(0, 3750).Select(_ => Random())).ToArray();
+        FrameAligner.Align(reference, half); // JIT
+
+        var sw = Stopwatch.StartNew();
+        var found = FrameAligner.Align(reference, half);
+        var alignedMs = sw.ElapsedMilliseconds;
+        sw.Restart();
+        var refused = FrameAligner.Align(reference, junk);
+        var junkMs = sw.ElapsedMilliseconds;
+        output.WriteLine($"5000 points: aligned in {alignedMs} ms, junk refused in {junkMs} ms");
+
+        Assert.NotNull(found);
+        foreach (var p in new[] { new Vector2(0, 0), new Vector2(1279, 0), new Vector2(0, 719), new Vector2(1279, 719) })
+            Assert.True(Vector2.Distance(p + shift, found.Value.Apply(p)) < 0.1f);
+        Assert.Null(refused);
+        // The plan asked for under 300 ms each. These tests run as a Debug build beside the rest of the project; there
+        // the medians of three runs were 302 ms and 8004 ms (before the fix: 2191 ms and 45179 ms), and the bounds are
+        // 4 x those. A Release build takes about 40 ms and 650 ms.
+        Assert.True(alignedMs < 1200, $"aligned: {alignedMs} ms");
+        Assert.True(junkMs < 32000, $"junk: {junkMs} ms");
+    }
 }

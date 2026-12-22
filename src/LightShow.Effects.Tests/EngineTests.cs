@@ -244,4 +244,54 @@ public class EngineTests
         Assert.Equal([5, 6], Hit(new ChainRangeMask("high", 1, 2)));
         Assert.Equal([1, 3, 5, 7], Hit(new SliceMask(Axis.X, 0.5f, 0.2f)));
     }
+
+    private static LedGeometry At(IEnumerable<Vector3> positions)
+    {
+        var inst = new Installation();
+        foreach (var p in positions) inst.Leds.Add(new Led { Ref = new LedRef("a", inst.Leds.Count), Position = p });
+        return LedGeometry.From(inst);
+    }
+
+    [Fact]
+    public void Neighbors_match_brute_force_and_5000_build_fast()
+    {
+        // 500 LEDs on a 0.1 m grid: many are equally far, so the order on ties shows.
+        var g = At(from z in Enumerable.Range(0, 5) from y in Enumerable.Range(0, 10) from x in Enumerable.Range(0, 10)
+                   select new Vector3(x * 0.1f, y * 0.1f, z * 0.1f));
+        var distance = new float[g.Count];
+        for (int i = 0; i < g.Count; i++)
+        {
+            // The table as it was built before: every LED sorted by distance, then index; the LED itself first and skipped.
+            var order = Enumerable.Range(0, g.Count).ToArray();
+            for (int j = 0; j < g.Count; j++)
+                distance[j] = j == i ? float.NegativeInfinity : Vector3.DistanceSquared(g.Position[i], g.Position[j]);
+            Array.Sort(order, (a, b) => distance[a] != distance[b] ? distance[a].CompareTo(distance[b]) : a.CompareTo(b));
+            Assert.Equal(order[1..7], g.Neighbors[i]);
+        }
+
+        var random = new Random(5);
+        var big = At(Enumerable.Range(0, 5000).Select(_ => new Vector3(random.NextSingle(), random.NextSingle() * 2, random.NextSingle())));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var table = big.Neighbors;
+        watch.Stop();
+        Assert.Equal(5000, table.Length);
+        Assert.True(watch.ElapsedMilliseconds < 400, $"{watch.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void A_6000_led_scene_allocates_no_per_led_arrays_per_frame()
+    {
+        var g = At(Enumerable.Range(0, 6000).Select(i => new Vector3(i % 20 * 0.05f, i / 20 * 0.01f, 0)));
+        var scene = new Scene { Layers = [Solid(Red, 0), Solid(Green, 1, BlendMode.Add, 0.5f), Solid(Blue, 2, alpha: 0.5f)] };
+        var r = new ShowRenderer(new Show(), g);
+        var output = new Rgb[g.Count];
+        for (int f = 0; f < 10; f++) r.RenderScene(scene, f / 60.0, MusicFrame.Silent, output);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int f = 10; f < 130; f++) r.RenderScene(scene, f / 60.0, MusicFrame.Silent, output);
+        long bytesPerFrame = (GC.GetAllocatedBytesForCurrentThread() - before) / 120;
+
+        AssertRgb(new Rgb(0.5f, 0.25f, 0.5f), output[0]); // red, + half green, then half covered by blue
+        Assert.True(bytesPerFrame < 16_000, $"{bytesPerFrame} B");
+    }
 }

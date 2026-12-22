@@ -92,4 +92,47 @@ public class PhaseTests
             Assert.Equal(Render(Make(), 3.0), last);
         }
     }
+
+    [Fact]
+    public void A_formula_speed_first_rendered_a_day_in_is_fast_and_on_pace()
+    {
+        const double Day = 86400;
+        static PlaneSweep Sweep(ParamValue speed)
+        {
+            var sweep = new PlaneSweep();
+            sweep.Params["speed"] = speed;
+            return sweep;
+        }
+        Rgba[] Render(Effect e, double t)
+        {
+            var c = Context(t);
+            var output = new Rgba[c.Geometry.Count];
+            e.Render(c, t, new Rgb[c.Geometry.Count], output);
+            return output;
+        }
+        Render(Sweep(new ExpressionParam("0.25 + 0*t")), 1); // JIT, also of the formula
+        var a = Sweep(new ExpressionParam("0.25 + 0*t"));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var first = Render(a, Day);
+        watch.Stop();
+        var b = Sweep(new ConstantParam(0.25f));
+
+        // At a whole number of sweeps the band is just outside; 0.4 s later it is on the LEDs.
+        AssertSame(Render(b, Day), first);
+        var lit = Render(b, Day + 0.4);
+        Assert.Contains(lit, c => c.A > 0.1f);
+        AssertSame(lit, Render(a, Day + 0.4));
+        static void AssertSame(Rgba[] expected, Rgba[] actual)
+        {
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.Equal(expected[i].R, actual[i].R, 1e-3f);
+                Assert.Equal(expected[i].G, actual[i].G, 1e-3f);
+                Assert.Equal(expected[i].B, actual[i].B, 1e-3f);
+                Assert.Equal(expected[i].A, actual[i].A, 1e-3f);
+            }
+        }
+        Assert.True(watch.ElapsedMilliseconds < 50, $"{watch.ElapsedMilliseconds} ms");
+    }
 }

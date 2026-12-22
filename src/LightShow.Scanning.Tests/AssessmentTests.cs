@@ -195,4 +195,31 @@ public class AssessmentTests(ITestOutputHelper output)
         var stop = new StopObservations(1280, 720, new Dictionary<int, Observation> { [0] = new(new Vector2(10, 10), 1), [1] = new(new Vector2(900, 30), 1) }, 0);
         Assert.Empty(Verifier.Verify(stop, leds, 1000));
     }
+
+    /// <summary>20 LEDs of one device 5 cm apart on a line, all well measured; <paramref name="moved"/> sits 1 m off the string.</summary>
+    private static List<Led> StringWithOneOff(int moved)
+    {
+        var points = Enumerable.Range(0, 20).ToDictionary(i => i, i => new PointEstimate(new Vector3(i * 0.05f, i == moved ? 1 : 0, 0), 2, 0, 10));
+        return LedAssessor.Assess(Chain(("a", 20)), Result(points));
+    }
+
+    [Fact]
+    public void An_end_led_far_from_its_string_is_uncertain()
+    {
+        var leds = StringWithOneOff(0);
+        Assert.Equal(LedStatus.Uncertain, leds[0].Status);
+        Assert.Equal(LedStatus.Measured, leds[1].Status);
+
+        leds = StringWithOneOff(19);
+        Assert.Equal(LedStatus.Uncertain, leds[19].Status);
+        Assert.Equal(LedStatus.Measured, leds[18].Status);
+    }
+
+    [Fact]
+    public void A_wrong_second_led_leaves_the_first_measured()
+    {
+        var leds = StringWithOneOff(1);
+        Assert.Equal(LedStatus.Uncertain, leds[1].Status);
+        Assert.Equal(LedStatus.Measured, leds[0].Status);
+    }
 }
