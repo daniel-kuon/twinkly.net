@@ -1,3 +1,4 @@
+using LightShow.Core;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -136,10 +137,21 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
     /// <exception cref="InvalidDataException">The file is not a show this release can read.</exception>
     public void Open(string name) => Set(workspace.LoadShow(name), name, name);
 
+    /// <summary>The name as a file gets it: one line of at most 64 characters (what a package takes back), trimmed;
+    /// "Show N" (the first not saved yet) if nothing is left.</summary>
+    private string CleanName()
+    {
+        if (NetText.OneLine(Name, 64).Trim() is { Length: > 0 } name) return name;
+        int n = 1;
+        while (SavedNames().Contains($"Show {n}", StringComparer.OrdinalIgnoreCase)) n++;
+        return $"Show {n}";
+    }
+
     public void Save()
     {
-        workspace.SaveShow(Name.Trim(), Show);
-        _savedAs = Name.Trim();
+        _name = CleanName(); // the name the file gets, which an import takes back: one short line
+        workspace.SaveShow(Name, Show);
+        _savedAs = Name;
         IsDirty = false;
         DropAutosave();
     }
@@ -167,7 +179,7 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
     /// not the one this show was opened from or last saved to.</summary>
     public Task Overwriting(Func<Task> save)
     {
-        string name = Name.Trim();
+        string name = CleanName();
         bool other = !string.Equals(name, _savedAs, StringComparison.OrdinalIgnoreCase) && SavedNames().Contains(name, StringComparer.OrdinalIgnoreCase);
         return other ? Ask($"A show named '{name}' is already saved. Replace it with this one?", save) : save();
     }

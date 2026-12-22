@@ -1,3 +1,4 @@
+using LightShow.Core;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -67,10 +68,17 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
     /// <exception cref="InvalidDataException">It is longer than <paramref name="maxBytes"/>.</exception>
     internal static async Task<string> CopyMusicAsync(Stream from, string folder, string name, long maxBytes = 512L << 20)
     {
+        // The name an import takes back (one short line of at most 128 characters, extension kept).
+        string extension = Path.GetExtension(name);
+        string stem = NetText.OneLine(Path.GetFileNameWithoutExtension(name), 128 - extension.Length).Trim() is { Length: > 0 } clean ? clean : "music";
+        name = stem + extension;
         Directory.CreateDirectory(folder);
         string copy = Path.Combine(folder, name);
         for (int n = 2; File.Exists(copy); n++)
-            copy = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+        {
+            string suffix = $" ({n})";
+            copy = Path.Combine(folder, NetText.OneLine(stem, 128 - extension.Length - suffix.Length) + suffix + extension);
+        }
         string part = copy + ".part";
         try
         {

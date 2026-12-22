@@ -31,7 +31,7 @@ public sealed class DeviceGroupViewModel(InstallationItemViewModel owner, string
         get => name;
         set
         {
-            string n = (value ?? "").Trim();
+            string n = NetText.OneLine(value, 64).Trim(); // one short line: what a package takes back
             if (n != name && owner.RenameGroup(name, n))
             {
                 name = n;

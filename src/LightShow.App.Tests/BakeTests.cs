@@ -1012,4 +1012,51 @@ public sealed class BakeTests : IDisposable
         Assert.Equal(2, other.ShowNames().Count);
         Assert.All(other.ShowNames(), n => Assert.InRange(n.Length, 1, 64));
     }
+
+    /// <summary>Whatever the app lets a user name, its own package takes back.</summary>
+    [Fact]
+    public void A_show_saved_under_a_long_name_with_a_line_break_exports_and_imports()
+    {
+        var doc = new ShowDocument(_ws, TimeProvider.System, a => a()) { Name = "  " + new string('s', 50) + "\n" + new string('t', 50) + "  " };
+        doc.Save();
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+
+        ProjectPackage.Import(other, Export());
+
+        Assert.Equal([doc.Name], other.ShowNames());
+        Assert.InRange(doc.Name.Length, 60, 64);
+        Assert.DoesNotContain('\n', doc.Name);
+        Assert.Equal([doc.Name], _ws.ShowNames());
+    }
+
+    [Fact]
+    public void A_group_renamed_to_a_long_name_survives_export_and_import()
+    {
+        var inst = Installation("a");
+        inst.DeviceGroups["g"] = ["a"];
+        _ws.SaveInstallation("x", inst);
+        var item = new InstallationItemViewModel(_ws, "x", _ws.LoadInstallation("x"), _ws.LoadRegistry());
+
+        item.Groups.Single().Name = new string('g', 50) + "\n" + new string('h', 50);
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        ProjectPackage.Import(other, Export());
+
+        string group = Assert.Single(other.LoadInstallation("x").DeviceGroups.Keys);
+        Assert.Equal(64, group.Length);
+        Assert.DoesNotContain('\n', group);
+    }
+
+    [Fact]
+    public async Task A_copied_music_file_with_a_long_name_with_soft_hyphens_survives_export_and_import()
+    {
+        string path = await StorageFilePicker.CopyMusicAsync(new MemoryStream([1, 2, 3]), _ws.MusicFolder, "a\u00AD" + new string('m', 200) + ".mp3");
+        string second = await StorageFilePicker.CopyMusicAsync(new MemoryStream([1, 2, 3]), _ws.MusicFolder, "a\u00AD" + new string('m', 200) + ".mp3");
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+
+        ProjectPackage.Import(other, Export(music: true));
+
+        Assert.All((string[])[path, second], p => Assert.InRange(Path.GetFileName(p).Length, 1, 128));
+        Assert.Equal(2, Directory.GetFiles(other.MusicFolder, "*.mp3").Length);
+        Assert.True(File.Exists(Path.Combine(other.MusicFolder, Path.GetFileName(path))));
+    }
 }

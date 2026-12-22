@@ -368,8 +368,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
         try
         {
             _document.Save();
-            if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
-            Said($"Saved '{ShowName.Trim()}'.");
+            ShowName = _document.Name; // as saved
+            if (!ShowNames.Contains(ShowName)) ShowNames.Add(ShowName);
+            Said($"Saved '{ShowName}'.");
         }
         catch (Exception e) { Said(null, e.Message); }
         return Task.CompletedTask;
