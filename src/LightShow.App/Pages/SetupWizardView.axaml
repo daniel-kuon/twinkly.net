@@ -91,18 +91,18 @@
                    IsVisible="{Binding IsNew}" />
           <StackPanel Orientation="Horizontal">
             <RadioButton GroupName="SetupTarget" Content="Add to an installation" IsChecked="{Binding !IsNew, Mode=OneWay}" />
-            <c:Help Text="The lights are added **at its end**. An installation that is scanned must then be scanned again; the LEDs it has keep their place until then." />
+            <c:Help Text="The lights are added **at its end**. An installation that is scanned must then be scanned again; the LEDs it has keep their place until then.&#10;Its **shape** stays as it is." />
           </StackPanel>
           <ComboBox ItemsSource="{Binding Existing}" SelectedItem="{Binding ExistingChoice}" PlaceholderText="Installation" Width="320"
                     Margin="28,0,0,0" IsVisible="{Binding !IsNew}" />
           <TextBlock Classes="h" Text="Shape" />
-          <ComboBox SelectedIndex="{Binding ModeIndex}" Width="320">
+          <ComboBox SelectedIndex="{Binding ModeIndex}" Width="320" IsEnabled="{Binding CanPickShape}">
             <ComboBoxItem Content="Tree (3D, walk around it)" />
             <ComboBoxItem Content="Wall (2D, one picture)" />
           </ComboBox>
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="{Binding SizeLabel}" VerticalAlignment="Center" Width="100" />
-            <TextBox Name="SizeBox" Classes="num" Width="80"
+            <TextBox Name="SizeBox" Classes="num" Width="80" IsEnabled="{Binding CanPickShape}"
                      Text="{Binding Size, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Text="m" />
             <c:Help Text="Height of the lit part of the tree, or width of the lit area. The scan is scaled to it." />

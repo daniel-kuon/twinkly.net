@@ -228,6 +228,7 @@ public sealed class SetupWizardTests : IDisposable
     public async Task Adding_to_a_scanned_installation_warns_and_needs_a_rescan()
     {
         var before = Scanned("A", 8);
+        before.Height = 3.5f;
         _ws.SaveInstallation("a", before);
         OnNetwork(_bb, "10.0.0.2");
         var w = await Shown();
@@ -238,29 +239,132 @@ public sealed class SetupWizardTests : IDisposable
         await w.NextCommand.ExecuteAsync(null);
         Assert.Equal("Pick an installation.", w.Warning);
         Assert.Equal(SetupStep.Installation, w.Step);
+        (w.IsNew, w.Mode, w.WallWidth) = (true, ScanMode.Wall2D, 7); // what a new one would be
+        w.IsNew = false;
 
         w.ExistingChoice = w.Existing.Single(c => c.Id == "a");
         Assert.Equal("'A' is scanned: adding lights means scanning all of it again.", w.Warning);
         w.IsNew = true;
         Assert.Null(w.Warning); // a new one is not that installation
+        Assert.Equal((ScanMode.Wall2D, 7.0, true), (w.Mode, w.Size, w.CanPickShape)); // and its shape is back
         w.IsNew = false;
-        w.Mode = ScanMode.Wall2D;
+        Assert.Equal((ScanMode.Tree3D, 3.5, false), (w.Mode, w.Size, w.CanPickShape)); // the installation's own shape, to look at
 
         await Next(w, SetupStep.Speed);
         Assert.Equal(["a"], _ws.InstallationIds());
         Assert.Equal(("a", "a"), (w.InstallationId, _settings.LastInstallationId));
         var file = _ws.LoadInstallation("a");
         Assert.True(file.NeedsRescan);
-        Assert.Equal(ScanMode.Tree3D, file.Mode); // a scanned one keeps its mode until the new scan is saved
+        Assert.Equal((ScanMode.Tree3D, 3.5f), (file.Mode, file.Height)); // its shape is never the wizard's
         Assert.Equal(["dev", "bb"], file.Devices.Select(d => d.Id));
         Assert.Equal(before.Leds.Select(l => (l.Ref, l.Position, l.Status)), file.Leds.Take(8).Select(l => (l.Ref, l.Position, l.Status)));
         Assert.Equal(Enumerable.Range(0, 6).Select(i => new LedRef("bb", i)), file.Leds.Skip(8).Select(l => l.Ref));
         Assert.All(file.Leds.Skip(8), l => Assert.Equal((LedStatus.Uncertain, 0f), (l.Status, l.Confidence)));
 
+        // The Scan step has what the installation was scanned with, and nothing to ask.
+        await Next(w, SetupStep.Scan);
+        Assert.Equal(("a", ScanMode.Tree3D, 3.5), (w.ScanPage.Scan.Selected?.Id, w.ScanPage.Scan.Mode, w.ScanPage.Scan.TreeHeight));
+        Assert.Null(w.ScanPage.Scan.ConfirmText);
+
         // Nothing was created by this run: Cancel does not ask, and the installation stays as it is.
         await w.CancelCommand.ExecuteAsync(null);
         Assert.Null(w.ConfirmText);
         Assert.Equal(["a"], _ws.InstallationIds());
+    }
+
+    [AvaloniaFact]
+    public async Task Adding_to_an_unscanned_wall_keeps_it_a_wall_of_its_width()
+    {
+        OneOldTwoNew();
+        var x = _ws.LoadInstallation("x");
+        x.Mode = ScanMode.Wall2D;
+        _ws.SaveInstallation("x", x);
+        _ws.SaveStops("x", new SavedStops([], [], []) { Mode = ScanMode.Wall2D, Size = 3f });
+        var w = await Shown();
+        (w.ScanPage.Scan.Mode, w.ScanPage.Scan.WallWidth) = (ScanMode.Wall2D, 3); // as the Scan screen left it
+        await Next(w, SetupStep.Installation);
+        Assert.Equal((ScanMode.Tree3D, 2.0), (w.Mode, w.Size));
+
+        (w.IsNew, w.ExistingChoice) = (false, w.Existing.Single(c => c.Id == "x"));
+        Assert.Equal((ScanMode.Wall2D, 3.0, false), (w.Mode, w.Size, w.CanPickShape));
+        await Next(w, SetupStep.Speed);
+        Assert.Equal(ScanMode.Wall2D, _ws.LoadInstallation("x").Mode);
+        Assert.Equal(["aa", "bb", "cc"], _ws.LoadInstallation("x").Devices.Select(d => d.Id));
+
+        await Next(w, SetupStep.Scan);
+        Assert.Equal(("x", ScanMode.Wall2D, 3.0), (w.ScanPage.Scan.Selected?.Id, w.ScanPage.Scan.Mode, w.ScanPage.Scan.WallWidth));
+        Assert.Null(w.ScanPage.Scan.ConfirmText);
+    }
+
+    [AvaloniaFact]
+    public async Task Coming_back_to_the_page_while_next_is_at_work_enters_the_step_once_next_is_done()
+    {
+        var flaky = new FlakyDevice(_bb);
+        OnNetwork(flaky, "10.0.0.2");
+        var w = await Shown();
+        var row = Row(w, "bb");
+
+        // The device does not answer at once: Next is still asking it (nothing is switching any more).
+        flaky.FailConnects = 1;
+        var next = w.NextCommand.ExecuteAsync(null);
+        Assert.False(next.IsCompleted);
+        Assert.True(w.IsSwitching);
+        await w.LeaveAsync();
+        w.Entered();
+        Assert.Same(row, Row(w, "bb")); // not entered under Next
+        await Until(() => next.IsCompleted, "Next to end");
+        Assert.Equal(SetupStep.Installation, w.Step);
+        Assert.Equal("bb", w.Name); // the step it ended on is entered
+
+        // And one that ends where it was: the step is entered then.
+        await w.BackCommand.ExecuteAsync(null);
+        row = Row(w, "bb");
+        flaky.FailConnects = int.MaxValue;
+        next = w.NextCommand.ExecuteAsync(null);
+        Assert.False(next.IsCompleted);
+        await w.LeaveAsync();
+        w.Entered();
+        Assert.Same(row, Row(w, "bb"));
+        await Until(() => next.IsCompleted, "Next to end");
+        Assert.Equal(SetupStep.Lights, w.Step);
+        Assert.Equal("'bb' did not answer. Is it on and on this Wi-Fi?", w.Warning);
+        Assert.NotSame(row, Row(w, "bb"));
+        Assert.Equal(w.Devices.Items, w.Lights.Select(l => l.Item));
+        Assert.True(w.CanGo);
+    }
+
+    [AvaloniaFact]
+    public async Task Coming_back_while_cancel_asks_does_not_enter_the_step_again()
+    {
+        OnNetwork(_bb, "10.0.0.2");
+        var w = await Shown();
+        await Next(w, SetupStep.Installation);
+        await Next(w, SetupStep.Speed);
+        await w.Ticked.Single().TestCommand.ExecuteAsync(null);
+        await w.Devices.Test!.StartCommand.ExecuteAsync(null);
+        await Until(() => _bb.SentFrames.Count > 0, "the first frame");
+
+        await w.CancelCommand.ExecuteAsync(null);
+        Assert.NotNull(w.ConfirmText);
+        Assert.True(_bb.IsOff);
+        int sent = _bb.SentFrames.Count;
+        var row = Row(w, "bb");
+
+        await w.LeaveAsync();
+        w.Entered();
+        Assert.Same(row, Row(w, "bb")); // the step Cancel stopped stays stopped
+        Assert.NotNull(w.ConfirmText);
+        Assert.False(w.CanUse);
+        Assert.Null(w.Devices.Test);
+        Assert.Null(_session.HardwareOwner);
+        _time.Advance(TimeSpan.FromSeconds(5));
+        await Task.Delay(30, TestContext.Current.CancellationToken);
+        Assert.True(_bb.IsOff);
+        Assert.Equal(sent, _bb.SentFrames.Count);
+
+        w.DismissCommand.Execute(null); // "Back" enters it
+        Assert.NotSame(row, Row(w, "bb"));
+        Assert.Equal(SetupStep.Speed, w.Step);
     }
 
     [AvaloniaFact]
@@ -580,8 +684,7 @@ public sealed class SetupWizardTests : IDisposable
         await Next(w, SetupStep.Installation);
         Assert.Null(w.Warning);
         Check(w.Hint, "Where do these lights hang?");
-        Check(w.Name, "NNN");
-        Assert.True(w.Name.Length <= 40);
+        Assert.Equal(new string('N', 40), w.Name); // cut, without a mark: it is a name to keep
 
         w.IsNew = false;
         await Warns("Pick an installation.");
@@ -594,6 +697,8 @@ public sealed class SetupWizardTests : IDisposable
         Directory.Delete(_ws.InstallationsFolder, true);
         File.WriteAllText(_ws.InstallationsFolder, "");
         await Warns("Not saved: ");
+        Assert.DoesNotContain(_root, w.Warning); // the reason, not the way to the folder
+        Assert.Contains(".json", w.Warning); // the file's name follows the reason
         Assert.Equal(SetupStep.Installation, w.Step);
         Assert.Null(w.InstallationId);
         File.Delete(_ws.InstallationsFolder);
@@ -607,7 +712,7 @@ public sealed class SetupWizardTests : IDisposable
         await Next(w, SetupStep.Scan);
         Check(w.Hint, "Capture the lights");
         await Next(w, SetupStep.Fix);
-        Check(w.Hint, "6 LEDs need a look."); // nothing is scanned
+        Check(w.Hint, "6 LEDs need a look. Check them in the list."); // nothing is scanned
         await Next(w, SetupStep.Check);
         Check(w.Hint, "Stand where you did not scan from");
         await Next(w, SetupStep.Done);

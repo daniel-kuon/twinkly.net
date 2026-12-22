@@ -38,9 +38,11 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     private bool _busy;        // Next is checking or writing
     private bool _searched;    // this run has searched the network
     private bool _scanEntered; // the Scan screen's view model is entered (for one of the steps Scan, Fix, Check)
+    private bool _enter;       // the page was shown while Next was at work: the step is entered when Next is done
     private bool _nameEdited, _settingName;
+    private (ScanMode Mode, double Tree, double Wall)? _ownShape; // the shape picked for a new installation, while an existing one's shows
     private string? _createdId, _createdName;      // the installation this run created
-    private (ScanMode Mode, double Size)? _shape;  // what step 2 chose, until the Scan step has taken it
+    private (ScanMode Mode, double Size)? _shape;  // what step 2 chose for a new installation, until the Scan step has taken it
     private int _needALook;                        // for the Fix hint
     private bool _checkTree = true;                // for the Check hint
 
@@ -96,7 +98,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         SetupStep.Speed => "Optional: test how fast each controller shows frames. Next skips it.",
         SetupStep.Scan => "Capture the lights with the camera, then save.",
         SetupStep.Fix => _needALook == 0 ? "Nothing to fix: every LED was found."
-            : $"{_needALook} LEDs need a look. Fix automatically, then check the rest in the list.",
+            : $"{_needALook} LEDs need a look. Check them in the list.",
         SetupStep.Check => _checkTree ? "Stand where you did not scan from, then Capture and check."
             : "Switch the slice on and move it: the lit band should stay clean.",
         _ => "Ready. Pick what to do next.",
@@ -114,7 +116,9 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
     // ----- step 2: installation -----
 
-    [ObservableProperty] public partial bool IsNew { get; set; } = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPickShape))] public partial bool IsNew { get; set; } = true;
+    /// <summary>The shape is the wizard's to pick for a new installation only; an existing one's is shown and kept.</summary>
+    public bool CanPickShape => IsNew;
     [ObservableProperty] public partial string Name { get; set; } = "";
     public ObservableCollection<InstallationChoice> Existing { get; } = [];
     [ObservableProperty] public partial InstallationChoice? ExistingChoice { get; set; }
@@ -312,6 +316,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>The step that shows reads what it works on. Lights nothing.</summary>
     private void Enter()
     {
+        _enter = false;
         _members = null;
         Devices.Entered(); // the device list as it is now (the Devices screen may have changed it); the rows keep their ticks
         switch (Step)
@@ -325,7 +330,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 try { InstallationChoice.Reload(Existing, _workspace); }
                 catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { Existing.Clear(); }
                 if (ExistingChoice is { } choice && !Existing.Contains(choice)) ExistingChoice = null;
-                if (!_nameEdited && Ticked.FirstOrDefault() is { } first) SetName(Clip(first.Name, 40));
+                if (!_nameEdited && Ticked.FirstOrDefault() is { } first) SetName(NetText.OneLine(first.Name, 40)); // a name to keep: no "…"
+                ShowShape();
                 if (ScannedWarning() is { } warning) Warning = warning; // else what is there stays (a step that was slow to stop)
                 break;
             case SetupStep.Scan or SetupStep.Fix or SetupStep.Check:
@@ -337,7 +343,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 _scanEntered = true;
                 if (InstallationId != null) Share(InstallationId); // another screen may have picked another one meanwhile
                 ScanPage.Entered();
-                // The shape of step 2 reaches the scan once; after that the Scan step's own values hold.
+                // The shape step 2 picked for a new installation reaches the scan once; after that the Scan step's own
+                // values hold. An existing installation is scanned with what the Scan step has for it.
                 if (_shape is { } shape && ScanPage.Scan.Selected?.Id == InstallationId)
                 {
                     ScanPage.Scan.Mode = shape.Mode;
@@ -356,9 +363,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public override void Entered()
     {
         _isCurrent = true;
-        // Not while a change of step is under way (it enters the step it ends on), nor while Cancel's question is open
-        // (Cancel has stopped the step; "Back" enters it again).
-        if (!_switching && ConfirmText == null) Enter();
+        // Not while a change of step is under way (it enters the step it ends on) or Next is at work (it enters the
+        // step when it is done), nor while Cancel's question is open (Cancel has stopped the step; "Back" enters it).
+        if (_switching || _busy) _enter = true;
+        else if (ConfirmText == null) Enter();
     }
 
     /// <summary>Leaving the page stops the step that shows: the lights are off when the task is done. The wizard keeps
@@ -397,6 +405,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         {
             _busy = false;
             Refresh();
+            if (_enter && _isCurrent && !_switching && ConfirmText == null) Enter(); // shown again meanwhile, and Next stayed on the step
         }
     }
 
@@ -461,8 +470,9 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             // shows, give InstallationItemViewModel a way to set all ticks at once.
             foreach (var choice in item.Devices) choice.IsOn = ids.Contains(choice.Device.Id) || (!IsNew && choice.IsOn);
             if (IsNew) inst.Name = name;
-            // A scanned installation keeps its mode until the new scan is saved.
-            if (InstallationsViewModel.StateOf(inst) == ScanState.Unscanned)
+            // The shape is the wizard's only for the installation it made; one that is scanned (Back after the Scan
+            // step) keeps its mode until a new scan is saved.
+            if (IsNew && InstallationsViewModel.StateOf(inst) == ScanState.Unscanned)
             {
                 inst.Mode = Mode;
                 if (IsTree) inst.Height = (float)TreeHeight;
@@ -471,10 +481,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
             InstallationId = id;
             Share(id);
-            _shape = (Mode, Size);
+            _shape = IsNew ? (Mode, Size) : null;
             return true;
         }
-        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { return Warn("Not saved: " + e.Message); }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { return Warn("Not saved: " + Reason(e)); }
     }
 
     /// <summary>The "is scanned" warning while an existing, scanned installation is chosen that a ticked device is not
@@ -488,8 +498,32 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>Another choice on step 2: what was said about the one before no longer holds.</summary>
     private void ChoiceChanged()
     {
-        if (IsInstallation) Warning = ScannedWarning();
+        if (!IsInstallation) return;
+        Warning = ScannedWarning();
+        ShowShape();
     }
+
+    /// <summary>An existing installation's shape is shown, not picked: its mode, and the height (tree) or the width its
+    /// stops were last solved with (wall). Going back to "new" brings back what was picked for a new one.</summary>
+    private void ShowShape()
+    {
+        if (IsNew)
+        {
+            if (_ownShape is { } own) (Mode, TreeHeight, WallWidth) = own;
+            _ownShape = null;
+            return;
+        }
+        _ownShape ??= (Mode, TreeHeight, WallWidth);
+        if (ExistingChoice is not { } choice || Read(choice.Id) is not { } inst) return;
+        Mode = inst.Mode;
+        if (IsTree) TreeHeight = inst.Height;
+        else if ((_workspace.LoadStops(choice.Id, draft: true) ?? _workspace.LoadStops(choice.Id)) is { Size: > 0 } stops) WallWidth = stops.Size;
+    }
+
+    /// <summary>Why a file operation failed, without the way to the file: the system's messages name the full path,
+    /// and a warning of 120 characters must keep the reason.</summary>
+    private static string Reason(Exception e) => System.Text.RegularExpressions.Regex.Replace(e.Message, @"'([^']*[\\/][^']*)'",
+        m => $"'{Path.GetFileName(m.Groups[1].Value.TrimEnd('\\', '/'))}'");
 
     // ----- Scan later, Done -----
 
@@ -555,7 +589,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             }
             catch (Exception e) when (InstallationsViewModel.IsFileError(e))
             {
-                Warn("Not saved: " + e.Message); // the question stays: Keep still ends the wizard
+                Warn("Not saved: " + Reason(e)); // the question stays: Keep still ends the wizard
                 return;
             }
         End();
@@ -580,7 +614,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     private void Reset()
     {
         Step = SetupStep.Lights;
-        (InstallationId, _createdId, _createdName, _searched, _shape, _nameEdited) = (null, null, null, false, null, false);
+        (InstallationId, _createdId, _createdName, _searched, _shape, _ownShape, _nameEdited) = (null, null, null, false, null, null, false);
         _ticks.Clear();
         (ConfirmText, Warning, Summary, IsNew, ExistingChoice) = (null, null, "", true, null);
         SetName("");
