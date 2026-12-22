@@ -27,6 +27,10 @@
           </ItemsPanelTemplate>
         </Setter>
       </Style>
+      <!-- Tabs have no room for the group names. -->
+      <Style Selector="TextBlock.navgroup">
+        <Setter Property="IsVisible" Value="False" />
+      </Style>
     </ContainerQuery>
   </UserControl.Styles>
 
@@ -34,7 +38,10 @@
     <ListBox Name="Nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage}" SelectionMode="AlwaysSelected">
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
-          <TextBlock Text="{Binding Title}" />
+          <StackPanel>
+            <TextBlock Classes="navgroup" Text="{Binding GroupHeader}" />
+            <TextBlock Text="{Binding Title}" />
+          </StackPanel>
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
@@ -95,18 +102,16 @@
           <views:DevicesView />
         </DataTemplate>
         <DataTemplate x:DataType="vm:SettingsViewModel">
-          <StackPanel Spacing="12">
-            <TextBlock Text="{Binding Title}" FontSize="24" />
-            <ToggleSwitch Content="Coordinates shown in" IsChecked="{Binding UsePercent}" OnContent="Percent" OffContent="Meters" />
-            <TextBlock Text="Workspace folder" />
-            <SelectableTextBlock Text="{Binding WorkspaceFolder}" />
-          </StackPanel>
+          <views:SettingsView />
         </DataTemplate>
         <DataTemplate x:DataType="vm:InstallationsViewModel">
           <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="{Binding Title}" FontSize="24" Margin="0,0,0,12" />
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+              <TextBlock Classes="title" Text="{Binding Title}" />
+              <c:Help Text="An installation is a **set of devices in one place** (a tree, a wall) together with its scan: where every LED is. Shows play on an installation.&#10;The one to work on is picked in the **top bar**." />
+            </StackPanel>
             <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
-                       TextWrapping="Wrap" Foreground="OrangeRed" Margin="0,0,0,12" />
+                       Classes="error" Margin="0,0,0,12" />
             <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
               <Button Content="New" Command="{Binding CreateCommand}" Margin="0,0,8,8" />
               <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="0,0,8,8" />
@@ -124,7 +129,7 @@
                 <DataTemplate x:DataType="vm:InstallationItemViewModel">
                   <StackPanel>
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                    <TextBlock Text="{Binding ScanStateText}" Opacity="0.7" />
+                    <TextBlock Classes="hint" Text="{Binding ScanStateText}" />
                   </StackPanel>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -136,7 +141,7 @@
                     <StackPanel Spacing="8">
                       <TextBlock Text="Name" />
                       <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxWidth="400" HorizontalAlignment="Left" MinWidth="240" />
-                      <TextBlock Text="Devices" FontSize="18" Margin="0,8,0,0" />
+                      <TextBlock Classes="h" Text="Devices" />
                       <ItemsControl ItemsSource="{Binding Devices}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:DeviceChoice">
@@ -144,7 +149,10 @@
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
                       </ItemsControl>
-                      <TextBlock Text="Device groups" FontSize="18" Margin="0,8,0,0" />
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="h" Text="Device groups" />
+                        <c:Help Text="A named set of this installation's devices, e.g. **Tree** and **Window**. A track or layer of a show can be limited to one group." />
+                      </StackPanel>
                       <ItemsControl ItemsSource="{Binding Groups}">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate x:DataType="vm:DeviceGroupViewModel">
@@ -183,9 +191,12 @@
         <DataTemplate x:DataType="pages:BakeViewModel">
           <pages:BakeView />
         </DataTemplate>
+        <DataTemplate x:DataType="pages:BackupPageViewModel">
+          <pages:BackupView />
+        </DataTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel Spacing="12">
-            <TextBlock Text="{Binding Title}" FontSize="24" />
+            <TextBlock Classes="title" Text="{Binding Title}" />
             <TextBlock Text="This screen is not built yet." />
           </StackPanel>
         </DataTemplate>

@@ -1,6 +1,7 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:p="using:LightShow.App.Pages"
+             xmlns:vm="using:LightShow.App.ViewModels"
              x:Class="LightShow.App.App"
              RequestedThemeVariant="Default">
   <Application.Resources>
@@ -27,6 +28,14 @@
       <Setter Property="FontSize" Value="20" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <!-- Navigation: the name of a group, above its first screen -->
+    <Style Selector="TextBlock.navgroup" x:DataType="vm:PageViewModel">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="Margin" Value="0,2,0,4" />
+      <Setter Property="IsVisible" Value="{Binding GroupHeader, Converter={x:Static ObjectConverters.IsNotNull}}" />
     </Style>
     <!-- Section heading -->
     <Style Selector="TextBlock.h">

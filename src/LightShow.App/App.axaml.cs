@@ -107,9 +107,11 @@ public partial class App : Application
             .AddSingleton<MusicViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
                 s.GetRequiredService<CalibrationViewModel>(), decoder: s.GetService<IAudioDecoder>())) // registered by the platform head
             .AddSingleton<BakeService>()
-            .AddSingleton<PageViewModel>(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetService<IFilePicker>(),
-                s.GetRequiredService<ShowDocument>()))
-            .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>()))
+            // The two screens of Output, on one bake view model.
+            .AddSingleton(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetRequiredService<ShowDocument>()))
+            .AddSingleton<PageViewModel>(s => s.GetRequiredService<BakeViewModel>())
+            .AddSingleton<PageViewModel>(s => new BackupPageViewModel(s.GetRequiredService<BakeViewModel>()))
+            .AddSingleton<PageViewModel>(s => new SettingsViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetService<IFilePicker>()))
             .AddSingleton<ShellViewModel>();
     }
 }

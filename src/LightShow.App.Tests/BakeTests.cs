@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using LightShow.App.Pages;
 using LightShow.App.Platform;
+using LightShow.App.ViewModels;
 using LightShow.Core;
 using LightShow.Effects;
 using LightShow.Twinkly;
@@ -207,7 +208,7 @@ public sealed class BakeTests : IDisposable
     // ----- view model -----
 
     /// <summary>The Bake screen over an installation, with the saved show "Xmas" open (as picked in the top bar).</summary>
-    private BakeViewModel ViewModel(Installation inst, IFilePicker? picker = null)
+    private BakeViewModel ViewModel(Installation inst)
     {
         _ws.SaveInstallation("inst", inst);
         _ws.SaveShow("Xmas", new Show
@@ -217,7 +218,7 @@ public sealed class BakeTests : IDisposable
         });
         var document = new ShowDocument(_ws);
         document.Open("Xmas");
-        return new BakeViewModel(_ws, new AppSettings(), _service, picker, document);
+        return new BakeViewModel(_ws, new AppSettings(), _service, document);
     }
 
     [Fact]
@@ -250,7 +251,7 @@ public sealed class BakeTests : IDisposable
         document.Open("Xmas");
         document.Show.Scenes[0].Layers[0].Content = new Solid { Color = new Rgb(0, 0, 1) }; // edited, not saved
         document.Touch();
-        var vm = new BakeViewModel(_ws, new AppSettings(), _service, document: document);
+        var vm = new BakeViewModel(_ws, new AppSettings(), _service, document);
         Assert.Contains("unsaved changes", vm.Status);
         vm.To = 1;
 
@@ -351,6 +352,34 @@ public sealed class BakeTests : IDisposable
         Assert.Empty(vm.Backup.Entries);
     }
 
+    [Fact]
+    public async Task The_backup_page_lists_the_backup_and_copies_from_the_devices()
+    {
+        var bake = ViewModel(Installation("a"));
+        _ws.SaveInstallation("other", Installation("b"));
+        var page = new BackupPageViewModel(bake);
+        Assert.Equal(("Backup", "Output"), (page.Title, page.Group));
+        page.Entered(); // reads the installations and the backup again
+        Assert.Same(bake.Installations, page.Installations);
+        Assert.Equal(2, page.Installations.Count);
+        Assert.Equal("No movies are backed up yet.", page.Bake.Backup.Summary);
+
+        // One selection for both pages; the top bar hears of it from the page that is showing.
+        var raised = new List<string?>();
+        page.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        page.Selected = page.Installations.Single(i => i.Id == "inst");
+        Assert.Same(page.Selected, bake.Selected);
+        bake.Selected = bake.Installations.Single(i => i.Id == "other");
+        Assert.Same(bake.Selected, page.Selected);
+        Assert.Contains(nameof(BackupPageViewModel.Selected), raised);
+        page.Selected = page.Installations.Single(i => i.Id == "inst");
+
+        await page.Bake.BackUpCommand.ExecuteAsync(null);
+
+        Assert.Contains("'Lights a': 0 saved, 0 already in the backup, 1 not downloadable.", page.Bake.Status);
+        Assert.Contains("movies made in other apps are not backed up", page.Bake.Status);
+    }
+
     [AvaloniaFact]
     public void The_bake_screen_shows_its_numbers()
     {
@@ -363,7 +392,22 @@ public sealed class BakeTests : IDisposable
         Assert.Equal([0m, 7.5m, 20m], numbers.Select(n => n.Value));
         numbers[2].Value = 12;
         Assert.Equal(12, vm.Fps);
-        Assert.Equal(2, window.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsChecked == true)); // installation + show for a package; adding devices is opt-in
+        Assert.Equal(["s", "s"], window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("unit")).Select(t => t.Text));
+        Assert.Empty(window.GetVisualDescendants().OfType<CheckBox>()); // packages are in Settings, the backup has its own screen
+    }
+
+    [AvaloniaFact]
+    public void The_settings_screen_offers_what_can_go_into_a_package()
+    {
+        ViewModel(Installation("a"));
+        var vm = new SettingsViewModel(_ws, new AppSettings());
+        vm.Entered();
+        var window = new Window { Width = 900, Height = 700, Content = new LightShow.App.Views.SettingsView { DataContext = vm } };
+        window.Show();
+
+        var boxes = window.GetVisualDescendants().OfType<CheckBox>().ToList();
+        Assert.Equal(["Installation: Installation", "Show: Xmas", "Include music files", "Add the package's devices"], boxes.Select(c => c.Content));
+        Assert.Equal(2, boxes.Count(c => c.IsChecked == true)); // installation + show; music and adding devices are opt-in
     }
 
     // ----- packages -----
@@ -651,7 +695,9 @@ public sealed class BakeTests : IDisposable
     public async Task The_screen_exports_what_is_ticked_and_shows_what_an_import_brought()
     {
         var picker = new FakePicker();
-        var vm = ViewModel(Installation("a"), picker);
+        ViewModel(Installation("a"));
+        var vm = new SettingsViewModel(_ws, new AppSettings(), picker);
+        vm.Entered();
         Assert.Equal(["Installation: Installation", "Show: Xmas"], vm.Packages.Choices.Select(c => c.Text));
         vm.Packages.Choices[0].IsOn = false;
 

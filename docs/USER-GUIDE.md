@@ -3,16 +3,49 @@
 LightShow drives Twinkly strings from positions it measures with a camera: scan where every LED is, build effects
 and timelines on those positions, play them live (with music) or store them on the controllers.
 
-Screens, in the order of the navigation (left side on a wide window, bottom tabs on a phone):
-**Devices, Installations, Scan, Correct, Effects, Timeline, Music, Bake, Settings.**
+Screens, in the order of the navigation (left side on a wide window, bottom tabs on a phone). The small grey words
+in the navigation are groups:
 
-Rules that hold everywhere:
+| Group | Screen | What it is for |
+| --- | --- | --- |
+| **Setup** | **Devices** | The controllers, their addresses, the frame-rate test. |
+| | **Installations** | Which devices hang together (the tree, the wall), device groups. |
+| – | **Scan** | Three steps on one page: **1 Scan**, **2 Correct**, **3 Check**. |
+| – | **Show** | Effects, scenes, the timeline with its music, and the properties of what is selected. |
+| **Output** | **Bake** | Stores a stretch of the open show on the controllers as a movie. |
+| | **Backup** | The movies baked so far, and copying movies from the devices. |
+| – | **Settings** | Units, the workspace folder, packages (export and import). |
+
+Earlier versions had separate Correct, Effects, Timeline and Music screens. Correct is now a step of **Scan**;
+Effects, Timeline and Music are one screen, **Show**.
+
+### The top bar
+
+Above every screen:
+
+- **Installation**: the installation every screen works on. Pick it once; Scan, Show, Bake and Backup all use it.
+  It is not shown on screens that need none (Devices, Installations, Settings).
+- **Show file** (on Show and Bake): the show's name, **Save**, **New**, the list of saved shows and **Open**. What
+  Save or Open did, or why it failed, is shown beside them.
+- **Undo** / **Redo** (on Show): see Show, "The show file, autosave and undo".
+- **Lights on** / **Lights off** at the right: on while a show, a preview or a check plays on the real lights.
+  Scan patterns, Identify and the frame-rate test light LEDs on their own and do not show here.
+
+### Help markers
+
+A small round **?** beside a heading, a field or a button explains it. Hover over it, or click or tap it: then
+the text stays until you click somewhere else. The screens carry no long explanations; they are behind the **?**.
+Only safety warnings stay in view, in an amber box (flashing patterns, deleting all movies).
+
+### Rules that hold everywhere
 
 - Starting the app never lights anything. Lights come on only when you press something that says so (Identify,
-  Capture stop, Play, Preview, "On the real lights", Start calibration, Bake).
-- Leaving a screen stops what that screen lit and switches the lights off. Closing the window does the same
-  (it can take a few seconds). Killing the process does not: use `--off`.
+  Capture stop, ▶, Preview, a click in the effect list, "On the real lights", Start calibration, Bake).
+- Leaving a screen stops what that screen lit and switches the lights off; so does going to another step of Scan,
+  and going from a scene to the timeline (or back) on Show. Closing the window does the same (it can take a few
+  seconds). Killing the process does not: use `--off`.
 - Errors do not pop up; they appear in the status line at the bottom of the screen or in red/orange at the top.
+- A value's unit (s, m, %, ms, fps) stands beside its box, not in the label.
 - Every slider shows its value as a number beside it; type there for an exact value and press Enter or click
   elsewhere. A number outside the slider's range is brought back into it (an effect parameter's box takes any value
   and its slider grows). The mouse wheel over a slider changes it
@@ -69,7 +102,7 @@ dotnet run --project src/LightShow.App.Desktop -- --off <ip>
 | `--scan` | A wall (2D) scan of one device, saved as an installation that is just that device (reused if it exists). Defaults: 1.0 m, `400+`, 0.5, camera 0, exposure -8. `400+` = hold 400 ms for the two reference pictures, then take each picture as soon as the camera shows the change; a plain number holds that long for every picture. |
 | `--dump <folder>` | With `--scan`: saves every captured picture and the decoder statistics. |
 | `--decode` | Runs the decoder again on a dump folder (no lights, no camera), prints why LEDs were dropped, writes `decoded.csv`. |
-| `--fill-gaps` | Fills the gaps of a saved scan (see Scan → Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the file as it was before the first such save is kept beside it as `<id>.json.before-gaps` (later passes do not replace it; delete it to start a new one). **Ctrl+C** ends the pass and switches the lights off. |
+| `--fill-gaps` | Fills the gaps of a saved scan (see Scan, Step 2, Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the file as it was before the first such save is kept beside it as `<id>.json.before-gaps` (later passes do not replace it; delete it to start a new one). **Ctrl+C** ends the pass and switches the lights off. |
 | `--cameras` | Lists the cameras by index. One shown with 0 formats is busy or stuck. |
 | `--off` | Switches a device off, e.g. after a killed scan. |
 
@@ -96,10 +129,11 @@ shows the path.
 A `devices.json` that cannot be read is moved aside as `devices.json.bad`, never overwritten. A `presets.json` that
 cannot be read is left as it is: the effect list says so and no preset can be saved until it is fixed or removed.
 
-**Settings** has one switch: coordinates shown in **Meters** or **Percent** (of the installation's bounding box).
-It changes how numbers are shown and entered everywhere; stored values keep their own unit.
+The display unit and packages are on the **Settings** screen (section 7).
 
-## 3. Devices
+## 3. Setup: Devices and Installations
+
+### Devices
 
 The list of known controllers.
 
@@ -114,13 +148,14 @@ The list of known controllers.
   color through the controller's faster solid-color path. Switch to **Always sent as frames** if strobes or flashes
   look uneven or delayed against the rest.
 
-### Frame-rate test
+#### Frame-rate test
 
 Measures how fast the controller really shows frames. Without it frames are sent without a limit ("Not measured").
 The result limits live output and the frame rate of baked movies.
 
 1. Select the device, **Frame-rate test…**, **Start**. This lights the string. The patterns blink; the last row
-   flashes the whole string. Use **Skip this row** if anyone nearby is sensitive to flashing light.
+   flashes the whole string (the amber box says so). Use **Skip this row** if anyone nearby is sensitive to
+   flashing light. The **?** beside the heading has the instructions in short.
 2. Each row plays its pattern live, starting slowly. Raise the **frames per second** slider (1–60) until you see
    colored LEDs or a wrong pattern, then press **Issues start here**: the rate just below is recorded and the next
    row starts. If the row still looks right at 60, press **Still fine at 60**.
@@ -141,31 +176,39 @@ How to judge:
   string too.
 - If sending fails during the test it stops and saves nothing; press **Start** again.
 
-## 4. Installations
+### Installations
 
 An installation is a named set of devices that hang together (the tree, the wall) with one scan and its device groups.
 
+- The installation to work on elsewhere is picked in the **top bar**; this screen is where they are made.
 - **New**, then type a name and tick the devices. The order of ticking is the order of the LEDs.
 - **Device groups**: **Add group**, name it, tick its members. Effects can be limited to a group (mask "DeviceGroup"),
   e.g. "inner string" and "outer string".
 - **Duplicate** copies everything including positions. **Delete** removes the installation and its scan.
-- **Scan** opens the Scan screen on the selected installation.
+- **Scan** opens the Scan screen (step 1) on the selected installation.
 - The line under the name says **Not scanned**, **Scanned, N uncertain**, or **Devices changed, needs a rescan**.
   The last one appears when devices were ticked or unticked (or a device's LED count changed): LEDs of devices that
   stayed keep their positions, new ones have none, and the saved stops no longer fit. Scan again from the start.
 
 Every change here is saved at once.
 
-## 5. Scan
+## 4. Scan
+
+One page with three steps, picked with the buttons at the top: **1 Scan** (capture the lights with the camera),
+**2 Correct** (fix single LEDs, fill gaps), **3 Check** (slice check, automatic check). The steps share the
+installation from the top bar and its point cloud. Going to another step stops what the step before lit, and
+leaving Correct or Check saves the corrections.
+
+### Step 1: Scan
 
 The lights show all-on, all-off and a series of blink patterns; the camera takes a picture of each and the app works
 out which light is which LED. All devices of the installation are scanned together.
 
-### Before the first capture
+#### Before the first capture
 
-1. Pick the **Installation** and **What is scanned**:
-   - **Wall (2D, one picture)**: one camera position, flat positions. Enter the **width of the lit area**.
-   - **Tree (3D, walk around it)**: several stops around the tree. Enter the **height of the lit tree**.
+1. Pick the installation in the top bar, and **What is scanned**:
+   - **Wall (2D, one picture)**: one camera position, flat positions. Enter the **Wall width** (of the lit area).
+   - **Tree (3D, walk around it)**: several stops around the tree. Enter the **Tree height** (of the lit part).
    The result is scaled to that size, so measure it roughly right.
 2. Make the room dark. Switch off other lights, screens and anything that blinks; cover windows and mirrors behind
    the lights if you can.
@@ -179,9 +222,10 @@ out which light is which LED. All devices of the installation are scanned togeth
 
 **Demo (simulated lights and camera)** runs the whole flow without hardware and does not touch the real devices.
 
-### Capture
+#### Capture
 
-- **Capture stop** takes one stop: it runs the patterns twice (two passes, the second at double brightness) and
+- **Capturing flashes the lights in fast patterns** (the amber box beside the button says so). **Capture stop**
+  takes one stop: it runs the patterns twice (two passes, the second at double brightness) and
   merges them, because each pass loses different LEDs. The lights are off afterwards. **Cancel** stops and switches off.
 - The bottom lines show what to do next, how many LEDs are identified, and the result of the last stop. The right
   view shows the computed positions (and the camera positions of a tree scan).
@@ -211,25 +255,48 @@ After a stop:
 | "Left out N LEDs seen away from their neighbours" | Reflections were dropped. Normal. |
 | "The camera did not show N pattern changes" | Camera or controller lag: untick "as soon as the lights change" and raise the hold (try 700 ms). |
 
-### Saving, drafts, adding a stop later
+#### Saving, drafts, adding a stop later
 
 - Nothing changes in the installation before **Save**. **Unsaved stops** is shown until then.
 - Captured stops are written to a draft file at once. If the app closes or you leave the installation, they are
   restored next time ("Restored N stops…"): press **Compute positions**, then **Save**, or go on capturing.
 - **Compute positions** solves again, e.g. after changing height or width. **Start over** forgets the stops.
-- To improve a tree scan later: open the installation on the Scan screen (its saved stops load by themselves),
+- To improve a tree scan later: pick the installation and go to step 1 (its saved stops load by themselves),
   **Capture stop** from the side that needs it, **Save**.
-- Saving a scan computes all positions again. Corrections made by hand on the Correct screen are lost; the screen
+- Saving a scan computes all positions again. Corrections made by hand on step 2 are lost; the step
   warns in orange when the installation has any.
 
-Colors in the scan view: green = measured, orange = uncertain, red = not seen (placed between its neighbours on
+Colors in the view: green = measured, orange = uncertain, red = not seen (placed between its neighbours on
 the string).
 
-### Filling gaps (the red LEDs)
+### Step 2: Correct
+
+Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
+tap selects, double tap re-frames.
+
+A **wall** installation (scanned as Wall) is shown flat wherever this view is (Scan, Show): you look straight at
+the wall and a drag does not turn it. The view fits the whole wall when it is opened and when the window is
+resized; wheel zooms and right or middle drag pans as usual. Dragging the selected LED moves it on the wall.
+
+Status colors (the **?** beside the summary lists them): **green** measured, **orange** uncertain, **red**
+interpolated (not seen, placed between neighbours), **blue** corrected by hand.
+
+1. The **LEDs** list starts filtered to **Needs a look** (uncertain and interpolated).
+2. Switch **On the real lights** on: the selected LED blinks on the string, so you can compare where it really is
+   with where the view shows it.
+3. Fix the selected LED:
+   - **Drag** it in the 3D view (it moves in the screen plane; turn the view to move it in depth).
+   - **X− X+ Y− Y+ Z− Z+** move it one **Step** along an axis (Y is up).
+   - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
+   - **Mark as correct** keeps the position and stops flagging it.
+   Any of these makes it blue (manual).
+4. **Undo** takes back the last step. **Save** saves; leaving the step or the screen, or changing installation, saves too.
+
+#### Filling gaps (the red LEDs)
 
 Red means the scan never identified that LED: it was hidden, too dim, blurred into a neighbour, or its code was
-misread and thrown out. Its position is only a guess between its neighbours. **Fill gaps** (here, and on the
-Correct screen) looks for each of them again, one at a time:
+misread and thrown out. Its position is only a guess between its neighbours. **Fill gaps** (under **LEDs the scan
+did not see**) looks for each of them again, one at a time:
 
 1. Leave the camera where it sees the lights (a wall: where it stood for the scan is best) and keep it still.
 2. Press **Fill gaps**. A few measured LEDs are flashed first to work out where the camera stands, then every red
@@ -244,8 +311,8 @@ Correct screen) looks for each of them again, one at a time:
 | away from their neighbours | The light is far from the LED's string neighbours: a reflection of a hidden LED. |
 | sightings do not agree | Tree: the line of sight from this pass misses the one from an earlier pass by more than 5 cm, so one of them was another light. Only the new one is kept: run a pass from another side. |
 
-What is left stays red: run it again from another camera position, or place it by hand on the Correct screen
-(click to place). A pass takes about half a second per LED.
+What is left stays red: run it again from another camera position, or place it by hand (click to place,
+below). A pass takes about half a second per LED.
 
 - **Wall**: a found LED is measured (green) at once.
 - **Tree**: one camera position gives only a direction. After the first pass the LED is orange (put at its
@@ -256,67 +323,49 @@ What is left stays red: run it again from another camera position, or place it b
   in the middle of a pass.
 - The lights are switched off when a pass ends. If they do not answer, that is tried once more; if it fails again
   the status ends with "The lights may still be on": switch them off with Devices → Identify or `--off`.
-- On the Scan screen the gaps go into the result that is showing (press **Save**); with no new result showing they
-  go into the saved scan, which is saved at once. Not in demo mode.
-- Saving a later scan (also one with just a stop added) computes all positions from the stops again: gaps filled
-  before are open again. Fill gaps last.
+- Everything one pass places is one **Undo** step and is saved like any correction.
+- Saving a later scan on step 1 (also one with just a stop added) computes all positions from the stops again:
+  gaps filled before are open again. Fill gaps last.
 
-## 6. Correct
+#### Click to place
 
-Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
-tap selects, double tap re-frames.
+For what Fill gaps leaves:
 
-A **wall** installation (scanned as Wall) is shown flat on every screen with this view (Scan, Correct, Effects,
-Timeline): you look straight at the wall and a drag does not turn it. The view fits the whole wall when it is opened
-and when the window is resized; wheel zooms and right or middle drag pans as usual. Dragging the selected LED moves
-it on the wall.
+1. Point the camera at the lights and press **Find camera**. Known LEDs flash while the camera's place is worked
+   out; then its picture appears beside the 3D view and the selected LED blinks.
+2. Select a red LED (the first one is selected for you) and click it in the picture. Tick **Freeze the picture
+   with the LED lit** if the blinking makes it hard to hit.
+3. **Wall**: the click is its place; it turns blue (manual) and the next red LED is selected.
+   **Tree**: the first click is only noted. Move the camera to another side, **Find camera** again, select the LED
+   and click it again: it is placed where the two lines of sight cross. Or press **Place roughly at the
+   neighbours' distance** after one click: orange (uncertain).
+   The clicks must agree: if the two lines of sight miss each other by more than 5 cm (one click was on another
+   light or a reflection), nothing is placed, the status says "The clicks do not agree" and the earlier click is
+   forgotten: click the LED again from another side. An LED that is placed but ends up far from its neighbours
+   on the string stays selected with a warning: check it, **Undo** takes it back.
+4. **Stop** closes the picture and frees the camera.
 
-Status colors (the same as on the Scan screen): **green** measured, **orange** uncertain, **red** interpolated
-(not seen, placed between neighbours), **blue** corrected by hand.
-
-1. Pick the installation. The list starts filtered to **Needs a look** (uncertain and interpolated).
-2. Switch **On the real lights** on: the selected LED blinks on the string, so you can compare where it really is
-   with where the view shows it.
-3. Fix the selected LED:
-   - **Drag** it in the 3D view (it moves in the screen plane; turn the view to move it in depth).
-   - **X− X+ Y− Y+ Z− Z+** move it one **Step** along an axis (Y is up).
-   - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
-   - **Mark as correct** keeps the position and stops flagging it.
-   Any of these makes it blue (manual).
-4. **Undo** takes back the last step. **Save** saves; leaving the screen or changing installation saves too.
-
-### LEDs the scan did not see
-
-- **Fill gaps** works as on the Scan screen (see Scan → Filling gaps); here everything it places is one **Undo** step.
-- **Click to place**, for what Fill gaps leaves:
-  1. Point the camera at the lights and press **Find camera**. Known LEDs flash while the camera's place is worked
-     out; then its picture appears beside the 3D view and the selected LED blinks.
-  2. Select a red LED (the first one is selected for you) and click it in the picture. Tick **Freeze the picture
-     with the LED lit** if the blinking makes it hard to hit.
-  3. **Wall**: the click is its place; it turns blue (manual) and the next red LED is selected.
-     **Tree**: the first click is only noted. Move the camera to another side, **Find camera** again, select the LED
-     and click it again: it is placed where the two lines of sight cross. Or press **Place roughly at the
-     neighbours' distance** after one click: orange (uncertain).
-     The clicks must agree: if the two lines of sight miss each other by more than 5 cm (one click was on another
-     light or a reflection), nothing is placed, the status says "The clicks do not agree" and the earlier click is
-     forgotten: click the LED again from another side. An LED that is placed but ends up far from its neighbours
-     on the string stays selected with a warning: check it, **Undo** takes it back.
-  4. **Stop** closes the picture and frees the camera.
 - Keep the camera still between **Find camera** and the clicks; after moving it, press **Find camera** again.
   While the camera is being found, and if that fails, the picture is closed: no click is placed by where the
-  camera stood before. **Fill gaps** also ends click to place; press **Find camera** again afterwards.
-- The camera is the one picked under **Automatic check** (the list appears after the first use); the picture is
+  camera stood before. **Fill gaps** and going to step 3 also end click to place; press **Find camera** again afterwards.
+- The camera is the one picked under **Automatic check** on step 3 (the list appears after the first use); the picture is
   kept dark (exposure -8) so that the lights stand out.
 
-### Slice check
+### Step 3: Check
 
-Finds misplaced LEDs you would not spot in the list. Switch **Slice on** (and "On the real lights"): only the LEDs
+Two ways to find misplaced LEDs you would not spot in the list. The **Selected LED** tools of step 2 (drag, the
+axis buttons, Interpolate, Mark as correct) are here too, to fix what the check finds. Leaving the step ends the
+slice and a running check.
+
+#### Slice check
+
+Switch **Slice on** (and "On the real lights"): only the LEDs
 that the scan puts inside a thin slab light up. Choose the **Axis** and **Thickness**, move the slider through the
 installation and watch the real lights: they should form a clean band that moves steadily. A light that is on
 well ahead of or behind the band is misplaced: tap it in the 3D view and fix it. Do it once per axis.
 **Brightness on the lights** dims the band.
 
-### Automatic check (verification stop)
+#### Automatic check (verification stop)
 
 Tree scans only (it needs the camera facts a 3D scan finds). Stand somewhere you did **not** scan from, same camera
 held the same way as for the scan, lights in the picture, **Capture and check**. Every LED seen farther than
@@ -324,74 +373,243 @@ held the same way as for the scan, lights in the picture, **Capture and check**.
 Pick one from the list to select it. It needs at least 8 known LEDs in the picture. "None looks misplaced" can also
 mean the camera position could not be worked out; check from a second spot.
 
-## 7. Effects
+## 5. Show
 
-A **show** holds **scenes**; a scene is a stack of **layers**; a layer is one effect with its parameters, blending
-and masks. The open show is shared with the Timeline screen.
+One screen for everything a show is made of. A **show** holds **scenes**, **timelines** and **groups**. A scene is
+a stack of **layers**; a timeline has **tracks** with **clips** on them; a layer or a clip is one effect with its
+parameters. The show's name, **Save**, **New** and **Open** are in the top bar.
 
-- **Show**: type a name and **Save**; **Open** loads a saved one; **New** starts empty. With unsaved changes,
-  **New**, **Open** and closing the window ask first (the question appears above the screen, with **Yes** and
-  **No**), and so does saving under the name of another saved show. Every change is also kept in an autosave: if
-  the app closes without a save, the next start offers to restore it.
-- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) take back any change to the show: scenes, layers (add,
-  remove, order, on/off, blend, opacity, priority, white light), colors, palettes, parameters (keys, formulas,
-  balls), masks and a ring dragged in the view. One slider drag or one turn of the wheel is one step: changes of
-  the same value less than half a second apart count as one. The history belongs to the open show and is shared
-  with the Timeline screen, so Undo here also takes back what was last changed there. **New** and **Open** clear
-  it. A text box that has the focus keeps Ctrl+Z for its own text. What plays follows: a scene or a looping
-  preview shows the result in the next frame. The selection stays at the same place in the lists.
-- **Scenes**: **Add scene**, rename, **Remove**.
-- **Layers (bottom first)**: the tick box switches a layer off without removing it. **Up** / **Down** reorder,
-  **Remove** deletes.
-- **Effects** (second column): every effect, grouped by family (Math, Random, Shape, Classic, Music, Expression,
-  Modifier), each with a one-line description and a small live demo. The demo plays the effect on a made-up sheet
-  of LEDs bent into half a circle; music effects hear a steady made-up beat, and modifiers are shown working on a
-  simple effect below them. Type in **Search effects** to narrow the list (name, family or description). Pick one
-  and press **Add as layer**, or double-click it.
-- **Click an effect to see it on the lights**: a clicked entry plays alone, looping, on the real lights and in the
-  3D view (whichever is ticked), with its default settings; a preset plays with its saved settings, a modifier on a
-  simple effect below it. The arrow keys move on to the next entry. It plays while the effect list has the focus:
-  click anywhere else (a layer, a slider, a button) and what played before comes back – the scene or the looping
-  layer preview – or the lights go off if nothing was playing. **Play scene**, **Preview**, **Stop (lights off)**
-  and leaving the screen end it too. Without an installation the status line says so and nothing lights up.
-- **Presets**: below the effect list. Select a layer, type a name, press **Save as preset**: the layer's effect is
-  saved with all its settings (palette, color, parameters, keyframes, music links, expressions). Presets are listed
-  first, under **My presets**, on the Effects and the Timeline screen, for every show, with a live demo. Use them like
-  any effect: pick and add, double-click, or drag onto the timeline. Each use is a copy; changing it does not change
-  the preset. Saving under a name that is taken updates that preset (picking a preset fills in its name). **Delete**
-  removes the selected preset after a second press; layers and clips made from it stay. Blend, opacity and masks
-  belong to the layer or track and are not part of a preset. A group copy cannot be a preset.
+| Where | What |
+| --- | --- |
+| Left | **Effects** (the library, your presets first), **Scenes**, **Groups**. |
+| Middle, top | The 3D view (flat for a wall) with the rings of the selected effect. |
+| Middle, bottom | The timeline's bar, the **music strip**, the **transport** and the **lanes**. |
+| Right | The properties of what is selected: the track and clip, or the scene's layers. |
 
-### The selected layer
+On a narrow window (a phone) the left and right panels fold away: **Effects** and **Properties** at the end of the
+transport row open them over the middle, **Close** in the panel shuts them again. Basic, not polished.
 
-- **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades the layer.
-- **Priority**: higher draws on top; equal priorities go by list order.
+The screen edits either the **timeline** (the usual state) or one **scene**. Selecting a scene under **Scenes**
+switches to it: a blue line "Editing scene '…'" appears above the timeline's bar, the right panel shows the scene's
+layers, and ▶ plays the scene. **Back to the timeline** on that line returns. Switching stops what the other one
+lit.
+
+### The show file, autosave and undo
+
+- **Save** (top bar) saves under the name in the box; **Open** loads the one picked in the list beside it; **New**
+  starts empty. With unsaved changes, **New**, **Open** and closing the window ask first (the question appears
+  above the screen, with **Yes** and **No**), and so does saving under the name of another saved show. New and Open
+  are disabled while a bake runs. Every change is also kept in an autosave: if the app closes without a save, the
+  next start offers to restore it.
+- **Undo** / **Redo** (top bar, Ctrl+Z / Ctrl+Y, up to 50 steps) take back any change to the show: scenes, layers
+  (add, remove, order, on/off, blend, opacity, priority, white light), clips, tracks, groups, colors, palettes,
+  parameters (keys, formulas, balls), masks and a ring dragged in the view. One slider drag or one turn of the
+  wheel is one step: changes of the same value less than half a second apart count as one. There is one history
+  for the open show, whether the timeline or a scene is being edited. **New** and **Open** clear it. A text box
+  that has the focus keeps Ctrl+Z for its own text. What plays follows: the result shows in the next frame. The
+  selection stays at the same place in the lists.
+
+### Effects (left)
+
+- Every effect, grouped by family (Math, Random, Shape, Classic, Music, Expression, Modifier), each with a
+  one-line description and a small live demo. The demo plays the effect on a made-up sheet of LEDs bent into half
+  a circle; music effects hear a steady made-up beat, and modifiers are shown working on a simple effect below
+  them. Type in **Search effects** to narrow the list (name, family or description).
+- **Click** an effect to see it on the lights: it plays alone, looping, on the real lights and in the view
+  (whichever is ticked in the transport row), with its default settings; a preset plays with its saved settings, a
+  modifier on a simple effect below it. The arrow keys move on to the next entry. It plays while the list has the
+  focus (a playing timeline pauses for it): click anywhere else and it ends. What played before comes back (the
+  scene, the layer preview, or the playhead's frame if the output was on), or the lights go off if nothing was
+  playing. ▶, ■ and leaving the screen end it too. Without an installation the status line says so and nothing
+  lights up.
+- **Double-click** an effect to add it: on the timeline as a clip at the playhead on the selected track, 2 s long
+  (**+ Clip** does the same with the picked effect); in a scene as a layer (**Add as layer** does the same).
+- **Drag** an effect onto a track to make a clip where you drop it, 4 s long (start and end snap to beats if
+  snapping is on).
+- **Presets**: below the list. Select a layer or a clip, type a name, press **Save as preset**: its effect is
+  saved with all its settings (palette, color, parameters, keys, music links, expressions). Presets are listed
+  first, under **My presets**, for every show, with a live demo. Use them like any effect. Each use is a copy;
+  changing it does not change the preset. Saving under a name that is taken updates that preset (picking a preset
+  fills in its name). **Delete** removes the selected preset after a second press; layers and clips made from it
+  stay. Blend, opacity and masks belong to the layer or track and are not part of a preset. A group copy cannot be
+  a preset.
+
+### Scenes (left)
+
+- **Add scene** makes one and edits it. Select a scene to edit it; type in the box under the list to rename it;
+  **Remove** deletes it.
+- Selecting a scene lights nothing. ▶ plays the whole scene until ❚❚ or ■; while it plays, selecting another
+  scene plays that one. |◀ and the frame steps are for the timeline and are disabled here.
+- **Layers (bottom first)** (right panel): the tick box switches a layer off without removing it. **Up** /
+  **Down** reorder, **Remove** deletes.
+- **Preview** shows the selected layer alone for the number of seconds beside **Loop**: looping until **Stop
+  preview** if Loop is ticked, once per press if not. If the scene was playing it continues afterwards.
+  **Preview a group** (shown when the show has groups) previews a timeline group for its own length.
+- **Place at playhead** puts the scene onto the timeline at the playhead, 4 s long, each switched-on layer as a
+  clip on a new track, and shows the timeline. The clips are copies; later changes to the scene do not reach them.
+- Music-bound parameters get no music in a scene: playing a scene and Preview treat the music as silent, so such a
+  parameter sits at its "silent" value. Hear them on the timeline.
+
+### The timeline's bar
+
+The timeline picker (**+** adds another timeline), **Length** in seconds (it grows when a clip is put past the
+end), **+ Clip**, **− Clips** (removes the selected clips), **+ Track**, **− Track** (removes the selected track
+with its clips).
+
+### Music strip and the Music… flyout
+
+The strip above the transport shows the song's name and its waveform with the beats; click the waveform to move
+the playhead. **Music…** at its right opens a flyout with everything else about the music:
+
+- **Choose music…** picks the timeline's song and analyses it (beats, tempo, bass/mid/treble). Waveform and beats
+  appear behind the lanes and the timeline grows to the song's length. The analysis is kept in the workspace, so
+  the same file loads at once next time. **No music** removes it.
+- **Add beat and spectrum tracks** adds two tracks over the whole length: the spectrum by height and a pulse on
+  every beat. They are ordinary tracks; change or remove them like any other.
+- **Volume** (0–100 %): how loud the music plays, also for the calibration beeps. It is remembered and changes
+  only what you hear: analysis, beats and what the lights do stay the same.
+- The meters **Bass**, **Mid**, **Treble**, **Level**, **Beat** show live what effects get as music input.
+- **Latency calibration**, see below.
+
+**File types**: mp3, wav, flac, ogg, and AAC as **m4a, aac, mp4** (of an mp4 video, the sound). AAC files are
+converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's `cache/decoded` folder, about
+10 MB per minute; delete those files to free space, they are made again when needed. The show keeps pointing to
+your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
+Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the
+app says it was not found. Copy-protected files (old iTunes purchases, .m4p) cannot be read.
+A file is read up to **3 hours or 2 GB of decoded sound**; a longer one is refused as "too long" (on Linux a
+file over 3 hours is cut there): cut it shorter first.
+
+There is no separate Music screen any more, and a song cannot be played without a timeline. To play a song with
+lights: **Choose music…** on a timeline, add clips (or **Add beat and spectrum tracks**, which is the former
+built-in show), tick **Real lights** and press ▶.
+
+#### Latency calibration
+
+Sound reaches your ears later than the player thinks (Bluetooth: a lot). Calibrate once per audio output.
+
+1. Pick the installation in the top bar, open **Music…**, press **Start calibration**. What was playing stops.
+2. The speakers play a high and a low beep in turn, half a second apart; the lights go on with the high beep and off
+   with the low one.
+3. Move the slider (−500..500 ms) until on/off and the beeps agree. Positive = lights later. No beeps? The
+   status says so when the music **Volume** is at 0 %. Pressing ▶, a preview or a click in the effect list ends the calibration.
+4. **Save for this output**.
+
+The value is kept per audio output and switches by itself when the output changes. An output that was never
+calibrated uses the value calibrated last, and the flyout says so.
+
+### Transport
+
+The row directly above the lanes.
+
+| Control | What it does |
+| --- | --- |
+| **\|◀** | Playhead to the start. |
+| **◀\|** | One frame back. |
+| **▶ / ❚❚** | Play from the playhead, or pause. In a scene: play the scene, or stop it. |
+| **\|▶** | One frame forward. |
+| **■** | Stop: lights off (also ends a preview and the calibration). |
+| `0:06.24 / 0:10.00` | The playhead and the length as minutes:seconds.hundredths, and beside it the **frame** number. |
+| **Snap to beats** | Clip starts and ends, and the tilt wheel, go to the nearest beat. Without music nothing snaps. |
+| **Loop selection** | ▶ repeats only the marked stretch (see Lanes). |
+| **Real lights**, **3D** | Where it plays: on the string, in the view above. From the next start. |
+| **fps** | Frames per second (1–60 are used), from the next start. |
+| **?** | The lanes' mouse actions and the keys below. |
+
+- **A frame** is 1 / fps seconds. A frame step pauses playback and moves the playhead by exactly one frame, never
+  before the start or past the end. If the output to the lights is on, the lights hold that frame; if it is off,
+  stepping lights nothing.
+- While paused the lights hold the playhead's frame and follow it when it is dragged. Playback stops at the end
+  (or starts over at the start of the loop selection).
+
+Keys, while the lanes or the transport have the focus (click the lanes first). Inside a text box they belong to
+the text box.
+
+| Key | What it does |
+| --- | --- |
+| **Space** | Play or pause. |
+| **Left** / **Right** | One frame back / forward (pauses). |
+| **Shift+Left** / **Shift+Right** | One beat back / forward if the music has beats, else 1 s. Does not pause. |
+| **Esc** | Clears the loop selection. |
+| **Ctrl+Z** / **Ctrl+Y** | Undo / redo. |
+
+### Lanes
+
+- The top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
+  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
+  wheel sideways) moves the playhead: right is forwards, left is back, one beat per notch if the timeline has music
+  and **Snap to beats** is on, else 0.25 s per notch. Which way counts as right follows the system's scroll
+  settings; a trackpad's sideways swipe does the same, one step per full notch of travel.
+- **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to
+  beats like clips do). While **Loop selection** is ticked, ▶ repeats only that stretch, on the lights, in the
+  view and in the music; its range is shown beside the box. A right click without dragging, or **Esc**, clears it.
+  If the music cannot start again at the loop's start (the sound device went away), the loop stops and says why.
+  The selection is not part of the show: it is not saved and not undone.
+
+### Groups and linked copies (left)
+
+A group is a piece of timeline to reuse. Every copy follows it.
+
+1. Select clips (Ctrl+click), **Group the selected clips**. They are replaced by one copy of the new group. Rename
+   the selected group in the box under the list.
+2. **Place copy** puts another copy at the playhead on the selected track.
+3. **Edit group** opens the group's content in the lanes (purple line above the timeline's bar); changes there
+   change every copy. **Back to the timeline** returns.
+4. While editing a group: select a clip, pick a parameter under **Adjustable on copies**, **Make adjustable**.
+5. Back on the timeline, select a copy: tick a parameter under **Own values** to give this copy its own value
+   (fixed, keys or music); unticked, it follows the group. **Remove these values** drops them again.
+6. A copy **longer or shorter than the group**: **Loop** starts over, **Crop** goes dark, **Stretch** plays slower
+   or faster.
+7. **Make independent** gives the selected copy a group of its own ("… copy"); editing either no longer changes the other.
+
+A group cannot contain itself, and clips inside a group are kept within its length.
+
+### Properties (right)
+
+On the timeline: the selected **Track** (its name) and **Clip** (**Start**, **Length**, **Fade in**, **Fade
+out**, in seconds), then the effect. In a scene: the layers list, then the selected layer's effect.
+
+The effect's properties are in **sections** that fold: click a heading to close or open it. Which ones are open is
+remembered per section until the app closes.
+
+| Section | Content |
+| --- | --- |
+| **Layer**, or **Track: _name_** | Blend, priority, opacity, white light. On the timeline these belong to the **track** and apply to all its clips; the heading names the track. |
+| **Color** | Color (sliders or `#RRGGBB`, with a swatch of the color as it is now) and the **Palette**, each palette with its colors as a strip: the show's own palettes first, then the built-in ones. For effects that have them. |
+| **Effect** | The effect's parameters; **Saved in** percent or meters; **Shell only** (Sphere); **Moves along** (axis). |
+| **Ball 1**, **Ball 2**, … | One section per ball of Balls. |
+| **Position** | The center (`x`, `y`, `z`) of effects with a place. |
+| **Expression** | The formulas of the Expression effect. |
+| **Masks** | Where the layer or track shows. |
+
+- **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades it.
+- **Priority**: higher draws on top; equal priorities go by order.
 - **White light instead of colors**: every LED keeps the brightness the effect gives it but loses its color.
   Strings with white LEDs (RGBW, AWW) then light those; plain RGB strings mix an even white. Brightness is that
   of the brightest color channel, so a full red or blue becomes a full white.
-- **Color** (sliders or `#RRGGBB`), **Palette**, **Moves along** (axis): shown for effects that have them. A small
-  swatch beside the color shows it as it is now. The **Palette** list shows each palette's colors as a strip in
-  front of its name: the show's own palettes first, then the built-in ones.
-- Each parameter is one of:
-  - **Constant**: slider and number box (the box takes values outside the slider's range; the slider then grows to reach them).
-  - **Keyframes**: "at N s: value" entries, **Add key**. Each key also says how the value gets from it to the next
-    key: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or
-    **Ease in-out**. The choice on the last key does nothing.
-  - **Music**: an input (Bass, Mid, Treble, Level, BeatPulse) mapped from a value at silence to a value at full input.
-  - **Formula**: one formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`,
-    with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Constant starts
-    with the constant as the formula. A broken formula is kept, says what is wrong in red and gives 0. For
-    positions and sizes the result is the value as it is saved, not as it is shown: 0 to 1 across the
-    installation (0.5 is the middle), or meters if the effect is saved in meters.
+
+#### A parameter
+
+One row: the name with its **?**, the value box with its unit, and the **mode switch**; the slider is below.
+
+| Mode | Symbol | The value is |
+| --- | --- | --- |
+| **Fixed** | = | One number: slider and box (the box takes values outside the slider's range; the slider then grows to reach them). |
+| **Keys** | ◆ | Keyframes. The **key strip** shows the keys as diamonds from the start to the end of the clip; click one to pick its row. A row is the time ("at N s"), the value with its unit and **✕** to remove it; on its second line, how the value gets from this key to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. The choice on the last key does nothing. **Add key** adds one. On a clip, times count from the clip's start. |
+| **Music** | ♫ | An input (Bass, Mid, Treble, Level, BeatPulse) mapped from the value at **Silent** to the value at **Full**. |
+| **Formula** | f(x) | One formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`, with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Fixed starts with the fixed value as the formula. A broken formula is kept, says what is wrong in red and gives 0. The unit beside the box says what the result is counted in: for positions and sizes it is the value as it is saved, not as it is shown: 0 to 1 across the installation (0.5 is the middle), or meters if the effect is saved in meters. |
+
+#### Effects with more to say
+
 - **Sphere**: center and radius are **Saved in** percent or meters. Percent carries over to other installations;
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
-- **Balls** (family Shape): one or more balls of light (up to 64). Each ball has its own box, **Ball 1**, **Ball 2**, …,
+- **Balls** (family Shape): one or more balls of light (up to 64). Each ball has its own section, **Ball 1**, **Ball 2**, …,
   with a color (sliders or `#RRGGBB`) and the parameters `x`, `y`, `z` (center), `radius`, `inner` (radius of a hole
-  in the middle, 0 = solid), `softness` and `brightness`. Every one of them can be a constant, keyframes, music or
+  in the middle, 0 = solid), `softness` and `brightness`. Every one of them can be fixed, keys, music or
   a formula, so a ball can move, grow and pulse. **Add ball** adds one a little beside the last; **Remove ball**
   removes that ball (one always stays). **Saved in** percent or meters works as for Sphere. Where balls overlap,
   the brightest wins per color channel.
-- **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is the parameters `x`, `y`, `z`, shown in the unit from
+- **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is the parameters `x`, `y`, `z` (section **Position**), shown in the unit from
   Settings like a sphere's and saved in percent. Like any parameter they can be keyframed or follow the music or a
   formula, so the center can move. Older shows keep their center.
 - **Expression**: three formulas (RGB or HSV) using `x y z` (0..1), `r`, `a` (angle), `h` (height), `i` (LED number),
@@ -405,9 +623,10 @@ and masks. The open show is shared with the Timeline screen.
   read its value as `b`. That gives all channels the same pattern (`b`, `b`, `b`) or a shifted one
   (`b`, `frac(b + 0.33)`, `frac(b + 0.66)`) without writing it three times. Without a base, `b` is 0.
 
-### Masks
+#### Masks
 
-A mask limits where a layer shows. **Add mask** after picking a kind; with several masks an LED must pass all of them.
+A mask limits where a layer or a track shows. **Add mask** after picking a kind; with several masks an LED must
+pass all of them.
 
 | Kind | Selects |
 | --- | --- |
@@ -421,7 +640,7 @@ A mask limits where a layer shows. **Add mask** after picking a kind; with sever
 Device masks refer to devices and groups by identity. A show opened on an installation that lacks them says so in
 red at the top; those layers light nothing there.
 
-### Units
+#### Units
 
 Positions and sizes are shown in the unit chosen under **Settings**. Changing "Saved in" on a sphere, balls or a mask keeps
 it where it is and only changes what is stored (a formula is not a number: it stays as written). Before an installation is scanned nothing can be converted and
@@ -430,142 +649,39 @@ numbers are shown as stored.
 ### Placing an effect on the view
 
 Effects with a place show it in the view as a ring with a label: the **Center** of Sphere Pulse, Ripples, Beat Burst
-and Sphere, and one ring per ball of Balls (**Ball 1**, **Ball 2**, …, in the ball's color). Select the layer, then
-drag a ring.
+and Sphere, and one ring per ball of Balls (**Ball 1**, **Ball 2**, …, in the ball's color). Select the layer or
+clip, then drag a ring. The view has rings once the installation is scanned.
 
 - In the 3D view the ring moves in the screen plane, at its own depth; turn the view to move it in depth. A drag
   that starts on a ring does not turn the view.
 - On a wall the ring moves on the wall (x and y). With a single ring, a click anywhere on the wall puts it there.
-- The x, y and z parameters follow as you drag. A plain number just changes. Keyframes: the key at the start of the
-  effect (0 s) is set, or added if there is none. On the Timeline it is the key at the playhead instead.
+- The x, y and z parameters follow as you drag. A fixed number just changes. Keys in a scene: the key at the start
+  of the effect (0 s) is set, or added if there is none. Keys on the timeline: the key at the playhead (counted
+  from the clip's start) is changed, or one is added there, so: move the playhead, drag, move the playhead, drag,
+  and the effect travels between those places. With the playhead before or after the clip the clip's start or end
+  is set.
 - A coordinate that follows a formula or the music is not changed; the status line says so. The other coordinates
   still move.
+- One drag is one **Undo** step. Dragging a ring pauses playback (the ring would otherwise run away with the
+  playhead); press ▶ to go on.
 
-### Play and preview
-
-- **Real lights** and **3D view** choose where it plays (tick at least one). They and **Frames per second** apply
-  from the next start.
-- **Play scene** plays the whole scene until **Stop (lights off)**.
-- **Preview** shows the selected layer alone for the number of seconds next to **Loop**: looping until
-  **Stop preview** if Loop is ticked, once per press if not. If a scene was playing it continues afterwards.
-- **Preview a group instead of the layer** previews a timeline group for its own length.
-- Edits apply while it plays.
-
-Music-bound parameters get no music here: Play scene and Preview treat the music as silent, so such a parameter
-sits at its "silence" value. Hear them on the Timeline or Music screen.
-
-## 8. Timeline
-
-Arranges clips over time, against a song if the timeline has one. Layout: left = show, timeline, scenes, groups,
-output; middle = lanes, below them the effect list and the 3D view; right = the selected track and clip.
-
-- **Timeline**: **Add** makes another one; **Length** in seconds (grows when a clip is put past the end).
-- **Music…** picks the timeline's song (mp3, wav, flac, ogg, m4a, aac, mp4 – see Music): waveform and beats appear behind the lanes and the
-  timeline grows to the song's length. **No music** removes it.
-- **Volume** beside the time: how loud the song plays while you work. The same setting as on the Music screen.
-- Lanes: the top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
-  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
-  wheel sideways) moves the playhead: right is forwards, left is back, one beat per notch if the timeline has music
-  and **Snap to beats** is on, else 0.25 s per notch. Which way counts as right follows the system's scroll
-  settings; a trackpad's sideways swipe does the same, one step per full notch of travel.
-- **Effect list** (below the lanes, the same list as on the Effects screen): **drag** an effect onto a track to
-  make a clip where you drop it, 4 s long (start and end snap to beats if snapping is on). Double-click an effect,
-  or pick it and press **Add clip**, to place it at the playhead on the selected track, 2 s long.
-  **Click** an effect to see it on the lights first: it plays alone, looping, while the list has the focus (a
-  playing timeline pauses for it). Click the lanes – the playhead or a clip – or anything else and it ends: the
-  lights show the playhead's frame again if the output was on, else they go off. **Play** and **Stop** end it too.
-  **Remove clips**, **Add track**, **Remove track**. **Save as preset** under the list saves the selected clip's
-  effect (see Effects, Presets).
-- **Loop selection**: drag with the **right** mouse button across the lanes to mark a stretch (shaded; it snaps to
-  beats like clips do). While **Loop selection** is ticked, **Play** repeats only that stretch, on the lights, in
-  the 3D view and in the music. A right click without dragging, or **Esc** (not while typing in a text box), clears it.
-  If the music cannot start again at the loop's start (the sound device went away), the loop stops and says why. The selection is not part
-  of the show: it is not saved and not undone.
-- **Snap to beats**: clip starts and ends go to the nearest beat. Without music nothing snaps.
-- Right panel: the **track** carries blend, priority, opacity, white light and masks for all its clips; the **clip** has start,
-  length, fade in, fade out and the effect's parameters. Keyframe times count from the clip's start.
-- **Placing on the view**: the selected clip's center or balls show as rings in the view, where they are at the
-  playhead (see Effects, Placing an effect on the view). Drag a ring to move it. A keyframed coordinate gets a key
-  at the playhead (counted from the clip's start), or the key there is changed, so: move the playhead, drag, move
-  the playhead, drag, and the effect travels between those places. With the playhead before or after the clip the
-  clip's start or end is set. One drag is one **Undo** step. Dragging a ring pauses playback (the ring would
-  otherwise run away with the playhead); press **Play** to go on.
-- **Place scene**: puts the selected scene (from the Effects screen) at the playhead, 4 s long, each switched-on
-  layer as a clip on a new track. The clips are copies; later changes to the scene do not reach them.
-- **Undo** / **Redo** (Ctrl+Z / Ctrl+Y, up to 50 steps) cover clips, tracks and groups, and what was changed on
-  the Effects screen: the two screens share one history for the open show, so Undo here can take back a scene or
-  layer change made there. A text box that has the focus keeps
-  Ctrl+Z for its own text.
-- **Play** / pause, **Stop (lights off)**. While paused the lights hold the playhead's frame and follow it when
-  dragged. Playback stops at the end (or starts over at the start of the loop selection).
-- **Save** the show (left column); the timeline is part of it.
-
-### Groups and linked copies
-
-A group is a piece of timeline to reuse. Every copy follows it.
-
-1. Select clips (Ctrl+click), **Group the selected clips**. They are replaced by one copy of the new group.
-2. **Place copy** puts another copy at the playhead on the selected track.
-3. **Edit group** opens the group's content in the lanes (purple bar); changes there change every copy.
-   **Back to the timeline** returns.
-4. While editing a group: select a clip, pick a parameter under **Adjustable on copies**, **Make adjustable**.
-5. Back on the timeline, select a copy: tick a parameter under **Own values** to give this copy its own value
-   (constant, keyframes or music); unticked, it follows the group.
-6. A copy longer or shorter than its group: **Loop** starts over, **Crop** goes dark, **Stretch** plays slower or faster.
-7. **Make independent** gives the selected copy a group of its own ("… copy"); editing either no longer changes the other.
-
-A group cannot contain itself, and clips inside a group are kept within its length.
-
-## 9. Music
-
-- **Open music…** loads and analyses a file (beats, tempo, bass/mid/treble). The analysis is kept in the workspace,
-  so the same file loads at once next time. Click the waveform to seek; the meters show what effects get as music input.
-- **File types**: mp3, wav, flac, ogg, and AAC as **m4a, aac, mp4** (of an mp4 video, the sound). AAC files are
-  converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's `cache/decoded` folder, about
-  10 MB per minute; delete those files to free space, they are made again when needed. The show keeps pointing to
-  your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
-  Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the
-  app says it was not found. Copy-protected files (old iTunes purchases, .m4p) cannot be read.
-  A file is read up to **3 hours or 2 GB of decoded sound**; a longer one is refused as "too long" (on Linux a
-  file over 3 hours is cut there): cut it shorter first.
-- **Volume** (0–100 %): how loud the music plays, here, on the Timeline screen and for the calibration beeps. It
-  is remembered and changes only what you hear: analysis, beats and what the lights do stay the same.
-- **Lights**: pick an installation and a show (and, if the show has several, which timeline; the first one unless
-  you choose), **Play with lights**. "Built-in: beat and spectrum" needs no show.
-  A saved show plays its **first** timeline; use the Timeline screen to play another one. **Lights off** stops the
-  lights and lets the music play on.
-
-### Latency calibration
-
-Sound reaches your ears later than the player thinks (Bluetooth: a lot). Calibrate once per audio output.
-
-1. Pick the installation under **Lights**. **Start calibration**.
-2. The speakers play a high and a low beep in turn, half a second apart; the lights go on with the high beep and off
-   with the low one.
-3. Move the slider (−500..500 ms) until on/off and the beeps agree. Positive = lights later. No beeps? The
-   status says so when the music **Volume** is at 0 %.
-4. **Save for this output**.
-
-The value is kept per audio output and switches by itself when the output changes. An output that was never
-calibrated uses the value calibrated last, and the screen says so.
-
-## 10. Bake, backup and packages
-
-All three are on the **Bake** screen.
+## 6. Output: Bake and Backup
 
 ### Bake
 
-Stores a scene or a stretch of a timeline on the controllers as a movie. It then plays without the app, in a loop,
-without music.
+Stores a scene or a stretch of a timeline of the **open show** on the controllers as a movie. It then plays
+without the app, in a loop, without music.
 
-1. Pick **Installation**, **Show**, **Scene or timeline**.
-2. **From** / **To** in seconds. For a scene, To is how long it runs before it loops.
-3. **Frames per second (at most)**: the movie uses the lowest of this, what each device plays, and what the
-   frame-rate test measured for a full-change frame. Fewer frames per second = longer movie in the same room.
-4. **Movie name** (up to 32 characters).
-5. **Check room on the devices** says whether it fits. The app keeps a reserve on top of the movie's own frames
+1. Pick the installation and the show in the top bar. The show is baked as it is open, unsaved changes included
+   (the status line says so).
+2. Pick the **Scene or timeline**.
+3. **From** / **To** in seconds. For a scene, To is how long it runs before it loops.
+4. **Frames per second** is the most you want: the movie uses the lowest of this, what each device plays, and what
+   the frame-rate test measured for a full-change frame. Fewer frames per second = longer movie in the same room.
+5. **Movie name** (up to 32 characters).
+6. **Check room on the devices** says whether it fits. The app keeps a reserve on top of the movie's own frames
    (a tenth, at least 6 frames) because devices use some. If it does not fit: shorter or slower.
-6. **Bake and play**: renders, saves a backup, uploads to every device, then starts the movie on all of them.
+7. **Bake and play**: renders, saves a backup, uploads to every device, then starts the movie on all of them.
 
 Things to know:
 
@@ -576,33 +692,40 @@ Things to know:
   drift apart over time. Bake things that do not need to line up across strings, or use one controller.
 - LightShow never deletes movies by itself. **Clear all movies on the devices…** is the only way to make room, and
   the devices can only delete **all** movies at once, including those made in the Twinkly app, which are not backed
-  up and cannot be brought back. It asks for confirmation.
+  up and cannot be brought back. It opens an amber warning with the button that does it: nothing is deleted before that second press.
 
-### Movie backup
+### Backup
 
-Every movie baked here is saved under `backup/` in the workspace before it is uploaded, and listed on the screen:
-that is the backup, nothing needs to be pressed for it. **Copy movies from the devices to the backup** copies what
-the devices hand out; Twinkly firmware known so far does not give stored movies back, so the result line reads
-"not downloadable" for movies from other apps.
+Every movie baked on the Bake screen is saved under `backup/` in the workspace before it is uploaded, and listed
+on the **Backup** screen: that is the backup, nothing needs to be pressed for it. **Copy movies from the devices**
+(for the installation in the top bar) copies what the devices hand out; Twinkly firmware known so far does not
+give stored movies back, so the result line reads "not downloadable" for movies from other apps. Bake and Backup
+share the connection to the devices: one job at a time, **Cancel** stops it.
+
+## 7. Settings
+
+- **Coordinates shown in**: **Meters** or **Percent** (of the installation's bounding box). It changes how numbers
+  are shown and entered everywhere; stored values keep their own unit.
+- **Workspace folder**: where everything is saved (section 2).
 
 ### Packages
 
 A `.lightshow` file (a zip) carries a project to another computer or the phone.
 
-- **Export**: tick installations and shows, **Export package…**. Included: the ticked installations (positions,
+- **Export**: tick installations and shows, **Export…**. Included: the ticked installations (positions,
   groups, their devices with addresses, and the camera stops of their saved scan, so a stop can be added where the
-  package arrives), the ticked shows, the music analysis. **Include the music files** adds the music files from the
+  package arrives), the ticked shows, the music analysis. **Include music files** adds the music files from the
   workspace's music folder. Not included: the device list, settings, movie backup, unsaved scan stops.
-- **Import**: **Import package…**. Nothing is overwritten: what clashes comes in as "name (2)", what is already
+- **Import**: **Import…**. Nothing is overwritten: what clashes comes in as "name (2)", what is already
   there unchanged is left alone. The report lists everything. If anything in the package is wrong, nothing is imported.
-- **Import: add the package's devices…** also puts the installations' devices, with the addresses written in the
-  package, into your device list. Leave it off for a package from someone else's network.
+- **Add the package's devices** also puts the installations' devices, with the addresses written in the
+  package, into your device list on import. Leave it off for a package from someone else's network.
 - A show's music path is only kept if the music file came in the package. Otherwise the report says to pick the
-  music again on the Timeline screen.
+  music again (Show, **Music…**, **Choose music…**).
 
 Typical use: scan and edit on the desktop, export with music, copy the file to the phone, import there.
 
-## 11. Troubleshooting
+## 8. Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
@@ -615,31 +738,34 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | Still low | Tick **Save debug frames**, capture, and look at `scan-debug/<time>/` in the workspace: the pictures show at once whether they are too bright, too dark or blurred, and `stats.json` says how many blobs were dropped by which guard. `--decode <folder> <led count>` runs the decoder on it again. |
 | Every tree stop ends as "camera moved" | Use a tripod or lean the camera on something. With a shaky hand-held phone, untick "as soon as the lights change". |
 | Strobe or flashes out of step with the rest | Devices → **Always sent as frames**. |
-| Stutter, broken colors at high frame rates | Run the frame-rate test; lower **Frames per second**. |
+| Stutter, broken colors at high frame rates | Run the frame-rate test; lower **fps** in the Show transport. |
 | "m4a, aac and mp4 files need the program 'ffmpeg'" (Linux) | Install ffmpeg, or use an mp3, wav or flac file. |
 | "Windows could not decode the file" | The file is copy-protected or not AAC; on Windows N install the Media Feature Pack. |
-| Lights and music out of step | Music → Latency calibration, for the audio output in use. |
-| "The music … is not there any more" / "is on another computer and is not opened" | Pick the file again with **Music…** on the Timeline screen. |
+| Lights and music out of step | Show, **Music…**, Latency calibration, for the audio output in use. |
+| "The music … is not there any more" / "is on another computer and is not opened" | Pick the file again: Show, **Music…**, **Choose music…**. |
 | Bake: "has room for only N" | Shorter stretch, fewer frames per second, or Clear all movies (read the warning). |
 | A red line at the top of the app at start | A workspace file could not be read; the line names it. |
+| Space or the arrow keys do nothing on Show | The focus is in a text box, or outside the lanes: click the lanes. |
+| The lights stay dark when stepping frames | Tick **Real lights** and press ▶ once: a frame step holds the frame only while the output is on. |
 
-## 12. Known limits
+## 9. Known limits
 
 - **Audio is unverified without speakers**: music playback, play-in-step and the latency calibration were built
   and tested without listening to them. Expect to calibrate, and report what is off.
 - **AWW channel order is unconfirmed**: for amber/warm/cold strings the byte order (amber, warm, cold) and the color
   mapping are guesses. If colors look swapped on the AWW string, that is the place (`ColorEncoder.AwwOrder`).
 - **Android has not been run on a device.** Build and packaging work; camera, permissions, audio output naming and
-  the file picker are untested. Correct, Effects and Timeline use fixed desktop columns and are cramped on a phone;
-  Devices, Installations, Scan, Music and Bake are the screens to use there.
-- **Music-bound parameters are silent in preview**: Play scene and Preview on the Effects screen (and group
-  previews) render without music.
+  the file picker are untested. On a narrow window the Show screen folds its side panels behind **Effects** and
+  **Properties** (basic); steps 2 and 3 of Scan keep their desktop columns and are cramped on a phone.
+- **Music-bound parameters are silent in a scene**: playing a scene and Preview (and group previews) render
+  without music.
+- A song cannot be played without a timeline (the former Music screen could).
 - Fixed exposure: Windows only. Linux has no exposure control; Android offers exposure compensation.
 - Several controllers baked with the same movie drift apart (no device sync).
 - Only Twinkly devices.
 - The `--scan` command does wall scans only; tree scans need the app.
 - The workspace folder can only be changed with `LIGHTSHOW_WORKSPACE`.
-- Fill gaps is not available in demo mode, and what it places is lost when a later scan is saved (it is not part
+- What Fill gaps places is lost when a later scan is saved (it is not part
   of the stops). On a tree a light is also refused when any placed LED, even one on the far side, projects within
   2 pixels of it.
 - The verification stop cannot tell "all fine" from "camera position not found".

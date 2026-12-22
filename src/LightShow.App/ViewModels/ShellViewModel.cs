@@ -45,6 +45,7 @@ public sealed partial class ShellViewModel : ObservableObject
             document.OfferRestore();
         }
         Pages = [.. pages];
+        foreach (var first in Pages.Where(p => p.Group != p.Title).DistinctBy(p => p.Group)) first.GroupHeader = first.Group;
         ShowPage = Pages.OfType<ShowViewModel>().FirstOrDefault();
         foreach (var bake in Pages.OfType<BakeViewModel>())
             bake.PropertyChanged += (_, e) =>

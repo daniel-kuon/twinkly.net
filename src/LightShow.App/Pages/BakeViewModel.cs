@@ -14,8 +14,8 @@ public sealed record BakeSource(string Text, Scene? Scene, Timeline? Timeline)
     public override string ToString() => Text;
 }
 
-/// <summary>Stores a scene or a stretch of a timeline on the devices as a movie, backs up the devices' movies and moves
-/// projects between devices as packages. No error leaves this class; they end up in <see cref="Status"/>.</summary>
+/// <summary>Stores a scene or a stretch of a timeline on the devices as a movie and backs up the devices' movies
+/// (the latter is shown on the Backup screen, <see cref="BackupPageViewModel"/>). No error leaves this class; they end up in <see cref="Status"/>.</summary>
 public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
 {
     private readonly Workspace _workspace;
@@ -28,7 +28,7 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
 
     /// <param name="document">The show open on the Show screen (picked in the top bar): it is baked
     /// as it is there, unsaved changes included, also before it was ever saved. Null gives this screen one of its own.</param>
-    public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null, ShowDocument? document = null) : base("Bake")
+    public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, ShowDocument? document = null) : base("Bake", "Output")
     {
         _workspace = workspace;
         _settings = settings;
@@ -44,14 +44,12 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
             if (e.PropertyName == nameof(ShowDocument.IsDirty) && !IsBusy) NoteUnsaved();
         };
         Backup = new BackupViewModel(workspace);
-        Packages = new PackageViewModel(workspace, picker, Refresh);
         Refresh();
     }
 
     /// <summary>The open show: what is baked.</summary>
     public ShowDocument Document { get; }
     public BackupViewModel Backup { get; }
-    public PackageViewModel Packages { get; }
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
@@ -87,7 +85,6 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
         LoadSources(); // the show may have been edited on another screen
         NoteUnsaved();
         Backup.Refresh();
-        Packages.Refresh();
     }
 
     private void ShowChanged()
@@ -204,6 +201,31 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     }
 }
 
+/// <summary>The Backup screen: the movie backup of <see cref="BakeViewModel"/>, which runs its device jobs, on a
+/// screen of its own. Both screens have one installation selection, one status and one job at a time.</summary>
+public sealed class BackupPageViewModel : PageViewModel, IInstallationPage
+{
+    public BackupPageViewModel(BakeViewModel bake) : base("Backup", "Output")
+    {
+        Bake = bake;
+        bake.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(BakeViewModel.Selected)) OnPropertyChanged(nameof(Selected));
+        };
+    }
+
+    public BakeViewModel Bake { get; }
+    public ObservableCollection<InstallationChoice> Installations => Bake.Installations;
+
+    public InstallationChoice? Selected
+    {
+        get => Bake.Selected;
+        set => Bake.Selected = value;
+    }
+
+    public override void Entered() => Bake.Refresh();
+}
+
 /// <summary>The movie backup: what is in it, and copying the devices' movies into it.</summary>
 public sealed partial class BackupViewModel(Workspace workspace) : ObservableObject
 {
@@ -260,8 +282,7 @@ public sealed partial class PackageChoice(bool isShow, string id, string text) :
 }
 
 /// <summary>Export and import of <c>.lightshow</c> packages (<see cref="ProjectPackage"/>).</summary>
-/// <param name="imported">Called after an import changed the workspace.</param>
-public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? picker, Action? imported = null) : ObservableObject
+public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? picker) : ObservableObject
 {
     public ObservableCollection<PackageChoice> Choices { get; } = [];
     /// <summary>Also pack the music files, not only their analysis.</summary>
@@ -319,6 +340,6 @@ public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? p
         bool devices = AddDevices;
         var report = await Task.Run(() => ProjectPackage.Import(workspace, from, devices));
         Status = "Imported:\n" + string.Join("\n", report);
-        imported?.Invoke();
+        Refresh(); // what came in can go out again
     }
 }

@@ -226,7 +226,7 @@ public sealed partial class InstallationsViewModel : PageViewModel
     private List<string>? _loading; // collects the problems while Refresh runs
 
     /// <param name="openScan">Shows the scan screen; the installation to scan is <see cref="AppSettings.LastInstallationId"/>.</param>
-    public InstallationsViewModel(Workspace workspace, AppSettings settings, Action? openScan = null) : base("Installations")
+    public InstallationsViewModel(Workspace workspace, AppSettings settings, Action? openScan = null) : base("Installations", "Setup")
     {
         _workspace = workspace;
         _settings = settings;

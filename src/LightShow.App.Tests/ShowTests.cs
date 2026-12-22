@@ -815,7 +815,7 @@ public sealed class ShowTests : IDisposable
         _ws.DeleteInstallation("a");
         _ws.SaveInstallation("tree", tree);
 
-        PageViewModel[] pages = [new("Devices"), new("Installations"), new("Scan"), _show, new("Bake"), new("Settings")];
+        PageViewModel[] pages = [new("Devices", "Setup"), new("Installations", "Setup"), new("Scan"), _show, new("Bake", "Output"), new("Backup", "Output"), new("Settings")];
         var shell = new ShellViewModel(pages, new StartupInfo(), _engine, _doc, settings: _settings);
         var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
         window.Show();

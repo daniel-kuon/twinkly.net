@@ -97,7 +97,7 @@ public sealed partial class DevicesViewModel : PageViewModel
     private Task _identifying = Task.CompletedTask;
     private IDisposable? _testLease; // the session's hardware lease, held while the frame-rate test is open
 
-    public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices")
+    public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices", "Setup")
     {
         _workspace = workspace;
         _session = session;

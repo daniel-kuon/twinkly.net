@@ -11,10 +11,11 @@ public sealed class ViewModelTests : IDisposable
     private ShellViewModel Shell() => App.CreateShell(Workspace.Open(_root), new AppSettings());
 
     [Fact]
-    public void Shell_lists_the_seven_screens_in_order_and_starts_on_devices()
+    public void Shell_lists_the_screens_in_groups_and_starts_on_devices()
     {
         var shell = Shell();
-        Assert.Equal(["Devices", "Installations", "Scan", "Show", "Bake", "Settings"], shell.Pages.Select(p => p.Title));
+        Assert.Equal(["Devices", "Installations", "Scan", "Show", "Bake", "Backup", "Settings"], shell.Pages.Select(p => p.Title));
+        Assert.Equal(["Setup", null, null, null, "Output", null, null], shell.Pages.Select(p => p.GroupHeader));
         Assert.Equal("Devices", shell.CurrentPage.Title);
     }
 

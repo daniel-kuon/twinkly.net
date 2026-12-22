@@ -1,9 +1,12 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LightShow.App.Pages;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
 
@@ -44,8 +47,9 @@ public sealed class ShellViewTests : IDisposable
     {
         var (_, nav) = Show(1200);
         Assert.Equal(Dock.Left, DockPanel.GetDock(nav));
-        Assert.Equal(6, nav.ItemCount);
+        Assert.Equal(7, nav.ItemCount);
         Assert.Equal(Orientation.Vertical, nav.GetVisualDescendants().OfType<StackPanel>().First().Orientation);
+        Assert.Equal(["Setup", "Output"], GroupHeaders(nav).Where(t => t.IsEffectivelyVisible).Select(t => t.Text));
     }
 
     [AvaloniaFact]
@@ -54,13 +58,55 @@ public sealed class ShellViewTests : IDisposable
         var (_, nav) = Show(400);
         Assert.Equal(Dock.Bottom, DockPanel.GetDock(nav));
         Assert.Equal(Orientation.Horizontal, nav.GetVisualDescendants().OfType<StackPanel>().First().Orientation);
+        Assert.Equal(7, GroupHeaders(nav).Count);
+        Assert.DoesNotContain(GroupHeaders(nav), t => t.IsEffectivelyVisible); // tabs have no room for them
     }
 
     [AvaloniaFact]
     public void Selecting_a_tab_shows_that_screen()
     {
         var (window, nav) = Show(1200);
+        var shell = (ShellViewModel)((MainView)window.Content!).DataContext!;
+        nav.SelectedIndex = 6;
+        Dispatcher.UIThread.RunJobs();
+        Assert.IsType<SettingsViewModel>(shell.CurrentPage);
+        Assert.Single(window.GetVisualDescendants().OfType<SettingsView>());
         nav.SelectedIndex = 5;
-        Assert.IsType<SettingsViewModel>(((ShellViewModel)((MainView)window.Content!).DataContext!).CurrentPage);
+        Dispatcher.UIThread.RunJobs();
+        Assert.IsType<BackupPageViewModel>(shell.CurrentPage);
+        Assert.Single(window.GetVisualDescendants().OfType<BackupView>());
+    }
+
+    private static List<TextBlock> GroupHeaders(ListBox nav) => [.. nav.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("navgroup"))];
+
+    private static string Here([CallerFilePath] string path = "") => path;
+
+    /// <summary>Not a test: draws the shell on the Bake, Backup and Settings screens into the plan's folder, to look at.
+    /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshots_of_the_navigation</c>.</summary>
+    [AvaloniaFact]
+    public async Task Screenshots_of_the_navigation_bake_backup_and_settings()
+    {
+        if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
+        string folder = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure"));
+        var workspace = Workspace.Open(_root);
+        workspace.SaveInstallation("tree", new LightShow.Core.Installation { Name = "Christmas tree" });
+        workspace.SaveShow("Xmas", new LightShow.Effects.Show());
+        var shell = App.CreateShell(workspace, new AppSettings());
+        var window = new Window { Width = 1100, Height = 760, Content = new MainView { DataContext = shell } };
+        window.Show();
+        foreach (var (title, file) in ((string, string)[])[("Bake", "nav-bake.png"), ("Backup", "backup.png"), ("Settings", "settings.png"), ("Devices", "devices.png"), ("Installations", "installations.png")])
+        {
+            shell.NavigateCommand.Execute(title);
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            using var frame = window.CaptureRenderedFrame();
+            Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+            frame.Save(Path.Combine(folder, file));
+#pragma warning restore CS0618
+        }
+        await shell.ShutdownAsync();
+        window.Close();
     }
 }
