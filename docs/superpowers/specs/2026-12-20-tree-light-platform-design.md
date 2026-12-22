@@ -665,3 +665,85 @@ User accepted my picks: a designed effect is a **layer stack** (several effects 
   name, Ctrl+Space lists everything available with a one-line description: position/time variables, music inputs,
   functions, constants, the designed effect's parameters (when inside one). Enter/Tab accepts, Esc closes.
 - Old shows and presets keep loading; a designed effect missing from a show renders dark and says so.
+
+## Additions round 9 (2026-12-22): setup wizard
+
+User's words: "Add a wizard to configure new devices that does all needed steps, scanning and correcting issues".
+The user was away; every choice below is mine, with its reason.
+
+### Intent and who it is for
+- Someone with new lights (a first string on first start, or another one later) who wants them ready for a show
+  without knowing the order of Devices → Installations → frame-rate test → Scan → Correct → Check. Today that order
+  lives only in the user guide; the wizard walks it, checks each step's result and fixes what can be fixed
+  automatically. Experts keep the separate screens; nothing there changes behaviour.
+
+### Steps
+One page, a step bar (display only) and **Back · Next** at the bottom, **Cancel** at the left.
+1. **Lights**: searches the network once on entering (no LED lights for a search) and lists every known device with
+   a tick, its name (editable), LED count, color format and firmware. New devices (in no installation) are ticked.
+   **Add** by IP for networks where the search finds nothing. **Test colors** lights that string red, green, blue,
+   then white (on RGBW the white channel), then off: it shows which string it is and whether the colors are right.
+   Next connects every ticked device and stays (with a warning) if one does not answer or reports 0 LEDs; an
+   unknown firmware is a visible note, not a stop.
+2. **Installation**: a new one (name = the first ticked device's name) or an existing one (the lights are added at
+   its end; a scanned one warns that it must be scanned again). Shape: **Tree (3D)** with its height or
+   **Wall (2D)** with its width, in m. Next writes the installation and makes it the one every screen uses.
+3. **Speed** (optional): per ticked device its frame timing and **Test…**, the existing frame-rate test in place.
+   Next without testing skips it.
+4. **Scan**: the Scan screen's step 1 as it is, set to the shape and size of step 2. Next saves the result if it is
+   not saved yet; without a saved scan Next stays. **Scan later** ends the wizard without a scan.
+5. **Fix**: an automatic check without lights (how many LEDs need a look). **Fix automatically** (one press) looks
+   for the missing LEDs with the camera (Fill gaps), puts stray LEDs (uncertain or not seen and far from their
+   string neighbours) between their neighbours (status Interpolated) and saves. Below, the Correct step as it is,
+   for one-by-one fixes (drag, nudge, interpolate, mark as correct, click to place). Nothing to fix: the step says so.
+6. **Check** (optional): the Check step as it is (tree: automatic check from a new spot; wall: slice check).
+7. **Done**: what was set up (devices, installation, LEDs measured / uncertain / by hand, speed tested or not) and
+   the next moves: **Open Show**, **Scan screen**, **Set up more lights**.
+
+### Entry points
+- Navigation: **New lights**, first entry of the Setup group.
+- **Set up new lights…** on Devices and on Installations.
+- First start (no devices and no installations): the app opens on the wizard instead of Devices.
+
+### Back, Next, Cancel, what is saved when
+- Back and Next first stop what the step lit (as between the Scan screen's steps, bounded by the same leave wait);
+  the next step is usable only then. Going back keeps every result; Next on an earlier step again updates what it
+  wrote (the same installation, never a second one).
+- Saved at confirmed points only, each in its usual place: devices on search/Add (the device list, as Devices does:
+  facts about the network, kept), the installation on Next of step 2, frame timing on the test's Fit & save, the
+  scan on its Save (or Next of step 4), corrections on Fix automatically / Next / leaving. Captured but unsaved stops
+  are the Scan screen's draft (offered again).
+- Cancel stops the step, then: if this run created an installation it asks **Keep it** (finish later) or
+  **Delete it** (also its stops); otherwise it just ends. Devices, timings and an existing installation's saved
+  scan or corrections are never undone by Cancel. Cancel returns to Devices; the wizard starts again at step 1.
+- Leaving the wizard by the navigation keeps its place in memory for the session; coming back continues there.
+- Resuming after a restart: step 1 lists **Unfinished** installations (devices but not scanned, devices changed,
+  or unsaved stops) with **Continue**, which goes straight to Scan with that installation.
+
+### Reuse
+The wizard owns no device, scan or correction logic. It drives the existing view models: `DevicesViewModel`
+(search, Add, connect, the frame-rate test), `InstallationItemViewModel` (device ticks, so an existing installation
+changes exactly as on the Installations screen), `ScanPageViewModel` with its `ScanViewModel` and
+`CorrectionViewModel` (same instances as the Scan screen; only one page is entered at a time). New logic lives
+where it also helps the other screens: the color test on devices, the firmware note, "put stray LEDs between
+neighbours" on the Correct step.
+
+### No camera
+- Android: the phone is the camera; the Scan step is the handheld walk around the tree as on the Scan screen.
+- Desktop with a webcam: the same with the webcam.
+- No camera (a build without camera support, or none found): the Scan step says so and offers **Scan later**. Done
+  then says how to go on: move the installation to the phone with a package (Settings → Packages), scan there
+  (wizard: **Continue**), and move it back. Fix needs the camera only for finding missing LEDs; putting strays
+  between neighbours works without one. Demo mode stays available.
+
+### Lights safety, per step
+Opening the wizard lights nothing. Lights: only **Test colors** (off afterwards; leaving the step ends it). Speed:
+only the test's **Start** (Close or leaving the step switches off). Scan: only **Capture stop**. Fix: only **Fix
+automatically**, Fill gaps, Find camera or "On the real lights". Check: only **Capture and check** or the slice
+switch. Every step change, Cancel, leaving the page and closing the app stop what was lit and switch it off. Device
+calls take the session's hardware lease as everywhere. The wizard never touches movies.
+
+### Copy
+Short labels (Lights, Installation, Speed, Scan, Fix, Check, Done); one hint line per step saying what to do; an
+explanation is a "?"; warnings at most 120 characters (names cut to 40). Device names, LED counts and firmware come
+from the network and are shown as text only.
