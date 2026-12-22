@@ -1084,7 +1084,7 @@ public sealed partial class LayerViewModel : ObservableObject
             {
                 case DesignParamType.Number:
                     bool ranged = p.Min < p.Max; // only then the use's value is kept inside (as it is rendered)
-                    Params.Add(new ParamViewModel(name, use.Params.GetValueOrDefault(name) ?? new ConstantParam(p.Default),
+                    Params.Add(new ParamViewModel(name, Inside(use.Params.GetValueOrDefault(name) ?? new ConstantParam(p.Default), p),
                         v => _ctx.Edit(() => use.Params[name] = v, (use, name)), range: ranged ? (p.Min, p.Max) : null, unit: p.Unit ?? "", label: p.Shown,
                         fallback: () => p.Default)
                     {
@@ -1106,5 +1106,20 @@ public sealed partial class LayerViewModel : ObservableObject
         PositionParams = [];
         ShapeParams = [];
         OnPropertyChanged(nameof(HasEffectSection));
+
+        // What the editor shows for a value: brought into the parameter's range, as the use is rendered. The show keeps
+        // what it holds until the value is edited.
+        static ParamValue Inside(ParamValue value, DesignParam p)
+        {
+            if (!(p.Min < p.Max)) return value;
+            float In(float v) => Math.Clamp(v, p.Min, p.Max);
+            return value switch
+            {
+                ConstantParam c => new ConstantParam(In(c.Value)),
+                KeyframeParam k => new KeyframeParam([.. k.Keys.Select(key => key with { Value = In(key.Value) })]),
+                MusicParam m => new MusicParam(m.Input, In(m.Min), In(m.Max)),
+                _ => value,
+            };
+        }
     }
 }

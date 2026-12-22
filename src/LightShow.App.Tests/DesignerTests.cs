@@ -577,6 +577,7 @@ public sealed class DesignerTests : IDisposable
         _show.Timeline.AddClipCommand.Execute(null);
         Assert.Equal("Glow", _show.Timeline.SelectedClip!.Title);
         Assert.True(_show.Timeline.Editor!.IsDesign);
+        _show.Timeline.SeekCommand.Execute(3.0);
         _show.Timeline.Editor.EditDesignCommand.Execute(null);
         Assert.Equal(ShowMode.Design, _show.Mode);
         Assert.Same(design, _show.Effects.EditedDesign);
@@ -586,6 +587,8 @@ public sealed class DesignerTests : IDisposable
         _show.Effects.Designer!.Name = "Shine";
         _show.Effects.Designer.Params[0].Label = "Tempo";
         await _show.CloseDesignCommand.ExecuteAsync(null);
+        Assert.Equal(3, _show.Timeline.Position); // coming back reads the clips again; the playhead stays and nothing starts
+        Assert.False(_show.IsPlaying || _engine.IsRunning);
         Assert.Equal("Shine", _show.Timeline.SelectedClip!.Title);
         Assert.Equal(("Shine", "Tempo"), (_show.Timeline.Editor!.Title, _show.Timeline.Editor.Params[0].Label));
 
@@ -612,6 +615,13 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal("param:glow", layer.PaletteName);
         Assert.Equal("param:glow", ((HeightGradient)design.Layers[0].Content).PaletteName);
 
+        // A palette parameter added while the layer is open is offered at once; a removed one is the unknown name it now is.
+        _show.Effects.Designer!.AddParamCommand.Execute(DesignParamType.Palette);
+        layer = _show.Effects.Layers[0];
+        Assert.Equal(["param:glow", "param:palette"], layer.Palettes!.Where(p => p.Display != null).Select(p => p.Name));
+        _show.Effects.Designer.RemoveParamCommand.Execute(_show.Effects.Designer.Params.Last());
+        Assert.Equal(["param:glow"], _show.Effects.Layers[0].Palettes!.Where(p => p.Display != null).Select(p => p.Name));
+
         // Outside a design no such entry.
         await _show.CloseDesignCommand.ExecuteAsync(null);
         var outside = new LayerViewModel(new Layer { Content = new HeightGradient() }, Context());
@@ -629,6 +639,8 @@ public sealed class DesignerTests : IDisposable
         });
         _show.Entered();
         Assert.Contains(DesignedEffectInstance.MissingDesign, _show.Notice);
+        Assert.Equal(DesignedEffectInstance.MissingDesign, _show.Timeline.Notice); // each part says it by itself
+        Assert.Equal(DesignedEffectInstance.MissingDesign, _show.Effects.Notice);
         Assert.Single(_show.Notice!.Split('\n'), l => l == DesignedEffectInstance.MissingDesign); // both parts say it; once is enough
         var clip = Assert.Single(_show.Timeline.Clips);
         Assert.Equal("(missing effect)", clip.Title);
@@ -655,6 +667,77 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal(design.Id, use.DefinitionId);
         Assert.Empty(use.Params); // no values of its own: the design's defaults
         Assert.Null(_show.Notice);
+    }
+
+    [AvaloniaFact]
+    public void A_stored_value_outside_the_range_is_shown_inside_it_and_left_as_stored()
+    {
+        var design = GlowDesign();
+        design.Params.Add(new DesignParam { Name = "width", Max = 4 });
+        design.Params.Add(new DesignParam { Name = "depth", Min = 1, Max = 4 });
+        var use = new DesignedEffectInstance { DefinitionId = design.Id };
+        use.Params["speed"] = new ConstantParam(9);
+        use.Params["width"] = new KeyframeParam([new Keyframe(0, -2), new Keyframe(1, 9, Easing.Hold)]);
+        use.Params["depth"] = new MusicParam(MusicInput.Bass, 0, 9);
+        _doc.Show.Timelines.Insert(0, new Timeline { Name = "Song", Length = 10, Tracks = [new Track { Name = "Track 1", Clips = [new Clip { Duration = 2, Content = use }] }] });
+        _show.Entered();
+        _show.Timeline.Select(_show.Timeline.Clips.Single());
+        var shown = _show.Timeline.Editor!.Params;
+        Assert.Equal((4d, 0d, 4d), (shown[0].Value, shown[0].Min, shown[0].Max));
+        Assert.Equal([(0d, 0d, Easing.Linear), (1d, 4d, Easing.Hold)], shown[1].Keys.Select(k => (k.Time, k.Value, k.Easing)));
+        Assert.Equal((MusicInput.Bass, 1d, 4d), (shown[2].Input, shown[2].MusicMin, shown[2].MusicMax));
+
+        // Looking at it changed nothing: the show holds what it held, and there is nothing to undo or save.
+        Assert.Equal(new ConstantParam(9), use.Params["speed"]);
+        Assert.Equal([new Keyframe(0, -2), new Keyframe(1, 9, Easing.Hold)], ((KeyframeParam)use.Params["width"]).Keys);
+        Assert.Equal(new MusicParam(MusicInput.Bass, 0, 9), use.Params["depth"]);
+        Assert.False(_show.Timeline.CanUndo);
+        Assert.False(_doc.IsDirty);
+    }
+
+    [AvaloniaFact]
+    public void A_parameter_of_a_use_in_a_group_is_exposed_and_overridden_from_the_designs_default()
+    {
+        var design = new DesignedEffect
+        {
+            Name = "Shine",
+            Params = [new DesignParam { Name = "amount", Default = 0.5f }, new DesignParam { Name = "tint", Type = DesignParamType.Color }],
+            Layers = [new Layer { Content = new ExpressionEffect { Mode = ExpressionMode.Rgb, Channel1 = "amount", Channel2 = "0", Channel3 = "0" } }],
+        };
+        _doc.Show.Designs.Add(design);
+        _show.Entered();
+        var timeline = _show.Timeline;
+        timeline.SelectedEffect = design.ToInfo();
+        timeline.AddClipCommand.Execute(null);
+        timeline.GroupSelectionCommand.Execute(null);
+        var copy = Assert.IsType<GroupInstanceEffect>(timeline.Clips.Single().Clip.Content);
+
+        timeline.EditGroupCommand.Execute(null);
+        timeline.Select(timeline.Clips.Single());
+        var use = Assert.IsType<DesignedEffectInstance>(timeline.SelectedClip!.Clip.Content);
+        Assert.Empty(use.Params); // the use has no value of its own
+        Assert.Equal(["amount"], timeline.ExposableParams); // the design's numbers
+        timeline.ExposeCommand.Execute(null);
+        Assert.Equal("Shine amount", Assert.Single(timeline.Exposed).Name);
+        timeline.CloseGroupCommand.Execute(null);
+
+        timeline.Select(timeline.Clips.Single());
+        var over = Assert.Single(timeline.Overrides);
+        over.IsOverridden = true; // starts from what the group shows: the design's default
+        Assert.Equal(0.5, over.Param!.Value);
+        Assert.Equal(new ConstantParam(0.5f), copy.Overrides["Shine amount"]);
+        Assert.Null(_show.Notice);
+        Assert.Equal(0.5f, Red(), 3);
+        over.Param.Value = 1;
+        Assert.Equal(1f, Red(), 3);
+        Assert.Empty(use.Params); // the group's use is as it was
+
+        float Red()
+        {
+            var output = new Rgb[Leds];
+            new ShowRenderer(_doc.Show, LedGeometry.From(_ws.LoadInstallation("a"))).RenderTimeline(_doc.Show.Timelines[0], 0.5, MusicFrame.Silent, output);
+            return output[0].R;
+        }
     }
 
     [AvaloniaFact]

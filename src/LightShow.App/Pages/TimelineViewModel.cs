@@ -132,11 +132,19 @@ public sealed partial class OverrideViewModel : ObservableObject
     private readonly Action<Action> _edit;
     private readonly bool _loading = true;
 
-    public OverrideViewModel(ExposedParam exposed, GroupInstanceEffect copy, GroupDefinition definition, Action<Action> edit)
+    /// <param name="show">The show of the group: a use of a designed effect without a value of its own plays its design's default.</param>
+    public OverrideViewModel(ExposedParam exposed, GroupInstanceEffect copy, GroupDefinition definition, Action<Action> edit, Show show)
     {
         (Name, _copy, _edit) = (exposed.Name, copy, edit);
-        _groupValue = () => definition.Content.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == exposed.ClipId)
-            ?.Content.Params.GetValueOrDefault(exposed.ParamName) ?? new ConstantParam(0);
+        _groupValue = () =>
+        {
+            var content = definition.Content.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == exposed.ClipId)?.Content;
+            if (content?.Params.GetValueOrDefault(exposed.ParamName) is { } set) return set;
+            var defined = content is DesignedEffectInstance use
+                ? show.Designs?.Find(d => d?.Id == use.DefinitionId)?.Params?.Find(p => p?.Name == exposed.ParamName && p.Type == DesignParamType.Number)
+                : null;
+            return new ConstantParam(defined?.Default ?? 0);
+        };
         if (copy.Overrides.TryGetValue(Name, out var value))
         {
             IsOverridden = true;
@@ -1257,7 +1265,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         CopyTimeMode = _copy?.TimeMode ?? default;
         _loadingCopy = false;
         Overrides.Clear();
-        foreach (var exposed in definition?.Exposed ?? []) Overrides.Add(new OverrideViewModel(exposed, _copy!, definition!, change => Operation((_copy, exposed.Name), () => Edit(change))));
+        foreach (var exposed in definition?.Exposed ?? []) Overrides.Add(new OverrideViewModel(exposed, _copy!, definition!, change => Operation((_copy, exposed.Name), () => Edit(change)), _show));
         var unknown = definition == null ? [] : _copy!.Overrides.Keys.Where(n => definition.Exposed.TrueForAll(e => e.Name != n)).ToList();
         UnknownOverrides = unknown.Count == 0 ? null
             : $"This copy has values for {string.Join(", ", unknown.Select(n => $"'{n}'"))}, which the group does not expose: they do nothing.";
