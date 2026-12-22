@@ -53,6 +53,7 @@ public static class EffectRegistry
         Add<Spread>("spread", "Spread", "Modifier", "Modifier: softens what is below by mixing each LED with its neighbors.");
 
         EffectJson.Register<GroupInstanceEffect>("group"); // placed by grouping clips, not picked from the list
+        EffectJson.Register<DesignedEffectInstance>("designed"); // listed per show, see DesignedEffect.ToInfo
     }
 
     public static IReadOnlyList<EffectInfo> All => Infos;

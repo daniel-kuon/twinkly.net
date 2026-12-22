@@ -53,13 +53,23 @@ public abstract class CatalogEffect : Effect
 /// <summary>An effect colored from a palette of the show (<see cref="Show.Palettes"/>) or one of the <see cref="Palette.BuiltIn"/> ones.</summary>
 public abstract class PaletteEffect : CatalogEffect
 {
-    /// <summary>Name of the palette. The show's own palettes are looked at first (only when rendered by a
+    /// <summary>Before the name of a palette parameter of the designed effect this effect is part of: <c>param:glow</c>.</summary>
+    public const string ParamPrefix = "param:";
+
+    /// <summary>Name of the palette, or <see cref="ParamPrefix"/> and the name of a palette parameter, which stands for the
+    /// palette the use chose. The show's own palettes are looked at first (only when rendered by a
     /// <see cref="ShowRenderer"/>), then the built-in ones; an unknown name falls back to the first built-in one.</summary>
     public string PaletteName { get; set; } = "Rainbow";
 
-    protected Palette PalFor(EffectContext c) =>
-        c.Renderer?.Show.Palettes.Find(p => p.Name == PaletteName)
-        ?? Palette.BuiltIn.FirstOrDefault(p => p.Name == PaletteName) ?? Palette.BuiltIn[0];
+    protected Palette PalFor(EffectContext c)
+    {
+        string name = PaletteName;
+        if (c.Design != null && name.StartsWith(ParamPrefix, StringComparison.Ordinal) &&
+            c.Design.Palettes.TryGetValue(name[ParamPrefix.Length..], out string? chosen))
+            name = chosen;
+        return c.Renderer?.Show.Palettes.Find(p => p.Name == name)
+               ?? Palette.BuiltIn.FirstOrDefault(p => p.Name == name) ?? Palette.BuiltIn[0];
+    }
 }
 
 /// <summary>An effect drawn in a single color.</summary>

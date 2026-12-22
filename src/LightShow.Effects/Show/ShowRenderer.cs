@@ -19,7 +19,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
     private delegate void Composer<T>(IEnumerable<(Layer, double)> active, EffectContext c, Span<T> output);
 
-    private readonly Dictionary<GroupDefinition, string> _definitionJson = [];
+    private readonly Dictionary<object, string> _definitionJson = [];
     private readonly List<string> _warnings = [];
     private int _groups;        // group copies played in this output frame (root only)
     private bool _skippedAhead; // live mode skipped a forward jump in this output frame (root only)
@@ -96,12 +96,13 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// <summary>Makes the next frame start afresh, as after a seek.</summary>
     internal void Forget() => _playing = null;
 
-    /// <summary>The definition as JSON, serialized at most once per output frame however many copies and steps ask for it.</summary>
-    internal string Json(GroupDefinition definition)
+    /// <summary>The definition (a <see cref="GroupDefinition"/> or a <see cref="DesignedEffect"/>) as JSON, serialized at most
+    /// once per output frame however many copies and steps ask for it.</summary>
+    internal string Json(object definition)
     {
         var cache = (_root ?? this)._definitionJson;
         if (!cache.TryGetValue(definition, out string? json))
-            cache[definition] = json = System.Text.Json.JsonSerializer.Serialize(definition, ShowStore.Options);
+            cache[definition] = json = System.Text.Json.JsonSerializer.Serialize(definition, definition.GetType(), ShowStore.Options);
         return json;
     }
 
@@ -151,7 +152,10 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             var now = clips.Where(c => time >= c.Start && time < c.Start + c.Duration).ToList();
             // Memories add up when modifiers are stacked. On top comes the stretch a modifier fills in by itself when it is
             // first rendered: those steps saw the wrong frame below and must have been forgotten again at the target time.
-            double memory = now.Select(c => c.Content).OfType<Modifier>().Sum(m => m.GetMemorySeconds())
+            // The modifiers of a designed effect count like the clip's own: its use replays them from the same steps.
+            double memory = now.Select(c => c.Content)
+                                .SelectMany(e => DesignOf(e) is { } design ? design.Layers.Select(l => l.Content) : [e])
+                                .OfType<Modifier>().Sum(m => m.GetMemorySeconds())
                             + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
             return Math.Max(now.Select(c => c.Start).DefaultIfEmpty(time).Min(), time - memory);
         });
@@ -210,15 +214,21 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         latest.CopyTo(output);
     }
 
-    /// <summary>Whether any of the effects, or anything inside the groups they play, remembers earlier frames.</summary>
+    /// <summary>The design <paramref name="effect"/> is a use of; null if it is none or the show does not have it.</summary>
+    private DesignedEffect? DesignOf(Effect effect) =>
+        effect is DesignedEffectInstance use ? show.Designs.Find(d => d.Id == use.DefinitionId) : null;
+
+    /// <summary>Whether any of the effects, or anything inside the groups they play or the designed effects they use,
+    /// remembers earlier frames.</summary>
     private bool Simulates(IEnumerable<Effect> contents)
     {
-        HashSet<string> seen = []; // every group is looked at once, however often and however deep it is copied
+        HashSet<object> seen = []; // every group and design is looked at once, however often and however deep it is used
         bool Any(IEnumerable<Effect> effects) => effects.Any(e =>
             e is Modifier ||
-            e is GroupInstanceEffect copy && seen.Add(copy.DefinitionId) &&
-            show.Groups.Find(g => g.Id == copy.DefinitionId) is { } definition &&
-            Any(definition.Content.Tracks.SelectMany(t => t.Clips).Select(c => c.Content)));
+            e is GroupInstanceEffect copy &&
+            show.Groups.Find(g => g.Id == copy.DefinitionId) is { } definition && seen.Add(definition) &&
+            Any(definition.Content.Tracks.SelectMany(t => t.Clips).Select(c => c.Content)) ||
+            DesignOf(e) is { } design && seen.Add(design) && Any(design.Layers.Select(l => l.Content)));
         return Any(contents);
     }
 }

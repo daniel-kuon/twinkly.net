@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using LightShow.Core;
 
@@ -31,4 +32,67 @@ public sealed class DesignParam
 
     [JsonIgnore]
     public string Shown => Label.Length > 0 ? Label : Name;
+}
+
+/// <summary>An effect the user designed: a stack of layers plus the parameters its uses may set. Every
+/// <see cref="DesignedEffectInstance"/> pointing at it draws the current layers, so editing the design changes all uses.
+/// Stored in <see cref="Show.Designs"/>.</summary>
+public sealed class DesignedEffect
+{
+    /// <summary>The picker group of designed effects.</summary>
+    public const string Family = "My effects";
+    internal const string NotAllowedInside = "A designed effect cannot contain group copies or other designed effects; take them out first.";
+    private const string InfoPrefix = "design:";
+
+    private sealed record Snapshot((string Name, DesignParamType Type)[] Key, ParamScope Scope);
+    private Snapshot? _scope; // one reference, so another thread sees a key together with the scope made from it
+
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    /// <summary>Drawn bottom-up like a <see cref="Scene"/>; each layer gets the time of the use. No group copies and no
+    /// designed effects in here (see <see cref="FromLayers"/>).</summary>
+    public List<Layer> Layers { get; set; } = [];
+    public List<DesignParam> Params { get; set; } = [];
+
+    /// <summary>The names the formulas of <see cref="Layers"/> may read. The same object for as long as every parameter keeps
+    /// its name and type, so formulas compiled against it stay compiled while values, labels and ranges are edited.</summary>
+    [JsonIgnore]
+    public ParamScope Scope
+    {
+        get
+        {
+            var now = _scope;
+            if (now != null && now.Key.Length == Params.Count)
+            {
+                int i = 0;
+                while (i < now.Key.Length && now.Key[i] == (Params[i].Name, Params[i].Type)) i++;
+                if (i == now.Key.Length) return now.Scope;
+            }
+            _scope = now = new Snapshot([.. Params.Select(p => (p.Name, p.Type))], new ParamScope(Params));
+            return now.Scope;
+        }
+    }
+
+    /// <summary>The entry of this design in the effect list; it creates uses with no values of their own.</summary>
+    public EffectInfo ToInfo()
+    {
+        string id = Id;
+        return new EffectInfo(InfoPrefix + id, Name, Family, Description.Length > 0 ? Description : "Your own effect.",
+            () => new DesignedEffectInstance { DefinitionId = id });
+    }
+
+    /// <summary>The <see cref="Id"/> of the design that <paramref name="info"/> was made from by <see cref="ToInfo"/>; null for any other entry.</summary>
+    public static string? IdOf(EffectInfo info) =>
+        info.TypeName.StartsWith(InfoPrefix, StringComparison.Ordinal) ? info.TypeName[InfoPrefix.Length..] : null;
+
+    /// <summary>A new design called <paramref name="name"/> from copies of <paramref name="layers"/>, without parameters.</summary>
+    /// <exception cref="ArgumentException">One of the layers is a group copy or a designed effect.</exception>
+    public static DesignedEffect FromLayers(string name, IEnumerable<Layer> layers)
+    {
+        var source = layers.ToList();
+        if (source.Any(l => l.Content is GroupInstanceEffect or DesignedEffectInstance)) throw new ArgumentException(NotAllowedInside);
+        var options = ShowStore.Options;
+        return new DesignedEffect { Name = name, Layers = JsonSerializer.Deserialize<List<Layer>>(JsonSerializer.Serialize(source, options), options)! };
+    }
 }
