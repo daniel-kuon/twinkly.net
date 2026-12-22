@@ -298,6 +298,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             // corrected is saved, wherever the wizard goes from here.
             FixAllCancelCommand.Execute(null);
             try { await (FixAllCommand.ExecutionTask ?? Task.CompletedTask); }
+            catch (OperationCanceledException) { /* ended, as asked */ }
             catch (Exception e) { Warn("Fix automatically failed: " + e.Message); } // the step is left all the same: its lights go off below
             ScanPage.Correction.SaveCommand.Execute(null);
             FixStatus = null;
@@ -375,6 +376,17 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             case SetupStep.Scan or SetupStep.Fix or SetupStep.Check:
                 // The Scan screen's own step change stops what the step before did (IsSwitching says when it is done).
                 ScanPage.Step = Step switch { SetupStep.Scan => ScanStep.Scan, SetupStep.Fix => ScanStep.Correct, _ => ScanStep.Check };
+                if (InstallationId is { } gone && Read(gone) == null)
+                {
+                    // Deleted (on the Installations screen, while the wizard was left): nothing to scan and nothing
+                    // to make the one every screen works on. Step 2 says where the lights hang, again.
+                    string name = Clip((_createdId == gone ? _createdName : ExistingChoice?.Name) ?? "", 40);
+                    if (_createdId == gone) (_createdId, _createdName) = (null, null);
+                    (InstallationId, _shape, Step) = (null, null, SetupStep.Installation);
+                    Enter();
+                    Warn($"'{name}' is gone. Pick where these lights hang.");
+                    return;
+                }
                 if (!_scanEntered)
                 {
                     _scanEntered = true;
@@ -427,7 +439,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
     private bool CanNext => CanGo && ConfirmText == null && !IsDone;
     private bool CanBack => CanGo && ConfirmText == null && Step is not (SetupStep.Lights or SetupStep.Done);
-    private bool CanCancel => !IsSwitching && ConfirmText == null && !IsDone;
+    // Not while a capture runs: that has its own Stop, and the two are not to be mixed up.
+    private bool CanCancel => !IsSwitching && !ScanPage.Scan.IsBusy && ConfirmText == null && !IsDone;
     private bool CanScanLater => !IsSwitching && ConfirmText == null;
 
     [RelayCommand(CanExecute = nameof(CanNext))]
@@ -492,6 +505,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             if (scan.Unsaved && scan.SaveCommand.CanExecute(null)) await scan.SaveCommand.ExecuteAsync(null); // never throws: what went wrong is its status
             if (!scan.Unsaved && Read(id) is { } inst && InstallationsViewModel.StateOf(inst) == ScanState.Scanned) return true;
         }
+        else if (InstallationId is { } mine && scan.ConfirmText == null && !scan.IsBusy && scan.Installations.FirstOrDefault(c => c.Id == mine) is { } choice)
+            // The Scan step is on another installation (its unsaved stops were kept with "No"): picking the wizard's
+            // asks about them again, or changes over if they are gone meanwhile. The user is not left scanning the other one.
+            scan.Selected = choice;
         return Warn(scan.ConfirmText != null ? "Answer the question first." : "Capture and save a scan first, or press Scan later.");
     }
 
@@ -576,11 +593,11 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         {
             using var cancel = ct.Register(() => correction.FillGapsCancelCommand.Execute(null));
             await correction.FillGapsCommand.ExecuteAsync(null); // never throws; the lights are off when it ends
-            FixStatus = correction.Status;
+            FixStatus = Clip(correction.Status, 120);
         }
         if (ct.IsCancellationRequested || correction.Selected?.Id != id) return;
         correction.PlaceStraysCommand.Execute(null);
-        FixStatus = FixStatus is { } pass ? $"{pass} {correction.Status}" : correction.Status; // "Saved." comes next
+        FixStatus = Clip(FixStatus is { } pass ? $"{pass} {correction.Status}" : correction.Status, 120); // "Saved." comes next
         correction.SaveCommand.Execute(null);
     }
 
@@ -766,7 +783,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     private void End()
     {
         Reset();
-        _navigate?.Invoke("Devices");
+        if (_isCurrent) _navigate?.Invoke("Devices"); // not if the user went to another screen while the step was stopping
     }
 
     /// <summary>Back to step 1, forgetting what this run chose and made. Nothing is deleted here.</summary>

@@ -515,4 +515,11 @@ public sealed class ScanPageTests : IDisposable
         Assert.Equal(SelectionMode.AlwaysSelected, bar.SelectionMode); // and a step always shows
     }
 
+    [AvaloniaFact]
+    public void The_capture_is_ended_with_cancel_on_the_scan_screen()
+    {
+        var (window, page) = Show();
+        Assert.Equal("Cancel", Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Command == page.Scan.CancelCommand).Content); // "Stop" only in the wizard
+    }
+
 }

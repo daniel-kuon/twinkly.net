@@ -917,6 +917,16 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Equal(ScanState.Unscanned, State("b"));
         Assert.Null(_ws.LoadStops("b"));
 
+        // No: the Scan step stays on "b". Next does not leave the user there: it asks again.
+        scan.DismissCommand.Execute(null);
+        Assert.Null(scan.ConfirmText);
+        Assert.Equal("b", scan.Selected?.Id);
+        await w.NextCommand.ExecuteAsync(null);
+        Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning));
+        Assert.StartsWith("Leave this installation? Its 1 unsaved stops", scan.ConfirmText);
+        Assert.Equal(("b", true), (scan.Selected?.Id, scan.Unsaved)); // still nothing lost
+        Assert.Equal(ScanState.Unscanned, State("b"));
+
         // Yes: the Scan step is on the wizard's installation, with the shape of step 2.
         await scan.ConfirmCommand.ExecuteAsync(null);
         Assert.Equal((id, false, ScanMode.Wall2D, 1.5), (scan.Selected?.Id, scan.Unsaved, scan.Mode, scan.WallWidth));
@@ -1021,6 +1031,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Null(_session.HardwareOwner);
         Assert.StartsWith("20 LEDs placed.", w.FixStatus);
         Assert.EndsWith(" No stray LEDs.", w.FixStatus);
+        Assert.InRange(w.FixStatus!.Length, 1, 120);
         Assert.Equal("Nothing to fix: every LED was found.", w.Hint);
         Assert.Contains(nameof(w.Hint), raised);
     }
@@ -1165,6 +1176,7 @@ public sealed class SetupWizardTests : IDisposable
         var capture = scan.AddStopCommand.ExecuteAsync(null);
         await Until(() => slow.OffCalls > offs, "the capture to switch off");
         Assert.True(scan.IsBusy);
+        Assert.False(w.CancelCommand.CanExecute(null)); // the capture has its own Stop: the wizard's Cancel waits for it
 
         await w.CancelCommand.ExecuteAsync(null);
         var (warning, question) = (w.Warning, w.ConfirmText);
@@ -1340,6 +1352,9 @@ public sealed class SetupWizardTests : IDisposable
             Assert.False(Button("Test colors"));
             Assert.Equal(step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check ? 1 : 0, Clouds()); // one 3D view at most
             Assert.Equal(step == SetupStep.Scan, Button("Scan later"));
+            // The capture's own button says "Stop" here: "Cancel" is the wizard's.
+            Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Content as string == "Stop" && b.Command == w.ScanPage.Scan.CancelCommand));
+            if (step == SetupStep.Scan) Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Cancel");
             Assert.Equal(step == SetupStep.Fix, Button("Fix automatically"));
             // "Stop", not a second "Cancel" beside the wizard's.
             Assert.Equal(step == SetupStep.Fix, window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Content as string == "Stop" && b.Command == w.FixAllCancelCommand));
@@ -1377,6 +1392,51 @@ public sealed class SetupWizardTests : IDisposable
         await Until(() => w.Devices.Test == null, "the test to close");
         Assert.Null(_session.HardwareOwner);
         Assert.Equal(SetupStep.Speed, w.Step);
+    }
+
+    [AvaloniaFact]
+    public async Task An_installation_deleted_while_the_wizard_was_left_goes_back_to_step_two()
+    {
+        var w = await OnScan();
+        string id = w.InstallationId!;
+        await w.LeaveAsync();
+        _ws.DeleteInstallation(id); // on the Installations screen
+        _settings.LastInstallationId = null;
+
+        w.Entered();
+
+        Assert.Equal(SetupStep.Installation, w.Step);
+        Assert.Null(w.InstallationId);
+        Assert.Null(_settings.LastInstallationId); // what is gone is not made the one every screen works on
+        Assert.StartsWith("'", w.Warning);
+        Assert.EndsWith(" is gone. Pick where these lights hang.", w.Warning);
+        Assert.InRange(w.Warning!.Length, 1, 120);
+        Assert.Empty(_ws.InstallationIds());
+
+        // Next makes it again, as a new one.
+        await Next(w, SetupStep.Speed);
+        string made = Assert.Single(_ws.InstallationIds());
+        Assert.NotEqual(id, made);
+        Assert.Equal(made, w.InstallationId);
+        await Next(w, SetupStep.Scan);
+        Assert.Equal(made, w.ScanPage.Scan.Selected?.Id);
+    }
+
+    [AvaloniaFact]
+    public async Task Cancel_that_ends_after_the_page_was_left_does_not_pull_the_user_to_devices()
+    {
+        OnNetwork(_bb, "10.0.0.2");
+        var w = Wizard();
+        w.Entered(); // searching: Cancel has to wait for the search to end
+        var cancel = w.CancelCommand.ExecuteAsync(null);
+        Assert.False(cancel.IsCompleted);
+        var left = w.LeaveAsync(); // the user went to another screen meanwhile
+        await cancel;
+        await left;
+
+        Assert.Empty(_navigated);
+        Assert.Equal(SetupStep.Lights, w.Step); // ended all the same: the next visit starts anew
+        Assert.Null(w.ConfirmText);
     }
 
     private void Save(string id, Installation inst, string? name = null)

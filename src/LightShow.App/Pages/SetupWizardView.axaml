@@ -157,7 +157,7 @@
         <Border DockPanel.Dock="Top" Classes="warning" Margin="0,0,0,8" IsVisible="{Binding !HasCamera}">
           <TextBlock Text="No camera here. Scan on a phone: press Scan later." />
         </Border>
-        <p:ScanView DataContext="{Binding ScanPage.Scan}" />
+        <p:ScanView DataContext="{Binding ScanPage.Scan}" CancelText="Stop" />
       </DockPanel>
 
       <!-- 5 Fix and 6 Check: the Scan screen's Correct and Check steps as they are -->

@@ -160,7 +160,8 @@ did not go on.
    so). **Next** saves the installation and makes it the one every screen works on.
 3. **Speed** (optional): per ticked device its frame timing and **Test…**, the frame-rate test (see Devices) in
    place of the list. **Next** without testing skips it.
-4. **Scan**: step 1 of the Scan screen (section 4), set to the shape and size of step 2. **Next** saves a result
+4. **Scan**: step 1 of the Scan screen (section 4), set to the shape and size of step 2. The button that ends a
+   capture is called **Stop** here; while a capture runs the wizard's Cancel waits for it. **Next** saves a result
    that is computed and not saved yet; without a saved scan it stays. **Scan later** ends the wizard without a
    scan: the installation is kept.
 5. **Fix**: says how many LEDs need a look. **Fix automatically** does what needs no looking, in one press: with a
@@ -200,8 +201,8 @@ Leaving and coming back:
   until the app closes. Coming back continues on the same step.
 - After a restart the wizard starts at step 1. If an installation has devices but no scan, had its devices
   changed, or has captured stops that were not saved, step 1 shows **Unfinished** with a list and **Continue**.
-  Continue ticks that installation's devices and goes straight to step 4 with it; nothing is written and its
-  shape is not changed. Cancel then keeps it without asking. Nothing is picked beforehand: pick one first.
+  Continue ticks that installation's devices and goes straight to step 4 with it; nothing is written to the
+  installation and its shape is not changed. Cancel then keeps it without asking. Nothing is picked beforehand: pick one first.
   **Not now** hides the picked one until the app is started again (for one that is meant to stay unscanned).
   Delete it on Installations to remove it for good.
 
