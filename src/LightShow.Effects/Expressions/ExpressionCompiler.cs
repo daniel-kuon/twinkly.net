@@ -23,6 +23,15 @@ public struct ExprVars
     public float bass, mid, treble, level, beat;
     /// <summary>Value of the effect's base expression for this LED (<see cref="ExpressionEffect.Base"/>); 0 without one.</summary>
     public float b;
+    /// <summary>Values of the parameters of the designed effect being rendered, by slot of its <see cref="ParamScope"/>;
+    /// null outside one. A property, so it is no variable of the language (those are the fields).</summary>
+    public float[]? Slots { get; set; }
+}
+
+/// <summary>A malformed expression. <see cref="Position"/> is the character the message points at (0 if it names none).</summary>
+public sealed class ExpressionException(string message, int position) : FormatException(message)
+{
+    public int Position { get; } = position;
 }
 
 /// <summary>Compiles math expressions over <see cref="ExprVars"/> to delegates.
@@ -35,24 +44,37 @@ public static class ExpressionCompiler
     public const int MaxLength = 4096;
     private const int MaxDepth = 64;
 
-    /// <exception cref="FormatException">The expression is malformed (the message ends with the character position),
+    private static readonly MethodInfo SlotMethod = typeof(ExpressionCompiler).GetMethod(nameof(Slot), BindingFlags.NonPublic | BindingFlags.Static)!;
+    private static readonly PropertyInfo SlotsProperty = typeof(ExprVars).GetProperty(nameof(ExprVars.Slots))!;
+
+    /// <summary>The names the language itself defines (variables, <c>pi</c>, functions), which a parameter may not take.</summary>
+    public static IReadOnlySet<string> ReservedNames { get; } = new HashSet<string>(
+    [
+        .. typeof(ExprVars).GetFields().Where(f => f.FieldType == typeof(float)).Select(f => f.Name),
+        "pi",
+        .. typeof(Functions).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Select(m => m.Name),
+    ]);
+
+    /// <param name="scope">The parameters of the designed effect the expression belongs to, readable by name; null outside one.</param>
+    /// <exception cref="ExpressionException">The expression is malformed (the message ends with the character position),
     /// longer than <see cref="MaxLength"/> or nested more than 64 levels deep.</exception>
-    public static Func<ExprVars, float> Compile(string expression)
+    public static Func<ExprVars, float> Compile(string expression, ParamScope? scope = null)
     {
-        if (expression.Length > MaxLength) throw new FormatException($"Expression is longer than {MaxLength} characters.");
-        var p = new Parser(expression);
-        var body = p.Comparison();
-        if (p.Peek() != '\0') throw p.Error($"Unexpected '{p.Peek()}'");
-        return Expression.Lambda<Func<ExprVars, float>>(body, p.Vars).Compile();
+        var (body, vars) = Parse(expression, scope);
+        return Expression.Lambda<Func<ExprVars, float>>(body, vars).Compile();
     }
 
     /// <summary>Like <see cref="Compile"/>, but reports a malformed expression instead of throwing.</summary>
-    public static bool TryCompile(string? expression, out Func<ExprVars, float>? fn, out string? error)
+    public static bool TryCompile(string? expression, out Func<ExprVars, float>? fn, out string? error) =>
+        TryCompile(expression, null, out fn, out error);
+
+    /// <inheritdoc cref="TryCompile(string?, out Func{ExprVars, float}?, out string?)"/>
+    public static bool TryCompile(string? expression, ParamScope? scope, out Func<ExprVars, float>? fn, out string? error)
     {
         (fn, error) = (null, null);
         try
         {
-            fn = Compile(expression ?? throw new FormatException("Expression is missing."));
+            fn = Compile(expression!, scope);
             return true;
         }
         catch (FormatException e)
@@ -62,7 +84,34 @@ public static class ExpressionCompiler
         }
     }
 
-    private sealed class Parser(string s)
+    /// <summary>What is wrong with <paramref name="expression"/> and where, or null if it would compile. Only parses.</summary>
+    public static ExpressionException? Check(string? expression, ParamScope? scope)
+    {
+        try
+        {
+            Parse(expression, scope);
+            return null;
+        }
+        catch (ExpressionException e)
+        {
+            return e;
+        }
+    }
+
+    private static (Expression Body, ParameterExpression Vars) Parse(string? expression, ParamScope? scope)
+    {
+        if (expression == null) throw new ExpressionException("Expression is missing.", 0);
+        if (expression.Length > MaxLength) throw new ExpressionException($"Expression is longer than {MaxLength} characters.", 0);
+        var p = new Parser(expression, scope);
+        var body = p.Comparison();
+        if (p.Peek() != '\0') throw p.Error($"Unexpected '{p.Peek()}'");
+        return (body, p.Vars);
+    }
+
+    // Not in Functions, so no expression can call it. A scope that no longer fits the values reads 0 instead of throwing.
+    private static float Slot(float[]? s, int k) => s != null && (uint)k < (uint)s.Length ? s[k] : 0f;
+
+    private sealed class Parser(string s, ParamScope? scope)
     {
         private static readonly Expression Zero = Expression.Constant(0f), One = Expression.Constant(1f);
         private static readonly (string Text, ExpressionType Op)[] Comparisons =
@@ -74,7 +123,7 @@ public static class ExpressionCompiler
         private int _pos, _depth;
         public ParameterExpression Vars { get; } = Expression.Parameter(typeof(ExprVars), "v");
 
-        public FormatException Error(string message, int? at = null) => new($"{message} at position {at ?? _pos}.");
+        public ExpressionException Error(string message, int? at = null) => new($"{message} at position {at ?? _pos}.", at ?? _pos);
 
         /// <summary>Next non-blank character, or '\0' at the end.</summary>
         public char Peek()
@@ -171,6 +220,11 @@ public static class ExpressionCompiler
             if (char.IsAsciiLetter(c))
             {
                 while (_pos < s.Length && char.IsAsciiLetterOrDigit(s[_pos])) _pos++;
+                if (_pos + 1 < s.Length && s[_pos] == '.' && char.IsAsciiLetter(s[_pos + 1])) // a member: tint.g
+                {
+                    _pos++;
+                    while (_pos < s.Length && char.IsAsciiLetterOrDigit(s[_pos])) _pos++;
+                }
                 string name = s[start.._pos];
                 if (Eat("("))
                 {
@@ -183,8 +237,9 @@ public static class ExpressionCompiler
                     return Expression.Call(Function(name, args.Count, start), args);
                 }
                 if (name == "pi") return Expression.Constant(MathF.PI);
-                return typeof(ExprVars).GetField(name) is { } field
-                    ? Expression.Field(Vars, field)
+                if (typeof(ExprVars).GetField(name) is { } field) return Expression.Field(Vars, field);
+                return scope?.SlotOf(name) is >= 0 and var slot
+                    ? Expression.Call(SlotMethod, Expression.Property(Vars, SlotsProperty), Expression.Constant(slot))
                     : throw Error($"Unknown variable '{name}'", start);
             }
             throw Error(c == '\0' ? "Unexpected end of expression" : $"Unexpected '{c}'");

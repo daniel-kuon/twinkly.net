@@ -17,4 +17,7 @@ public sealed class EffectContext
     /// <summary>The renderer drawing this frame, through which <see cref="GroupInstanceEffect"/> finds its group in the show.
     /// Null when effects are rendered without a <see cref="ShowRenderer"/>.</summary>
     public ShowRenderer? Renderer { get; init; }
+    /// <summary>The parameters of the designed effect whose layers are being rendered and their current values, which the
+    /// formulas of those layers read by name. Null outside a designed effect.</summary>
+    public DesignValues? Design { get; init; }
 }

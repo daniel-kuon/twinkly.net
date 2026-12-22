@@ -18,6 +18,7 @@ public sealed class ExpressionEffect : Effect
     private readonly Func<ExprVars, float>[] _compiled = new Func<ExprVars, float>[3];
     private readonly string?[] _errors = new string?[3];
     private Func<ExprVars, float>? _base;
+    private ParamScope? _scope;
 
     public ExpressionEffect()
     {
@@ -41,9 +42,20 @@ public sealed class ExpressionEffect : Effect
         {
             field = string.IsNullOrWhiteSpace(value) ? null : value;
             string? error = null;
-            _base = field == null ? null : ExpressionCompiler.TryCompile(field, out var fn, out error) ? fn : Broken;
+            _base = field == null ? null : ExpressionCompiler.TryCompile(field, _scope, out var fn, out error) ? fn : Broken;
             BaseError = error;
         }
+    }
+
+    /// <summary>Compiles the expressions against the parameters of the designed effect this effect is part of (null: none),
+    /// so <see cref="Errors"/> and <see cref="BaseError"/> describe them there. Does nothing if it is the scope already in use.
+    /// <see cref="Render"/> calls it with the scope of its context.</summary>
+    public void UseScope(ParamScope? scope)
+    {
+        if (ReferenceEquals(scope, _scope)) return;
+        _scope = scope;
+        for (int i = 0; i < 3; i++) Set(i, _source[i]);
+        Base = Base;
     }
 
     /// <summary>What is wrong with <see cref="Base"/>, or null if it compiled or there is none.</summary>
@@ -57,14 +69,18 @@ public sealed class ExpressionEffect : Effect
     private void Set(int channel, string? expression)
     {
         _source[channel] = expression ?? "";
-        _compiled[channel] = ExpressionCompiler.TryCompile(expression, out var fn, out _errors[channel]) ? fn! : Broken;
+        _compiled[channel] = ExpressionCompiler.TryCompile(expression, _scope, out var fn, out _errors[channel]) ? fn! : Broken;
     }
 
     public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
     {
         var g = c.Geometry;
         var m = c.Music;
-        var v = new ExprVars { t = (float)localTime, bass = m.Bass, mid = m.Mid, treble = m.Treble, level = m.Level, beat = m.BeatPulse };
+        UseScope(c.Design?.Scope);
+        var v = new ExprVars
+        {
+            t = (float)localTime, bass = m.Bass, mid = m.Mid, treble = m.Treble, level = m.Level, beat = m.BeatPulse, Slots = c.Design?.Slots,
+        };
         for (int i = 0; i < g.Count; i++)
         {
             var n = g.Normalized[i];

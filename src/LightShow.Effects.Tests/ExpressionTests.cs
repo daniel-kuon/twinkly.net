@@ -79,7 +79,7 @@ public class ExpressionTests
     [InlineData("sin(1", 5)]
     public void BadInput_ThrowsFormatExceptionWithPosition(string expression, int position)
     {
-        var e = Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(expression));
+        var e = Assert.Throws<ExpressionException>(() => ExpressionCompiler.Compile(expression));
         Assert.EndsWith($"at position {position}.", e.Message);
     }
 
@@ -224,7 +224,7 @@ public class ExpressionTests
     public void HostileNesting_ThrowsFormatExceptionInsteadOfOverflowingTheStack(string open, string close, int levels)
     {
         string expression = string.Concat(Enumerable.Repeat(open, levels)) + "1" + string.Concat(Enumerable.Repeat(close, levels));
-        Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(expression));
+        Assert.Throws<ExpressionException>(() => ExpressionCompiler.Compile(expression));
         Assert.False(ExpressionCompiler.TryCompile(expression, out _, out _));
     }
 
@@ -236,6 +236,6 @@ public class ExpressionTests
         Assert.Equal(-1f, Eval(new string('-', 51) + "1"));
         string longest = string.Join("+", Enumerable.Repeat("1", 2048)); // 4095 characters
         Assert.Equal(2048f, Eval(longest));
-        Assert.Throws<FormatException>(() => ExpressionCompiler.Compile(longest + "+1"));
+        Assert.Throws<ExpressionException>(() => ExpressionCompiler.Compile(longest + "+1"));
     }
 }

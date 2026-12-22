@@ -113,15 +113,16 @@ public sealed record KeyframeParam(IReadOnlyList<Keyframe> Keys) : ParamValue
 /// <summary>A formula (see <see cref="ExpressionCompiler"/>) over <c>t</c>, the seconds since the owning effect started, and the
 /// music values <c>bass</c>, <c>mid</c>, <c>treble</c>, <c>level</c> and <c>beat</c>. The per-LED variables are 0 here.
 /// A malformed formula is kept as written, reported in <see cref="Error"/> and gives 0, as does a result that is not a
-/// finite number: evaluating never throws. Two of these are equal when their formulas are.</summary>
+/// finite number: evaluating never throws. Inside a designed effect (<see cref="EffectContext.Design"/>) the formula also
+/// reads the effect's parameters by name. Two of these are equal when their formulas are.</summary>
 public sealed record ExpressionParam : ParamValue
 {
     private static readonly Func<ExprVars, float> Broken = _ => 0f;
 
-    private sealed record Program(Func<ExprVars, float> Fn, string? Error);
+    private sealed record Program(Func<ExprVars, float> Fn, string? Error, ParamScope? Scope);
 
-    // Compiled on first use and never changed after that. One reference, so another thread sees either nothing or the
-    // finished program; two threads racing here compile the same thing twice.
+    // Compiled on first use and again when it is used with another scope. One reference, so another thread sees either
+    // nothing or a finished program; two threads racing here compile the same thing twice.
     private Program? _compiled;
 
     public ExpressionParam(string Expression) => this.Expression = Expression;
@@ -132,17 +133,33 @@ public sealed record ExpressionParam : ParamValue
         init { field = value ?? ""; _compiled = null; } // a copy made with "with" compiles its own formula
     }
 
-    /// <summary>What is wrong with <see cref="Expression"/>, or null if it compiles.</summary>
+    /// <summary>What is wrong with <see cref="Expression"/> outside a designed effect, or null if it compiles there.</summary>
     [JsonIgnore]
-    public string? Error => Compiled.Error;
+    public string? Error => ErrorIn(null);
 
-    private Program Compiled =>
-        _compiled ??= ExpressionCompiler.TryCompile(Expression, out var fn, out string? error) ? new Program(fn!, null) : new Program(Broken, error);
+    /// <summary>What is wrong with <see cref="Expression"/> among the parameters of a designed effect (null: outside one),
+    /// or null if it compiles.</summary>
+    public string? ErrorIn(ParamScope? scope) => Compiled(scope).Error;
+
+    private Program Compiled(ParamScope? scope)
+    {
+        var p = _compiled;
+        if (p == null || !ReferenceEquals(p.Scope, scope))
+        {
+            _compiled = p = ExpressionCompiler.TryCompile(Expression, scope, out var fn, out string? error)
+                ? new Program(fn!, null, scope)
+                : new Program(Broken, error, scope);
+        }
+        return p;
+    }
 
     public override float Eval(EffectContext c, double localTime)
     {
         var m = c.Music;
-        float v = Compiled.Fn(new ExprVars { t = (float)localTime, bass = m.Bass, mid = m.Mid, treble = m.Treble, level = m.Level, beat = m.BeatPulse });
+        float v = Compiled(c.Design?.Scope).Fn(new ExprVars
+        {
+            t = (float)localTime, bass = m.Bass, mid = m.Mid, treble = m.Treble, level = m.Level, beat = m.BeatPulse, Slots = c.Design?.Slots,
+        });
         return float.IsFinite(v) ? v : 0f;
     }
 

@@ -30,7 +30,7 @@ public abstract class CatalogEffect : Effect
         if (!(localTime > 0)) return 0f;
 
         double start = c.Time - localTime; // show time at which this effect began
-        var past = new EffectContext { Geometry = c.Geometry, Seed = c.Seed, Dt = c.Dt, MusicAt = c.MusicAt };
+        var past = new EffectContext { Geometry = c.Geometry, Seed = c.Seed, Dt = c.Dt, MusicAt = c.MusicAt, Design = c.Design };
         double SpeedAt(double tau)
         {
             past.Time = start + tau;
