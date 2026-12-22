@@ -58,9 +58,31 @@ public sealed class ShowTests : IDisposable
         public void Dispose() { }
     }
 
+    /// <summary>Connecting does not return before <see cref="ConnectGate"/> completes.</summary>
+    private sealed class SlowConnect(VirtualDevice inner) : ILightDevice
+    {
+        public Task ConnectGate = Task.CompletedTask;
+        public string Id => inner.Id;
+        public string Name => inner.Name;
+        public int PixelCount => inner.PixelCount;
+        public ColorFormat ColorFormat => inner.ColorFormat;
+        public DeviceCapabilities Capabilities => inner.Capabilities;
+        public async Task ConnectAsync(CancellationToken ct = default)
+        {
+            await ConnectGate;
+            await inner.ConnectAsync(ct);
+        }
+        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => inner.SendFrameAsync(frame, ct);
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
+        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
+        public Task SetOffAsync(CancellationToken ct = default) => inner.SetOffAsync(ct);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-show-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _time = new();
     private readonly VirtualDevice _device = new("dev", Leds);
+    private readonly SlowConnect _slow;
     private readonly FakeAudioPlayer _player = new();
     private readonly AppSettings _settings = new();
     private readonly Workspace _ws;
@@ -74,7 +96,8 @@ public sealed class ShowTests : IDisposable
         var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", Leds, ColorFormat.Rgb)]);
         for (int i = 0; i < Leds; i++) inst.Leds[i].Position = new Vector3(i % 2 * 2, i / 2 % 2 * 4, i / 4);
         _ws.SaveInstallation("a", inst);
-        _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
+        _slow = new SlowConnect(_device);
+        _engine = new OutputEngine(new DeviceSession((_, _) => _slow, _time), _time, a => a());
         _doc = new ShowDocument(_ws, _time, a => a());
         var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
         var effects = new EffectTestViewModel(_ws, _settings, _engine, _time, a => a(), _doc);
@@ -567,6 +590,61 @@ public sealed class ShowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_part_that_starts_while_the_calibration_is_still_connecting_keeps_its_lights()
+    {
+        var show = _show;
+        show.Entered();
+        show.EditedScene = show.Effects.Scenes[0];
+        var calibration = show.Music!.Calibration;
+        var gate = new TaskCompletionSource();
+        _slow.ConnectGate = gate.Task;
+        var calibrating = show.ToggleCalibrationCommand.ExecuteAsync(null); // the devices do not answer yet
+        Assert.True(calibration.IsRunning);
+        Assert.False(calibrating.IsCompleted);
+
+        var preview = show.Effects.PreviewCommand.ExecuteAsync(null); // meanwhile a layer preview is started
+        Assert.False(calibration.IsRunning);
+        var second = new TaskCompletionSource();
+        _slow.ConnectGate = second.Task; // the preview's own connect takes a while too
+        gate.SetResult();
+        await calibrating; // its start returns now, while the preview is connecting
+        Assert.False(preview.IsCompleted);
+        second.SetResult();
+        await preview;
+
+        Assert.True(show.Effects.IsPlaying, show.Status);
+        Assert.True(_engine.IsRunning, show.Status); // the calibration's late start did not switch the preview off
+        Assert.False(_player.IsPlaying); // no beeps
+        Assert.False(calibration.IsRunning);
+        var before = show.Colors;
+        var sw = Stopwatch.StartNew();
+        while (ReferenceEquals(show.Colors, before))
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "The preview draws no frame: " + show.Status);
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+        await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_paused_timeline_says_so()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.StartsWith("Playing", show.Status);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.Equal("Paused. The lights hold the playhead's frame.", show.Status);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.StartsWith("Playing", show.Status);
+        show.StepForwardCommand.Execute(null); // a frame step pauses
+        Assert.StartsWith("Paused", show.Status);
+        await show.StopCommand.ExecuteAsync(null);
+        Assert.StartsWith("Stopped", show.Status);
+    }
+
+    [AvaloniaFact]
     public async Task After_a_calibration_the_timeline_plays_on_from_its_playhead()
     {
         string song = Path.Combine(_root, "song.wav");
@@ -779,6 +857,10 @@ public sealed class ShowTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
+
+        // With the real font the timeline's buttons are on one line at this size.
+        var bar = Named<WrapPanel>(window, "TimelineBar");
+        Assert.Single(bar.Children.Where(c => c.IsVisible).Select(c => Math.Round(c.Bounds.Y + c.Bounds.Height / 2)).Distinct());
 
         using (var frame = window.CaptureRenderedFrame())
         {

@@ -1382,7 +1382,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (IsPlaying)
         {
-            Pause();
+            PauseByUser();
             return;
         }
         if (_listed != null) // Play ends the effect list's preview
@@ -1402,6 +1402,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             if (UsesAudio) _player!.Play();
             else _clock.Play();
             IsPlaying = true;
+            if (wasOn) Status = _active.StatusText; // it said "Paused"
         }
         catch (Exception e)
         {
@@ -1419,6 +1420,15 @@ public sealed partial class TimelineViewModel : PageViewModel
         }
         catch (Exception e) { Status = e.Message; }
         IsPlaying = false;
+    }
+
+    /// <summary>What <see cref="Status"/> says after the user paused with the output on, in place of the engine's "Playing on …".</summary>
+    public const string PausedText = "Paused. The lights hold the playhead's frame.";
+
+    private void PauseByUser()
+    {
+        Pause();
+        if (IsOutputOn) Status = PausedText;
     }
 
     /// <summary>Plays an effect from the effect list alone, looping, on the lights and in the 3D view (a modifier on a
@@ -1461,7 +1471,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (IsPlaying)
         {
-            Pause();
+            PauseByUser();
             CatchUp();
         }
         // Onto the frame grid: back from between two frames goes to the start of the frame the playhead is in.

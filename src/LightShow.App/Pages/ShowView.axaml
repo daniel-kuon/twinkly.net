@@ -109,7 +109,7 @@
         </StackPanel>
 
         <WrapPanel Name="TimelineBar" Grid.Row="2" Margin="0,6,0,0">
-          <ComboBox ItemsSource="{Binding Timeline.Timelines}" SelectedItem="{Binding Timeline.SelectedTimeline}" MinWidth="140" Margin="0,0,6,6"
+          <ComboBox ItemsSource="{Binding Timeline.Timelines}" SelectedItem="{Binding Timeline.SelectedTimeline}" MinWidth="120" Margin="0,0,4,6"
                     ToolTip.Tip="The timeline that is edited and played">
             <ComboBox.ItemTemplate>
               <DataTemplate x:DataType="fx:Timeline">
@@ -117,14 +117,16 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <Button Content="Add" Command="{Binding Timeline.AddTimelineCommand}" Margin="0,0,12,6" ToolTip.Tip="Add a timeline" />
+          <Button Content="+" Command="{Binding Timeline.AddTimelineCommand}" Margin="0,0,10,6" ToolTip.Tip="Add a timeline" />
           <TextBlock Text="Length" VerticalAlignment="Center" Margin="0,0,6,6" />
-          <TextBox Text="{Binding Timeline.Length, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="72" Margin="0,0,0,6" />
-          <TextBlock Classes="unit" Text="s" Margin="4,0,12,6" />
-          <Button Content="Add clip" Command="{Binding Timeline.AddClipCommand}" Margin="0,0,6,6" />
-          <Button Content="Remove clips" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,12,6" />
-          <Button Content="Add track" Command="{Binding Timeline.AddTrackCommand}" Margin="0,0,6,6" />
-          <Button Content="Remove track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,6,6" />
+          <TextBox Text="{Binding Timeline.Length, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="64" Margin="0,0,0,6" />
+          <TextBlock Classes="unit" Text="s" Margin="4,0,10,6" />
+          <!-- Short labels: the row fits one line beside the two side panels. -->
+          <Button Content="+ Clip" Command="{Binding Timeline.AddClipCommand}" Margin="0,0,4,6"
+                  ToolTip.Tip="Add a clip of the selected effect at the playhead, on the selected track" />
+          <Button Content="− Clips" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,10,6" ToolTip.Tip="Remove the selected clips" />
+          <Button Content="+ Track" Command="{Binding Timeline.AddTrackCommand}" Margin="0,0,4,6" ToolTip.Tip="Add a track" />
+          <Button Content="− Track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,0,6" ToolTip.Tip="Remove the selected track with its clips" />
         </WrapPanel>
 
         <DockPanel Name="MusicStrip" Grid.Row="3" Margin="0,0,0,6">
