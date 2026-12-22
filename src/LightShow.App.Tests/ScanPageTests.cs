@@ -308,6 +308,30 @@ public sealed class ScanPageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_screen_entered_while_its_step_is_changing_does_not_share_what_that_step_had_before()
+    {
+        var page = Page(new ScanWizardTests.StuckCamera(opens: false, new TaskCompletionSource().Task), TimeSpan.FromMilliseconds(200));
+        _settings.LastInstallationId = "a";
+        page.Entered();
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+        Assert.Equal("a", page.Correction.Selected!.Id);
+        page.Step = ScanStep.Scan;
+        await Until(() => !page.IsSwitching);
+        _settings.LastInstallationId = "b"; // picked meanwhile
+        page.Step = ScanStep.Correct;
+        Assert.True(page.IsSwitching);
+
+        var shell = new ShellViewModel([page], new StartupInfo(), _engine, settings: _settings); // enters the screen
+        Assert.Equal("b", _settings.LastInstallationId); // Correct still has "a": it has not been entered
+        Assert.False(shell.CanPickInstallation);
+        await Until(() => !page.IsSwitching);
+        Assert.Equal("b", page.Correction.Selected!.Id);
+        Assert.Equal("b", _settings.LastInstallationId);
+        Assert.True(shell.CanPickInstallation);
+    }
+
+    [Fact]
     public async Task A_step_that_hangs_while_stopping_does_not_lock_the_screen()
     {
         var page = Page(new ScanWizardTests.StuckCamera(opens: false, new TaskCompletionSource().Task), TimeSpan.FromMilliseconds(50));

@@ -50,7 +50,9 @@ public sealed partial class ShellViewModel : ObservableObject
         foreach (var bake in Pages.OfType<BakeViewModel>())
             bake.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(BakeViewModel.IsBusy)) OnPropertyChanged(nameof(CanChangeShow));
+                if (e.PropertyName != nameof(BakeViewModel.IsBusy)) return;
+                OnPropertyChanged(nameof(CanChangeShow));
+                OnPropertyChanged(nameof(CanPickInstallation));
             };
         CurrentPage = Pages[0];
     }
@@ -71,9 +73,12 @@ public sealed partial class ShellViewModel : ObservableObject
     /// picker can be moved in steps, see <see cref="OnCurrentPageChanged"/>.</summary>
     [ObservableProperty] public partial ObservableCollection<InstallationChoice>? Installations { get; private set; }
 
-    /// <summary>False while the current screen is changing its part (a step of the Scan screen is still stopping):
-    /// the installation is not to be changed under it.</summary>
-    public bool CanPickInstallation => CurrentPage is not ScanPageViewModel { IsSwitching: true };
+    /// <summary>False while the current screen is changing its part (a step of the Scan screen or a part of the Show
+    /// screen is still stopping) or bakes: the installation is not to be changed under it.</summary>
+    public bool CanPickInstallation =>
+        !IsSwitching(CurrentPage) && CurrentPage is not (BakeViewModel { IsBusy: true } or BackupPageViewModel { Bake.IsBusy: true });
+
+    private static bool IsSwitching(object? page) => page is ScanPageViewModel { IsSwitching: true } or ShowViewModel { IsSwitching: true };
 
     /// <summary>The Show screen, for what the top bar has of it: the show's file and undo.</summary>
     public ShowViewModel? ShowPage { get; }
@@ -124,10 +129,11 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     /// <summary>The screen's installation becomes the one every screen takes. A screen without one (an empty list, or
-    /// the picker in the middle of reading the list again) changes nothing.</summary>
+    /// the picker in the middle of reading the list again) changes nothing; nor does one that is changing its part:
+    /// the part that shows has not taken the shared installation yet, and says what it has when it did.</summary>
     private void Share(object? page)
     {
-        if (_settings == null || page is not IInstallationPage { Selected: { } selected }) return;
+        if (_settings == null || IsSwitching(page) || page is not IInstallationPage { Selected: { } selected }) return;
         try { _settings.LastInstallationId = selected.Id; } // saved on change
         catch (Exception) { /* not saved: it still holds until the app closes */ }
     }
@@ -161,6 +167,7 @@ public sealed partial class ShellViewModel : ObservableObject
         // back to the first one if the shared one is gone) and what is picked on it.
         now.PropertyChanged -= OnPageChanged;
         now.PropertyChanged += OnPageChanged;
+        OnPropertyChanged(nameof(CanPickInstallation)); // a part switch may have ended while nobody listened
         Share(now);
         // The devices screen may have changed the registry since the installations were read.
         (now as InstallationsViewModel)?.Refresh();

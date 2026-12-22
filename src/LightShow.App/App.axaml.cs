@@ -99,7 +99,7 @@ public partial class App : Application
                 s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<IFilePicker>(),
                 document: s.GetRequiredService<ShowDocument>()))
             .AddSingleton<PageViewModel>(s => new ShowViewModel(s.GetRequiredService<EffectTestViewModel>(), s.GetRequiredService<TimelineViewModel>(),
-                s.GetRequiredService<MusicViewModel>()))
+                s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton<IAudioPlayer, SoundFlowAudioPlayer>() // loads nothing native before its first use
             .AddSingleton<IFilePicker, StorageFilePicker>()
             .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),

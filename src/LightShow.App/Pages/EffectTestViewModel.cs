@@ -247,7 +247,6 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (session != null) await session.DisposeAsync();
     }
 
-    [RelayCommand]
     public void Refresh()
     {
         string? current = Selected?.Id;
@@ -558,7 +557,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
                 _unwatchView = Watch(view);
                 Edit(() => _view = view);
             }
-            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: Title);
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: "the Show screen");
             if (!IsPlaying) // stopped or left while connecting
             {
                 await _active.StopAsync();

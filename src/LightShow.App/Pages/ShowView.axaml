@@ -242,10 +242,7 @@
             <StackPanel IsVisible="{Binding IsTimelineMode}">
               <StackPanel Spacing="6" DataContext="{Binding Timeline}" x:DataType="p:TimelineViewModel">
                 <StackPanel Spacing="6" IsVisible="{Binding SelectedTrack, Converter={x:Static ObjectConverters.IsNotNull}}">
-                  <StackPanel Orientation="Horizontal">
-                    <TextBlock Classes="h" Text="Track" Margin="0" />
-                    <c:Help Text="Blend, priority, opacity, white light and masks below belong to the **track** and apply to all its clips." />
-                  </StackPanel>
+                  <!-- No heading: the section below is headed "Track: <name>" and has the help. -->
                   <TextBox Text="{Binding SelectedTrack.Name}" PlaceholderText="Track name" />
                 </StackPanel>
 

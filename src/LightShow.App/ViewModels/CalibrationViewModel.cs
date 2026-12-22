@@ -25,7 +25,7 @@ public sealed partial class CalibrationViewModel : ObservableObject
     private readonly IAudioPlayer _player;
     private readonly OutputEngine _output;
     private bool _connecting;
-    private bool _abandoned; // something else took the lights over: this calibration's start must not stop the engine any more
+    private int _starts; // counts starts and abandons: a start that is not the newest any more leaves the engine alone, it is another's now
 
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
     public CalibrationViewModel(Workspace workspace, AppSettings settings, IAudioPlayer player, OutputEngine output, Action<Action>? post = null)
@@ -113,15 +113,16 @@ public sealed partial class CalibrationViewModel : ObservableObject
     {
         if (IsRunning) return;
         IsRunning = _connecting = true;
-        _abandoned = false;
+        int mine = ++_starts;
         try
         {
             RefreshDevice();
             Status = "Connecting…";
             await _output.StartAsync(inst, new Show(), owner: "the latency calibration");
+            if (mine != _starts) return; // abandoned (and maybe started again) while connecting: the engine is the other one's now
             if (!IsRunning) // stopped while connecting
             {
-                if (!_abandoned) await _output.StopAsync(); // abandoned: the engine is the other one's now
+                await _output.StopAsync();
                 return;
             }
             _player.Load(new MemoryStream(BeepWav()), loop: true);
@@ -134,13 +135,14 @@ public sealed partial class CalibrationViewModel : ObservableObject
         }
         catch (Exception e)
         {
+            if (mine != _starts) return;
             IsRunning = false;
-            if (!_abandoned) await _output.StopAsync();
+            await _output.StopAsync();
             Status = e.Message;
         }
         finally
         {
-            _connecting = false;
+            if (mine == _starts) _connecting = false;
         }
     }
 
@@ -155,11 +157,13 @@ public sealed partial class CalibrationViewModel : ObservableObject
     }
 
     /// <summary>Ends the calibration without touching the output: something else is about to play on the lights
-    /// and takes the engine over. The beeps stop.</summary>
+    /// and takes the engine over. The beeps stop. Only for one that starts the same engine: nobody else switches
+    /// the lights off.</summary>
     public void Abandon()
     {
         if (!IsRunning) return;
-        _abandoned = true;
+        _starts++;
+        _connecting = false;
         End();
     }
 

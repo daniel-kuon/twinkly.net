@@ -22,7 +22,7 @@
           <TextBlock Text="Blend" VerticalAlignment="Center" />
           <ComboBox ItemsSource="{Binding Blends}" SelectedItem="{Binding Blend}" Width="110" />
           <TextBlock Text="Priority" VerticalAlignment="Center" Margin="8,0,0,0" />
-          <TextBox Classes="num" Text="{Binding Priority}" Width="60" />
+          <TextBox Name="PriorityBox" Classes="num" Text="{Binding Priority, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="60" />
           <c:Help Text="A higher priority draws on top; with the same priority the later one does." />
         </StackPanel>
         <DockPanel>

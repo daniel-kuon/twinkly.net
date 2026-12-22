@@ -901,7 +901,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
                         // Full frames only: a blink's dark half is a uniform frame, and switching the controller to its
                         // solid-color path and back twice a second is slower than the blink.
                         var inst = new Installation { Devices = [.. _inst!.Devices.Select(d => d with { Output = OutputMode.FramesOnly })], Leds = _inst.Leds };
-                        await _output.StartAsync(inst, NoShow, OutputFps, owner: Title);
+                        await _output.StartAsync(inst, NoShow, OutputFps, owner: "the Scan screen");
                         var buffer = new Rgb[inst.Leds.Count];
                         _output.PlayFrames(t =>
                         {

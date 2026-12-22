@@ -513,7 +513,6 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (session != null) _ = session.DisposeAsync().AsTask(); // virtual devices: nothing to wait for
     }
 
-    [RelayCommand]
     public void Refresh()
     {
         string? current = Selected?.Id;
@@ -1360,7 +1359,7 @@ public sealed partial class TimelineViewModel : PageViewModel
                 _unwatchView = Watch(_active);
                 Edit(() => _view = _active);
             }
-            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: Title);
+            await _active.StartAsync(inst, _show, Math.Clamp(Fps, 1, 60), owner: "the Show screen");
             if (!IsOutputOn || Current is not { } current) // stopped or left while connecting
             {
                 IsOutputOn = false;
@@ -1433,13 +1432,13 @@ public sealed partial class TimelineViewModel : PageViewModel
         IsPlaying = false;
     }
 
-    /// <summary>What <see cref="Status"/> says after the user paused with the output on, in place of the engine's "Playing on …".</summary>
+    /// <summary>What <see cref="Status"/> says after the user paused with the real lights on, in place of the engine's "Playing on …".</summary>
     public const string PausedText = "Paused. The lights hold the playhead's frame.";
 
     private void PauseByUser()
     {
         Pause();
-        if (IsOutputOn) Status = PausedText;
+        if (IsOutputOn) Status = _active == _output ? PausedText : "Paused."; // in the 3D view only, no light holds anything
     }
 
     /// <summary>Plays an effect from the effect list alone, looping, on the lights and in the 3D view (a modifier on a

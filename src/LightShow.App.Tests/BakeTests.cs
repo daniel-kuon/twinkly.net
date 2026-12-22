@@ -298,6 +298,31 @@ public sealed class BakeTests : IDisposable
     }
 
     [Fact]
+    public async Task While_a_bake_runs_the_top_bars_picker_is_off_on_the_bakes_screens()
+    {
+        var vm = ViewModel(Installation("a"));
+        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address])), document: vm.Document);
+        var shell = new ViewModels.ShellViewModel([vm, new BackupPageViewModel(vm), effects], new StartupInfo());
+        var gate = _net["a"].Gate = new TaskCompletionSource();
+        vm.To = 1;
+        Assert.True(shell.CanPickInstallation);
+
+        var bake = vm.BakeCommand.ExecuteAsync(null);
+        Assert.True(vm.IsBusy);
+        Assert.False(shell.CanPickInstallation);
+        shell.CurrentPage = shell.Pages[1]; // Backup: the same selection
+        Assert.False(shell.CanPickInstallation);
+        shell.CurrentPage = shell.Pages[2]; // another screen picks for itself
+        Assert.True(shell.CanPickInstallation);
+        shell.CurrentPage = shell.Pages[0];
+        bool raised = false;
+        shell.PropertyChanged += (_, e) => raised |= e.PropertyName == nameof(shell.CanPickInstallation);
+        gate.SetResult();
+        await bake;
+        Assert.True(raised && shell.CanPickInstallation);
+    }
+
+    [Fact]
     public async Task A_show_opened_while_a_bake_runs_is_taken_up_when_the_bake_is_done_and_the_top_bar_does_not_offer_it()
     {
         var vm = ViewModel(Installation("a"));

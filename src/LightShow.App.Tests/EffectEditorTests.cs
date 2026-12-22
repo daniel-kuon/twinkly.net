@@ -963,7 +963,7 @@ public sealed class EffectEditorTests : IDisposable
         (wall.Name, wall.Mode) = ("Wall", ScanMode.Wall2D);
         for (int i = 0; i < Leds; i++) wall.Leds[i].Position = new Vector3(i % 4, i / 4 * 2, 0); // 3 m wide, 2 m high
         _ws.SaveInstallation("wall", wall);
-        _vm.RefreshCommand.Execute(null);
+        _vm.Refresh();
         _vm.Selected = _vm.Installations.First(i => i.Id == "wall");
         Assert.True(_vm.IsFlat);
 
@@ -1278,6 +1278,23 @@ public sealed class EffectEditorTests : IDisposable
 
         window = Shown(new LayerEditorView { DataContext = Add("expression") });
         Assert.Contains("Expression", Sections(window).Keys);
+        window.Close();
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void The_priority_box_takes_what_was_typed_when_it_is_committed_and_shows_what_it_took()
+    {
+        var layer = Add("solid");
+        var window = Shown(new LayerEditorView { DataContext = layer });
+        var box = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().Single(b => b.Name == "PriorityBox");
+        box.Focus();
+        box.Text = "-"; // on the way to -2: no error, nothing taken yet
+        box.Text = "-2.4";
+        Assert.Equal(0, layer.Priority);
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(-2, layer.Priority);
+        Assert.Equal("-2", box.Text);
         window.Close();
     }
 

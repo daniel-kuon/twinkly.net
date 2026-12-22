@@ -19,11 +19,15 @@ public enum ShowMode { Timeline, Scene }
 /// part.</summary>
 public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
 {
-    private bool _isCurrent; // the Show screen is the one showing
+    private readonly OutputEngine? _output;
+    private bool _isCurrent;     // the Show screen is the one showing
+    private bool _enter;         // the screen was entered during a part switch: the part that shows is entered when that is done
+    private PageViewModel? _heir; // the part a calibration left the running output to; if its start fails, nobody else stops it
 
-    public ShowViewModel(EffectTestViewModel effects, TimelineViewModel timeline, MusicViewModel? music = null) : base("Show")
+    /// <param name="output">The live output both parts and the calibration play on.</param>
+    public ShowViewModel(EffectTestViewModel effects, TimelineViewModel timeline, MusicViewModel? music = null, OutputEngine? output = null) : base("Show")
     {
-        (Effects, Timeline, Music) = (effects, timeline, music);
+        (Effects, Timeline, Music, _output) = (effects, timeline, music, output);
         Status = timeline.Status;
         JoinNotices();
         effects.PropertyChanged += (_, e) => PartChanged(effects, e.PropertyName);
@@ -81,12 +85,12 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
                 if (part == Effects) OnPropertyChanged(name); // the part whose list the picker shows
                 break;
             case nameof(IsPlaying):
-                if (part == Effects && Effects.IsPlaying) EndCalibration();
+                if (part == Effects) LightsChanged(Effects, Effects.IsPlaying, Effects.OnLights);
                 OnPropertyChanged(nameof(IsPlaying));
                 OnPropertyChanged(nameof(PlayGlyph));
                 break;
             case nameof(TimelineViewModel.IsOutputOn):
-                if (part == Timeline && Timeline.IsOutputOn) EndCalibration();
+                if (part == Timeline) LightsChanged(Timeline, Timeline.IsOutputOn, Timeline.OnLights);
                 break;
             case nameof(OnLights) or nameof(In3D) or nameof(Fps) or nameof(CanUndo) or nameof(CanRedo):
                 if (part == Timeline) OnPropertyChanged(name);
@@ -104,13 +108,28 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         Notice = lines.Length == 0 ? null : string.Join("\n", lines);
     }
 
-    /// <summary>A part is about to play on the lights (Play, a preview, a click in the effect list): a calibration
-    /// that runs ends first, without switching off the engine the part is starting. One thing drives the lights.</summary>
-    private void EndCalibration()
+    /// <summary>A part is about to play (Play, a preview, a click in the effect list): a calibration that runs ends
+    /// first. One thing drives the lights. A part that plays on the real lights starts the engine the calibration
+    /// runs on, so that is left running for it; if that start then fails, or the part plays in the 3D view only,
+    /// the calibration's lights are switched off here.</summary>
+    private void LightsChanged(PageViewModel part, bool on, bool onLights)
     {
-        if (Music is not { Calibration.IsRunning: true } music) return;
-        music.Calibration.Abandon(); // the song goes back into the player, at its start
-        Timeline.SeekCommand.Execute(Timeline.Position);
+        if (!on)
+        {
+            if (_heir != part) return;
+            _heir = null;
+            _ = _output?.StopAsync(); // the part's own if it did start: stopping twice does no harm
+        }
+        else if (Music is { Calibration.IsRunning: true } music)
+        {
+            if (onLights && _output != null)
+            {
+                music.Calibration.Abandon();
+                _heir = part;
+            }
+            else _ = music.Calibration.StopAsync();
+            Timeline.SeekCommand.Execute(Timeline.Position); // the song goes back into the player, at its start
+        }
     }
 
     partial void OnModeChanged(ShowMode value)
@@ -154,12 +173,21 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         try { await left.LeaveAsync(); }
         catch (Exception) { /* as the shell: a part that fails to stop must not keep the other from showing */ }
         finally { IsSwitching = false; }
-        if (Mode == mode && _isCurrent) entered.Entered(); // a later switch wins
+        if (!_isCurrent) return;
+        if (_enter) Enter();                    // the screen was left and entered again meanwhile: all of it is entered
+        else if (Mode == mode) entered.Entered(); // a later switch wins
     }
 
     public override void Entered()
     {
         _isCurrent = true;
+        if (IsSwitching) _enter = true; // the part that was left is still stopping: the switch that is under way enters
+        else Enter();
+    }
+
+    private void Enter()
+    {
+        _enter = false;
         // Both parts work on the installation every screen shares; the active one also starts what it needs to show.
         if (IsSceneMode)
         {
@@ -179,7 +207,8 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     public override Task LeaveAsync()
     {
         _isCurrent = false;
-        return Task.WhenAll(Effects.LeaveAsync(), Timeline.LeaveAsync(), Music?.Calibration.StopAsync() ?? Task.CompletedTask);
+        _enter = false;
+        return Task.WhenAll(Effects.LeaveAsync(), Timeline.LeaveAsync(), Music?.Calibration.StopAsync() ?? Task.CompletedTask, StopOutput());
     }
 
     // ----- installation (the top bar) -----
@@ -252,7 +281,11 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     /// <summary>Stops whatever this screen plays, the calibration too, and switches the lights off.</summary>
     [RelayCommand]
     private Task Stop() =>
-        Task.WhenAll(Effects.StopCommand.ExecuteAsync(null), Timeline.StopCommand.ExecuteAsync(null), Music?.Calibration.StopAsync() ?? Task.CompletedTask);
+        Task.WhenAll(Effects.StopCommand.ExecuteAsync(null), Timeline.StopCommand.ExecuteAsync(null), Music?.Calibration.StopAsync() ?? Task.CompletedTask, StopOutput());
+
+    /// <summary>The live output off, whoever of this screen started it: while this screen shows, nothing else plays
+    /// on it, so lights that a part or the calibration lost track of go off too.</summary>
+    private Task StopOutput() => _output?.StopAsync() ?? Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanStep))]
     private void GoToStart() => Timeline.SeekCommand.Execute(0.0);

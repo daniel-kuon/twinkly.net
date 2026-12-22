@@ -102,7 +102,7 @@ public sealed class ShowTests : IDisposable
         var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
         var effects = new EffectTestViewModel(_ws, _settings, _engine, _time, a => a(), _doc);
         var timeline = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc);
-        _show = new ShowViewModel(effects, timeline, music);
+        _show = new ShowViewModel(effects, timeline, music, _engine);
     }
 
     public void Dispose()
@@ -625,6 +625,190 @@ public sealed class ShowTests : IDisposable
             await Task.Delay(1, TestContext.Current.CancellationToken);
         }
         await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_part_that_plays_in_the_3D_view_only_switches_the_calibrations_lights_off()
+    {
+        var show = _show;
+        show.Entered();
+        show.OnLights = false;
+        var calibration = show.Music!.Calibration;
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(calibration.IsRunning && _engine.IsRunning, calibration.Status);
+
+        await show.PlayPauseCommand.ExecuteAsync(null); // plays on its own engine: nobody takes the shared one over
+        Assert.True(show.Timeline.IsOutputOn, show.Status);
+        Assert.False(calibration.IsRunning);
+        await Until(() => !_engine.IsRunning, "the calibration's lights to go off");
+        Assert.True(_device.IsOff);
+        await show.StopCommand.ExecuteAsync(null);
+
+        // The same for a click in a scene's effect list.
+        show.EditedScene = show.Effects.Scenes[0];
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(calibration.IsRunning && _engine.IsRunning, calibration.Status);
+        await show.Effects.PreviewEffect(show.Effects.Effects[0]);
+        Assert.True(show.Effects.IsPlaying, show.Status);
+        Assert.False(calibration.IsRunning);
+        await Until(() => !_engine.IsRunning, "the calibration's lights to go off");
+        Assert.True(_device.IsOff);
+        await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_part_that_fails_to_start_switches_the_calibrations_lights_off()
+    {
+        var show = _show;
+        show.Entered();
+        var calibration = show.Music!.Calibration;
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(calibration.IsRunning && _engine.IsRunning, calibration.Status);
+
+        _ws.DeleteInstallation("a"); // the start fails before it reaches the engine
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.False(show.Timeline.IsOutputOn, show.Status);
+        Assert.False(calibration.IsRunning);
+        await Until(() => !_engine.IsRunning, "the calibration's lights to go off");
+        Assert.True(_device.IsOff);
+    }
+
+    [AvaloniaFact]
+    public async Task Stop_and_leaving_switch_off_lights_nobody_owns_any_more()
+    {
+        var show = _show;
+        show.Entered();
+        var inst = _ws.LoadInstallation("a");
+        await _engine.StartAsync(inst, new Show());
+        _engine.Play(TestPattern.White);
+        await show.StopCommand.ExecuteAsync(null);
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+
+        await _engine.StartAsync(inst, new Show());
+        _engine.Play(TestPattern.White);
+        await show.LeaveAsync();
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+    }
+
+    [AvaloniaFact]
+    public async Task A_calibration_started_again_while_the_abandoned_one_still_connects_runs()
+    {
+        var calibration = _show.Music!.Calibration;
+        var inst = _ws.LoadInstallation("a");
+        var gate = new TaskCompletionSource();
+        _slow.ConnectGate = gate.Task;
+        var first = calibration.StartAsync(inst); // the devices do not answer yet
+        calibration.Abandon();
+        var second = calibration.StartAsync(inst);
+        Assert.True(calibration.IsRunning);
+        _slow.ConnectGate = Task.CompletedTask;
+        gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.True(calibration.IsRunning, calibration.Status);
+        Assert.True(_engine.IsRunning && _player.IsPlaying, calibration.Status);
+        Assert.StartsWith("High beep", calibration.Status);
+        await calibration.StopAsync();
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+    }
+
+    [AvaloniaFact]
+    public async Task While_a_part_is_still_stopping_the_top_bars_picker_is_off()
+    {
+        var show = _show;
+        var shell = new ShellViewModel([show], new StartupInfo(), _engine, settings: _settings);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(shell.CanPickInstallation);
+        var raised = new List<bool>();
+        shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(shell.CanPickInstallation)) raised.Add(shell.CanPickInstallation);
+        };
+
+        show.EditedScene = show.Effects.Scenes[0];
+        Assert.True(show.IsSwitching);
+        Assert.False(shell.CanPickInstallation);
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.True(shell.CanPickInstallation);
+        Assert.Equal([false, true], raised);
+        await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task A_screen_entered_during_a_part_switch_is_entered_when_the_part_that_was_left_is_off()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        show.EditedScene = show.Effects.Scenes[0];
+        Assert.True(show.IsSwitching);
+        _ = show.LeaveAsync(); // to another screen and back at once
+        _ws.SaveInstallation("b", _ws.LoadInstallation("a"));
+        show.Entered();
+        Assert.Single(show.Installations); // nothing is read yet: the timeline's lights are still going off
+
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.Equal(2, show.Installations.Count);
+        Assert.Equal(2, show.Timeline.Installations.Count);
+        Assert.False(_engine.IsRunning);
+        await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public void Ctrl_Z_and_Ctrl_Y_work_with_the_focus_on_the_top_bar()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+        var timeline = shell.ShowPage!.Timeline;
+        int tracks = timeline.Current!.Tracks.Count;
+        timeline.AddTrackCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+
+        var undo = Named<StackPanel>(window, "UndoBar").GetVisualDescendants().OfType<Button>().First();
+        Assert.True(undo.Focus()); // as after a click on it
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal(tracks, timeline.Current!.Tracks.Count);
+        window.KeyPressQwerty(PhysicalKey.Y, RawInputModifiers.Control);
+        Assert.Equal(tracks + 1, timeline.Current!.Tracks.Count);
+
+        shell.NavigateCommand.Execute("Devices"); // another screen: the keys are not the show's
+        Dispatcher.UIThread.RunJobs();
+        window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "Nav").Focus();
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal(tracks + 1, timeline.Current!.Tracks.Count);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task A_timeline_paused_in_the_3D_view_only_does_not_speak_of_lights()
+    {
+        var show = _show;
+        show.Entered();
+        show.OnLights = false;
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.Equal("Paused.", show.Status);
+        await show.LeaveAsync();
+    }
+
+    [AvaloniaFact]
+    public void The_track_is_headed_once()
+    {
+        var view = new ShowView { DataContext = _show };
+        var window = new Window { Width = 1400, Height = 800, Content = view };
+        window.Show();
+        _show.Entered();
+        _show.Timeline.SelectedTrack = _show.Timeline.Tracks[0];
+        Dispatcher.UIThread.RunJobs();
+        var headings = view.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && (t.Text == "Track" || t.Text?.StartsWith("Track:") == true)).Select(t => t.Text).ToList();
+        Assert.Equal([$"Track: {_show.Timeline.SelectedTrack.Name}"], headings);
+        window.Close();
     }
 
     [AvaloniaFact]
