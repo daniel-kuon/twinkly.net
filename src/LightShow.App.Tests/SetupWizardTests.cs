@@ -783,8 +783,7 @@ public sealed class SetupWizardTests : IDisposable
         await Warns("Capture and save a scan first, or press Scan later.");
         await DemoScan(w);
         await Next(w, SetupStep.Fix);
-        Check(w.Hint, w.ScanPage.Correction.NeedsALook is var n && n == 0 ? "Nothing to fix: every LED was found."
-            : $"{n} LEDs need a look. Fix automatically, then check the rest in the list.");
+        Check(w.Hint, "4 LEDs need a look. Fix automatically, then check the rest in the list."); // of the 6 the simulated camera saw
         await Next(w, SetupStep.Check);
         Check(w.Hint, "Switch the slice on and move it");
         await Next(w, SetupStep.Done);
@@ -875,7 +874,7 @@ public sealed class SetupWizardTests : IDisposable
         await w.NextCommand.ExecuteAsync(null); // a demo result over a real scan: asked first
         Assert.Equal(SetupStep.Scan, w.Step);
         Assert.StartsWith("This installation has a real scan.", w.ScanPage.Scan.ConfirmText);
-        Assert.Null(w.Warning); // the question says what is the matter
+        Assert.Equal("Answer the question first.", w.Warning);
         Assert.Equal(new Vector3(7, 0, 0), _ws.LoadInstallation("real").Leds[7].Position);
 
         await w.ScanPage.Scan.ConfirmCommand.ExecuteAsync(null);
@@ -911,7 +910,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.StartsWith("Leave this installation? Its 1 unsaved stops", scan.ConfirmText);
         Assert.Equal("b", scan.Selected?.Id); // still there, with what it has
         await w.NextCommand.ExecuteAsync(null);
-        Assert.Equal((SetupStep.Scan, null), (w.Step, w.Warning)); // the question says what is the matter; nothing is saved into "b" from here
+        Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning)); // nothing is saved into "b" from here
         Assert.True(scan.Unsaved);
         Assert.True(scan.HasResult);
         Assert.NotNull(scan.ConfirmText);
@@ -983,7 +982,8 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Empty(device.SentFrames); // nothing lit
         Assert.Empty(device.SolidColors);
         Assert.Null(_session.HardwareOwner);
-        Assert.Null(w.FixStatus); // no pass with the camera
+        Assert.Equal("1 stray LEDs put between their neighbours.", w.FixStatus); // what was done stays to read, under "Saved."
+        Assert.Equal("Saved.", correction.Status);
         Assert.Equal("1 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
 
         // Undo takes the strays back; Next saves what is pending.
@@ -1020,6 +1020,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.False(camera.IsRunning);
         Assert.Null(_session.HardwareOwner);
         Assert.StartsWith("20 LEDs placed.", w.FixStatus);
+        Assert.EndsWith(" No stray LEDs.", w.FixStatus);
         Assert.Equal("Nothing to fix: every LED was found.", w.Hint);
         Assert.Contains(nameof(w.Hint), raised);
     }
@@ -1201,8 +1202,11 @@ public sealed class SetupWizardTests : IDisposable
 
         await w.CancelCommand.ExecuteAsync(null);
         string? warning = w.Warning;
+        correction.MarkCorrectCommand.Execute(null); // a correction that is not saved when the installation goes
+        bool dirty = correction.IsDirty;
         w.DeleteCommand.Execute(null);
         var left = (_ws.InstallationIds().Count, correction.Selected, w.ScanPage.Scan.Selected);
+        bool dirtyAfter = correction.IsDirty;
 
         // Whatever still arrives there: the installation is gone and stays gone.
         correction.SelectedIndex = 0;
@@ -1212,6 +1216,7 @@ public sealed class SetupWizardTests : IDisposable
         await Until(() => _wall.IsOff, "the lights to go off");
         Assert.Equal(SlowToStop, warning);
         Assert.Equal((0, null, null), left);
+        Assert.Equal((true, false), (dirty, dirtyAfter)); // dropped with the installation, not saved back
         Assert.Empty(Directory.GetFiles(_ws.InstallationsFolder));
         Assert.DoesNotContain(id, _ws.InstallationIds());
     }
@@ -1336,6 +1341,9 @@ public sealed class SetupWizardTests : IDisposable
             Assert.Equal(step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check ? 1 : 0, Clouds()); // one 3D view at most
             Assert.Equal(step == SetupStep.Scan, Button("Scan later"));
             Assert.Equal(step == SetupStep.Fix, Button("Fix automatically"));
+            // "Stop", not a second "Cancel" beside the wizard's.
+            Assert.Equal(step == SetupStep.Fix, window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Content as string == "Stop" && b.Command == w.FixAllCancelCommand));
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Command == w.FixAllCancelCommand && b.Content as string != "Stop");
             Assert.Equal(step == SetupStep.Fix, Button("Put strays between neighbours"));
             Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<TextBlock>() // there is no camera in this test
                 .Any(t => t.IsEffectivelyVisible && t.Text == "No camera here. Scan on a phone: press Scan later."));

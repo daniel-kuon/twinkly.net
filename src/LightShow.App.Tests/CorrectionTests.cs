@@ -200,13 +200,57 @@ public sealed class CorrectionTests : IDisposable
         var vm = Vm();
         vm.SelectedIndex = 3;
         vm.MarkCorrectCommand.Execute(null);
+        var file = _ws.LoadInstallation("a");
         _ws.DeleteInstallation("a");
 
         vm.SaveCommand.Execute(null);
         Assert.Empty(_ws.InstallationIds());
-        vm.Refresh(); // lets go of it
+        Assert.Equal("Not saved: the installation file is gone.", vm.Status);
+        Assert.True(vm.IsDirty); // nothing is dropped behind the user's back
+        Assert.True(vm.SaveCommand.CanExecute(null));
+
+        // The file is back (it was only away for a moment): the corrections are saved after all.
+        _ws.SaveInstallation("a", file);
+        vm.SaveCommand.Execute(null);
+        Assert.False(vm.IsDirty);
+        Assert.Equal(LedStatus.Manual, Stored(3).Status);
+
+        // Gone for good: reading the list again lets go of it, with what was not saved.
+        vm.SelectedIndex = 5;
+        vm.MarkCorrectCommand.Execute(null);
+        _ws.DeleteInstallation("a");
+        vm.Refresh();
         Assert.Empty(_ws.InstallationIds());
         Assert.Null(vm.Selected);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public void A_run_of_strays_in_one_wrong_spot_is_all_put_between_the_neighbours()
+    {
+        var inst = TestScans.Line();
+        for (int i = 10; i <= 13; i++) (inst.Leds[i].Position, inst.Leds[i].Status, inst.Leds[i].Confidence) = (new Vector3(1, 3, 0), LedStatus.Uncertain, 0.4f);
+        _ws.SaveInstallation("line", inst);
+        _settings.LastInstallationId = "line";
+        var vm = Vm();
+
+        vm.PlaceStraysCommand.Execute(null);
+
+        Assert.Equal("4 stray LEDs put between their neighbours.", vm.Status);
+        for (int i = 10; i <= 13; i++) Assert.True(Vector3.Distance(new Vector3(i * 0.1f, 0, 0), vm.Positions![i]) < 1e-4f, $"LED {i} is at {vm.Positions[i]}");
+        Assert.Equal(new Vector3(0.5f, 0.01f, 0), vm.Positions![5]);
+
+        vm.UndoCommand.Execute(null); // one step, however many there were
+        for (int i = 10; i <= 13; i++) Assert.Equal(new Vector3(1, 3, 0), vm.Positions[i]);
+        Assert.False(vm.UndoCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Too_few_measured_leds_to_judge_strays_is_said()
+    {
+        var vm = Vm(); // 8 LEDs: no usual distance between neighbours to go by
+        vm.PlaceStraysCommand.Execute(null);
+        Assert.Equal("Too few measured LEDs to find strays.", vm.Status);
         Assert.False(vm.IsDirty);
     }
 

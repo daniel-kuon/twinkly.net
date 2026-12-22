@@ -100,9 +100,7 @@ public sealed class GapFillService
     /// usual distance; with fewer, none.</summary>
     public static IReadOnlyList<int> AwayFromNeighbours(IReadOnlyList<Led> leds, IEnumerable<int> ids, float factor, Func<int, Vector3?>? at = null)
     {
-        bool Next(int i) => i + 1 < leds.Count && leds[i].Ref.DeviceId == leds[i + 1].Ref.DeviceId;
-        float[] steps = [.. Enumerable.Range(0, leds.Count).Where(i => Next(i) && IsPlaced(leds[i]) && IsPlaced(leds[i + 1]))
-            .Select(i => Vector3.Distance(leds[i].Position, leds[i + 1].Position)).Order()];
+        float[] steps = Steps(leds);
         if (steps.Length < 10) return [];
         float reach = factor * steps[steps.Length / 2];
         Vector3? At(int i) => at?.Invoke(i) ?? (IsPlaced(leds[i]) ? leds[i].Position : null);
@@ -114,6 +112,14 @@ public sealed class GapFillService
         }
         return [.. ids.Where(id => At(id) != null && !(Fits(id, -1) && Fits(id, 1)))];
     }
+
+    /// <summary>The distances between measured string neighbours, shortest first.</summary>
+    private static float[] Steps(IReadOnlyList<Led> leds) =>
+        [.. Enumerable.Range(0, Math.Max(0, leds.Count - 1)).Where(i => leds[i].Ref.DeviceId == leds[i + 1].Ref.DeviceId && IsPlaced(leds[i]) && IsPlaced(leds[i + 1]))
+            .Select(i => Vector3.Distance(leds[i].Position, leds[i + 1].Position)).Order()];
+
+    /// <summary>There are enough measured string neighbours (10 pairs) for <see cref="AwayFromNeighbours"/> to know the usual distance.</summary>
+    public static bool KnowsUsualDistance(IReadOnlyList<Led> leds) => Steps(leds).Length >= 10;
 
     /// <summary>Works out where the camera stands by flashing known LEDs, for placing an LED by a click. The lights are
     /// off afterwards.</summary>

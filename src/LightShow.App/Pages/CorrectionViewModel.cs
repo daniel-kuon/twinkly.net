@@ -619,14 +619,21 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     {
         if (_inst is not { } inst) return;
         var leds = inst.Leds;
-        var candidates = Enumerable.Range(0, leds.Count).Where(i => leds[i].Status is LedStatus.Uncertain or LedStatus.Interpolated).ToHashSet();
-        // The candidates count as placed where they are (that is what is tested); other LEDs only if they are measured.
-        var strays = GapFillService.AwayFromNeighbours(leds, candidates, GapFill.NeighbourFitFactor, i => candidates.Contains(i) ? leds[i].Position : null);
+        int[] candidates = [.. Enumerable.Range(0, leds.Count).Where(i => leds[i].Status is LedStatus.Uncertain or LedStatus.Interpolated)];
+        if (candidates.Length > 0 && !GapFillService.KnowsUsualDistance(leds))
+        {
+            Status = "Too few measured LEDs to find strays.";
+            return;
+        }
+        // Each candidate alone against the measured LEDs around it: several strays in one wrong spot are near each
+        // other, which says nothing about where they belong.
+        // ponytail: one pass over the string per candidate; hand AwayFromNeighbours the usual distance if thousands of LEDs make that slow.
+        int[] strays = [.. candidates.Where(c => GapFillService.AwayFromNeighbours(leds, [c], GapFill.NeighbourFitFactor, i => i == c ? leds[i].Position : null).Count > 0)];
         var to = strays.Select(i => (Index: i, Position: Between(leds, i))).Where(s => s.Position != null).ToDictionary(s => leds[s.Index], s => s.Position!.Value);
         Apply([.. strays.Where(i => to.ContainsKey(leds[i]))], led =>
             (led.Position, led.Status, led.Confidence) = (to[led], LedStatus.Interpolated, Math.Min(led.Confidence, 0.3f)));
-        int left = strays.Count - to.Count;
-        Status = strays.Count == 0 ? "No stray LEDs."
+        int left = strays.Length - to.Count;
+        Status = strays.Length == 0 ? "No stray LEDs."
             : $"{to.Count} stray LEDs put between their neighbours." + (left > 0 ? $" {left} left: no measured LED on both sides." : "");
     }
 
@@ -657,9 +664,9 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
         {
             if (!_workspace.InstallationIds().Contains(_id))
             {
-                // Deleted meanwhile (the setup wizard's Cancel, while this screen was slow to stop): saving would bring it back.
-                IsDirty = false;
-                Status = "This installation was deleted: the corrections are dropped.";
+                // Deleted meanwhile: saving would bring it back. The corrections stay (the file may only be away for
+                // a moment); whoever deleted it for good reads the list again, which lets go of them.
+                Status = "Not saved: the installation file is gone.";
                 return;
             }
             _workspace.SaveInstallation(_id, _inst);

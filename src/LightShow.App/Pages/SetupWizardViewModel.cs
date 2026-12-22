@@ -159,8 +159,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
     // ----- step 5: fix -----
 
-    /// <summary>What the camera pass of the last "Fix automatically" said (how many LEDs it placed, or why it could
-    /// not run); null if there was none.</summary>
+    /// <summary>What the last "Fix automatically" did: what its camera pass said (how many LEDs it placed, or why it
+    /// could not run), then how many strays were put between their neighbours; null before it and after the step was left.</summary>
     [ObservableProperty] public partial string? FixStatus { get; private set; }
 
     // ----- done, cancel -----
@@ -281,7 +281,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             // "Fix automatically" ends first (its camera pass switches the lights off as it ends); then what was
             // corrected is saved, wherever the wizard goes from here.
             FixAllCancelCommand.Execute(null);
-            await (FixAllCommand.ExecutionTask ?? Task.CompletedTask);
+            try { await (FixAllCommand.ExecutionTask ?? Task.CompletedTask); }
+            catch (Exception e) { Warn("Fix automatically failed: " + e.Message); } // the step is left all the same: its lights go off below
             ScanPage.Correction.SaveCommand.Execute(null);
             FixStatus = null;
         }
@@ -474,7 +475,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             if (scan.Unsaved && scan.SaveCommand.CanExecute(null)) await scan.SaveCommand.ExecuteAsync(null); // never throws: what went wrong is its status
             if (!scan.Unsaved && Read(id) is { } inst && InstallationsViewModel.StateOf(inst) == ScanState.Scanned) return true;
         }
-        return scan.ConfirmText == null && Warn("Capture and save a scan first, or press Scan later."); // a question says itself what is the matter
+        return Warn(scan.ConfirmText != null ? "Answer the question first." : "Capture and save a scan first, or press Scan later.");
     }
 
     // ----- Fix automatically -----
@@ -499,6 +500,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         }
         if (ct.IsCancellationRequested || correction.Selected?.Id != id) return;
         correction.PlaceStraysCommand.Execute(null);
+        FixStatus = FixStatus is { } pass ? $"{pass} {correction.Status}" : correction.Status; // "Saved." comes next
         correction.SaveCommand.Execute(null);
     }
 

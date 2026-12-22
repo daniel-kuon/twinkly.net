@@ -157,7 +157,7 @@
         <!-- 5 Fix: one press for what can be fixed without looking -->
         <WrapPanel DockPanel.Dock="Top" IsVisible="{Binding IsFix}">
           <Button Content="Fix automatically" Classes="accent" Command="{Binding FixAllCommand}" Margin="0,0,8,8" />
-          <Button Content="Cancel" Command="{Binding FixAllCancelCommand}" Margin="0,0,0,8" />
+          <Button Content="Stop" Command="{Binding FixAllCancelCommand}" Margin="0,0,0,8" />
           <c:Help Margin="4,0,12,8" Text="With a camera: looks for every LED the scan **did not see** (Fill gaps). Then puts uncertain or unseen LEDs that lie **far from their neighbours** on the line between them, and saves.&#10;**Undo** takes a step back. What is still red or orange is in the list below." />
           <TextBlock Name="NeedsALook" Margin="0,0,16,8" VerticalAlignment="Center"
                      Text="{Binding ScanPage.Correction.NeedsALook, StringFormat='{}{0} LEDs need a look'}" />
