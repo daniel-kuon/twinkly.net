@@ -25,11 +25,11 @@ public partial class ShowView : UserControl
     private void OnMusicOpened(object? sender, EventArgs e) => (DataContext as ShowViewModel)?.Music?.Calibration.RefreshDevice();
 
     /// <summary>The transport's keys, before the focused control gets them. Never while a text box has the focus:
-    /// there Space, the arrows and Esc belong to the typing. Esc clears the loop selection from anywhere in the
+    /// there Space, the arrows and Esc belong to the typing; nor while a part is still switching its lights off. Esc clears the loop selection from anywhere in the
     /// view; the others act while the focus is in the lanes or the transport row.</summary>
     private void OnKey(object? sender, KeyEventArgs e)
     {
-        if (DataContext is not ShowViewModel vm || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused || focused is TextBox) return;
+        if (DataContext is not ShowViewModel { IsSwitching: false } vm || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused || focused is TextBox or ComboBox { IsDropDownOpen: true }) return;
         bool shift = e.KeyModifiers == KeyModifiers.Shift;
         if (e.KeyModifiers != KeyModifiers.None && !shift) return;
         if (e.Key == Key.Escape)
@@ -40,6 +40,7 @@ public partial class ShowView : UserControl
         else
         {
             if (!Within(Transport) && !Within(LanesHost)) return;
+            if (e.Key == Key.Space && focused is Button) return; // Space presses the button (or ticks the box) that has the focus
             int step = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0;
             if (e.Key == Key.Space && !shift) vm.PlayPauseCommand.Execute(null);
             else if (step == 0 || !vm.IsTimelineMode) return; // a scene has no playhead: the arrows move the focus as usual

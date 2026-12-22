@@ -25,7 +25,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         (Effects, Timeline, Music) = (effects, timeline, music);
         Status = timeline.Status;
-        Notice = effects.Notice ?? timeline.Notice;
+        JoinNotices();
         effects.PropertyChanged += (_, e) => PartChanged(effects, e.PropertyName);
         timeline.PropertyChanged += (_, e) => PartChanged(timeline, e.PropertyName);
     }
@@ -39,10 +39,27 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     public bool IsTimelineMode => Mode == ShowMode.Timeline;
     /// <summary>The part that was left is still switching its lights off: the screen is not usable meanwhile.</summary>
     [ObservableProperty] public partial bool IsSwitching { get; private set; }
+    private bool IsReady => !IsSwitching;
+    private bool CanStep => IsTimelineMode && !IsSwitching;
+
+    partial void OnIsSwitchingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+        PlayPauseCommand.NotifyCanExecuteChanged();
+        NotifySteps();
+    }
+
+    private void NotifySteps()
+    {
+        GoToStartCommand.NotifyCanExecuteChanged();
+        StepBackCommand.NotifyCanExecuteChanged();
+        StepForwardCommand.NotifyCanExecuteChanged();
+    }
 
     /// <summary>What a part said last, whichever it was.</summary>
     [ObservableProperty] public partial string Status { get; private set; }
-    /// <summary>What a part found wrong with the show last; null if nothing.</summary>
+    /// <summary>What the parts find wrong with the show, both of them; null if nothing.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
 
     private PageViewModel Active => IsSceneMode ? Effects : Timeline;
@@ -55,14 +72,21 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
                 Status = part == Effects ? Effects.Status : Timeline.Status;
                 break;
             case nameof(Notice):
-                Notice = part == Effects ? Effects.Notice : Timeline.Notice;
+                JoinNotices();
                 break;
-            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(IsFlat) or nameof(DisplayUnit) or nameof(Selected):
+            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(IsFlat) or nameof(DisplayUnit):
                 if (part == Active) OnPropertyChanged(name);
                 break;
+            case nameof(Selected):
+                if (part == Effects) OnPropertyChanged(name); // the part whose list the picker shows
+                break;
             case nameof(IsPlaying):
+                if (part == Effects && Effects.IsPlaying) EndCalibration();
                 OnPropertyChanged(nameof(IsPlaying));
                 OnPropertyChanged(nameof(PlayGlyph));
+                break;
+            case nameof(TimelineViewModel.IsOutputOn):
+                if (part == Timeline && Timeline.IsOutputOn) EndCalibration();
                 break;
             case nameof(OnLights) or nameof(In3D) or nameof(Fps) or nameof(CanUndo) or nameof(CanRedo):
                 if (part == Timeline) OnPropertyChanged(name);
@@ -73,17 +97,31 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         }
     }
 
+    /// <summary>Neither part hides what the other found; a line both have shows once.</summary>
+    private void JoinNotices()
+    {
+        string[] lines = [.. new[] { Effects.Notice, Timeline.Notice }.SelectMany(n => n?.Split('\n') ?? []).Distinct()];
+        Notice = lines.Length == 0 ? null : string.Join("\n", lines);
+    }
+
+    /// <summary>A part is about to play on the lights (Play, a preview, a click in the effect list): a calibration
+    /// that runs ends first, without switching off the engine the part is starting. One thing drives the lights.</summary>
+    private void EndCalibration()
+    {
+        if (Music is not { Calibration.IsRunning: true } music) return;
+        music.Calibration.Abandon(); // the song goes back into the player, at its start
+        Timeline.SeekCommand.Execute(Timeline.Position);
+    }
+
     partial void OnModeChanged(ShowMode value)
     {
         foreach (string name in (string[])
                  [
                      nameof(IsSceneMode), nameof(IsTimelineMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles),
-                     nameof(IsFlat), nameof(DisplayUnit), nameof(MoveHandleCommand), nameof(IsPlaying), nameof(PlayGlyph), nameof(Selected),
+                     nameof(IsFlat), nameof(DisplayUnit), nameof(MoveHandleCommand), nameof(IsPlaying), nameof(PlayGlyph),
                  ])
             OnPropertyChanged(name);
-        GoToStartCommand.NotifyCanExecuteChanged();
-        StepBackCommand.NotifyCanExecuteChanged();
-        StepForwardCommand.NotifyCanExecuteChanged();
+        NotifySteps();
     }
 
     // ----- the two parts -----
@@ -131,8 +169,8 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         }
         else
         {
+            Effects.Refresh(); // first: the top bar's picker shows its list and selection
             Timeline.Entered();
-            Effects.Refresh();
             Effects.SyncShow();
         }
     }
@@ -149,12 +187,16 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     /// <summary>One list for the top bar's picker whichever part is active; both parts read the same installations.</summary>
     public ObservableCollection<InstallationChoice> Installations => Effects.Installations;
 
-    /// <summary>The active part's installation; picking one gives it to both parts.</summary>
+    /// <summary>The installation both parts work on (they take the shared one when the screen is entered); picking
+    /// one gives it to both. Read from the scene part, whose list the picker shows.</summary>
     public InstallationChoice? Selected
     {
-        get => IsSceneMode ? Effects.Selected : Timeline.Selected;
+        get => Effects.Selected;
         set
         {
+            // The picker lets go of its selection while the list is read again: that is no choice. A part with no
+            // installation to show clears its own.
+            if (value == null) return;
             Effects.Selected = value;
             Timeline.Selected = value;
         }
@@ -199,30 +241,26 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     public string PlayGlyph => IsPlaying ? "❚❚" : "▶";
 
     /// <summary>The timeline: plays from the playhead or pauses. A scene: plays it until the next press.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsReady))]
     private async Task PlayPause()
     {
-        if (Music is { Calibration.IsRunning: true } music)
-        {
-            await music.Calibration.StopAsync(); // one thing drives the lights
-            Timeline.SeekCommand.Execute(Timeline.Position); // the song is back in the player, at its start
-        }
         if (IsTimelineMode) await Timeline.PlayPauseCommand.ExecuteAsync(null);
         else if (Effects.IsPlaying) await Effects.StopCommand.ExecuteAsync(null);
         else await Effects.PlayCommand.ExecuteAsync(null);
     }
 
-    /// <summary>Stops whatever plays and switches the lights off.</summary>
+    /// <summary>Stops whatever this screen plays, the calibration too, and switches the lights off.</summary>
     [RelayCommand]
-    private Task Stop() => Task.WhenAll(Effects.StopCommand.ExecuteAsync(null), Timeline.StopCommand.ExecuteAsync(null));
+    private Task Stop() =>
+        Task.WhenAll(Effects.StopCommand.ExecuteAsync(null), Timeline.StopCommand.ExecuteAsync(null), Music?.Calibration.StopAsync() ?? Task.CompletedTask);
 
-    [RelayCommand(CanExecute = nameof(IsTimelineMode))]
+    [RelayCommand(CanExecute = nameof(CanStep))]
     private void GoToStart() => Timeline.SeekCommand.Execute(0.0);
 
-    [RelayCommand(CanExecute = nameof(IsTimelineMode))]
+    [RelayCommand(CanExecute = nameof(CanStep))]
     private void StepBack() => Timeline.StepFrame(-1);
 
-    [RelayCommand(CanExecute = nameof(IsTimelineMode))]
+    [RelayCommand(CanExecute = nameof(CanStep))]
     private void StepForward() => Timeline.StepFrame(1);
 
     // ----- scenes -----
@@ -239,16 +277,20 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     [RelayCommand]
     private async Task PlaceScene()
     {
-        if (Effects.SelectedScene is not { } scene) return;
+        if (Effects.SelectedScene is not { } selected) return;
+        int at = Effects.Scenes.IndexOf(selected);
         await SwitchTo(ShowMode.Timeline);
-        Timeline.SelectedScene = scene.Scene;
+        // Read again: an undo while the scene was still stopping brought new objects.
+        if (at < 0 || at >= Effects.Scenes.Count) return;
+        Timeline.SelectedScene = Effects.Scenes[at].Scene;
         Timeline.PlaceSceneCommand.Execute(null);
     }
 
     // ----- undo: one history, the active part takes the step and the other reads the show again -----
 
-    public bool CanUndo => Timeline.CanUndo;
-    public bool CanRedo => Timeline.CanRedo;
+    /// <summary>Not while a part is still stopping: the step would change the show under it.</summary>
+    public bool CanUndo => Timeline.CanUndo && !IsSwitching;
+    public bool CanRedo => Timeline.CanRedo && !IsSwitching;
 
     [RelayCommand]
     private void Undo() => Step(Effects.UndoCommand, Timeline.UndoCommand);
@@ -258,6 +300,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
 
     private void Step(IRelayCommand ofScene, IRelayCommand ofTimeline)
     {
+        if (IsSwitching) return; // also by Ctrl+Z
         if (IsSceneMode)
         {
             ofScene.Execute(null);
@@ -277,7 +320,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     private async Task ToggleCalibration()
     {
         if (Music is not { } music) return;
-        if (!music.Calibration.IsRunning) await Stop();
+        if (!music.Calibration.IsRunning) await Task.WhenAll(Effects.StopCommand.ExecuteAsync(null), Timeline.StopCommand.ExecuteAsync(null));
         await music.ToggleCalibrationCommand.ExecuteAsync(Selected?.Id);
     }
 

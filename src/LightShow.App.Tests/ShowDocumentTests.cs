@@ -50,7 +50,11 @@ public sealed class ShowDocumentTests : IDisposable
         }
     }
 
-    public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
+    public void Dispose()
+    {
+        _doc.Writing.Wait(TimeSpan.FromSeconds(10)); // an autosave on its way holds a file in the folder
+        if (Directory.Exists(_root)) Directory.Delete(_root, true);
+    }
 
     [Fact]
     public async Task Edits_on_either_screen_make_the_show_dirty_and_new_or_open_ask_before_they_throw_them_away()

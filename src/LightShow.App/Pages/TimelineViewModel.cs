@@ -224,7 +224,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// timelines play without sound.</param>
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for the 3D view and the
     /// playhead; tests pass their own.</param>
-    /// <param name="document">The open show, shared with the Effects screen; null gives this screen one of its own.</param>
+    /// <param name="document">The open show, shared with the scene editor; null gives this one one of its own.</param>
     public TimelineViewModel(Workspace workspace, AppSettings settings, OutputEngine output, MusicViewModel? music = null,
         IAudioPlayer? player = null, IFilePicker? picker = null, TimeProvider? time = null, Action<Action>? post = null,
         ShowDocument? document = null) : base("Timeline")
@@ -339,7 +339,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The music whose waveform and beats belong to what the lanes show; a group has none.</summary>
     public MusicAnalysis? Music => EditingGroup == null ? Analysis : null;
     public bool HasMusic => Music != null;
-    /// <summary>The music screen's model, for what both screens share (the volume); null where no music plays.</summary>
+    /// <summary>The music model (volume, meters); null where no music plays.</summary>
     public MusicViewModel? MusicPlayer => _music;
     public string MusicName => SelectedTimeline?.MusicPath is { } path ? Path.GetFileName(path) : "No music";
 
@@ -985,7 +985,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         Select(Clips.First(c => c.Clip == clip));
     });
 
-    /// <summary>The show's scenes (made on the Effects screen), for <see cref="PlaceSceneCommand"/>.</summary>
+    /// <summary>The show's scenes (made in the scene editor), for <see cref="PlaceSceneCommand"/>.</summary>
     public ObservableCollection<Scene> Scenes { get; } = [];
     [ObservableProperty] public partial Scene? SelectedScene { get; set; }
 
@@ -1258,7 +1258,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     // ----- undo -----
 
-    /// <summary>The open show has a change to take back: one history, shared with the Effects screen (<see cref="ShowDocument"/>).</summary>
+    /// <summary>The open show has a change to take back: one history, shared with the scene editor (<see cref="ShowDocument"/>).</summary>
     public bool CanUndo => _document.CanUndo;
     public bool CanRedo => _document.CanRedo;
 
@@ -1293,7 +1293,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         _restoring = true;
         try
         {
-            if (!step(Edit)) return; // into the same show object: it is what the engine and the Effects screen hold
+            if (!step(Edit)) return; // into the same show object: it is what the engine and the scene editor hold
             if (_show.Timelines.Count == 0) _show.Timelines.Add(NewTimeline(1));
             Timelines.Clear();
             foreach (var t in _show.Timelines) Timelines.Add(t);

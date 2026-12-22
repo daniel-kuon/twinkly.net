@@ -14,7 +14,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace LightShow.App.Tests;
 
-/// <summary>Palette and color swatches, the number beside a slider and the wheel on it, and undo on the Effects screen.</summary>
+/// <summary>Palette and color swatches, the number beside a slider and the wheel on it, and undo in the scene editor.</summary>
 public sealed class UndoAndPreviewTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-undo-" + Guid.NewGuid().ToString("N"));
@@ -33,6 +33,7 @@ public sealed class UndoAndPreviewTests : IDisposable
 
     public void Dispose()
     {
+        _doc.Writing.Wait(TimeSpan.FromSeconds(10)); // an autosave on its way holds a file in the folder
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
     }
 

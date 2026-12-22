@@ -152,6 +152,13 @@ public sealed partial class CalibrationViewModel : ObservableObject
         Status = _output.StatusText;
     }
 
+    /// <summary>Ends the calibration without touching the output: something else is about to play on the lights
+    /// and takes the engine over. The beeps stop.</summary>
+    public void Abandon()
+    {
+        if (IsRunning) End();
+    }
+
     private void End()
     {
         try { _player.Pause(); }

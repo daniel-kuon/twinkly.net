@@ -171,7 +171,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
 
     // ----- undo -----
 
-    /// <summary>The open show has a change to take back: one history, shared with the Timeline screen (<see cref="ShowDocument"/>).</summary>
+    /// <summary>The open show has a change to take back: one history, shared with the timeline editor (<see cref="ShowDocument"/>).</summary>
     public bool CanUndo => _document.CanUndo;
     public bool CanRedo => _document.CanRedo;
 

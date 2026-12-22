@@ -203,7 +203,7 @@ public static class ProjectPackage
                     written.Add(Path.Combine(ws.ShowsFolder, newName + ShowSuffix));
                     ws.SaveShow(newName, show);
                     report.Add(newName == name ? $"Show '{name}'." : $"Show '{name}' as '{newName}' (another show of that name is here already).");
-                    if (musicMissing) report.Add($"  The music of '{newName}' is not in the package: pick it again on the Timeline screen.");
+                    if (musicMissing) report.Add($"  The music of '{newName}' is not in the package: pick it again on the Show screen.");
                 }
                 if (newDevices) ws.SaveRegistry(registry);
                 if (report.Count == 0) report.Add("The package is empty.");

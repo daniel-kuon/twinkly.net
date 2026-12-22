@@ -79,6 +79,46 @@
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <!-- Show screen: the side panels (effects, properties). On a narrow screen (container ShowArea, the Show view's
+         root) they fold away and open over the middle with the ToggleButton.panel buttons, which show only then. -->
+    <Style Selector="Border.sidepanel">
+      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.panel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <ContainerQuery Name="ShowArea" Query="max-width:1000">
+      <Style Selector="Border.sidepanel">
+        <Setter Property="IsVisible" Value="False" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="ZIndex" Value="1" />
+      </Style>
+      <Style Selector="Border.sidepanel.open">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="ToggleButton.panel">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+    <!-- The line that says what is edited in place of the timeline: a group, or (scene) a scene -->
+    <Style Selector="Border.banner">
+      <Setter Property="Background" Value="#553377" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Border.banner.scene">
+      <Setter Property="Background" Value="#335577" />
+    </Style>
+    <!-- Level meters: a name and a bar per row -->
+    <Style Selector="Grid.meters TextBlock">
+      <Setter Property="Margin" Value="0,0,12,4" />
+    </Style>
+    <Style Selector="Grid.meters ProgressBar">
+      <Setter Property="Maximum" Value="1" />
+      <Setter Property="MinWidth" Value="200" />
+      <Setter Property="Margin" Value="0,0,0,4" />
+    </Style>
     <!-- A button that is one symbol -->
     <Style Selector="Button.icon">
       <Setter Property="Padding" Value="4,0" />

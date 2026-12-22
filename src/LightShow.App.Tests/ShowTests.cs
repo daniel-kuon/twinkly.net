@@ -76,7 +76,7 @@ public sealed class ShowTests : IDisposable
         _ws.SaveInstallation("a", inst);
         _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
         _doc = new ShowDocument(_ws, _time, a => a());
-        var music = new MusicViewModel(_ws, _settings, _player, _engine, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), null, a => a());
+        var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
         var effects = new EffectTestViewModel(_ws, _settings, _engine, _time, a => a(), _doc);
         var timeline = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc);
         _show = new ShowViewModel(effects, timeline, music);
@@ -86,6 +86,7 @@ public sealed class ShowTests : IDisposable
     {
         _show.LeaveAsync().Wait(TimeSpan.FromSeconds(10));
         _engine.StopAsync().Wait(TimeSpan.FromSeconds(10));
+        _doc.Writing.Wait(TimeSpan.FromSeconds(10)); // an autosave on its way holds a file in the folder
         try { Directory.Delete(_root, true); }
         catch (IOException) { }
     }
@@ -310,6 +311,7 @@ public sealed class ShowTests : IDisposable
         await show.PlayPauseCommand.ExecuteAsync(null); // and Play ends the calibration: one thing drives the lights
         Assert.False(show.Music.Calibration.IsRunning);
         Assert.True(show.Timeline.IsOutputOn, show.Status);
+        await show.LeaveAsync(); // here, not in Dispose: stopping needs this test's thread
     }
 
     [AvaloniaFact]
@@ -336,7 +338,7 @@ public sealed class ShowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void The_page_has_the_active_parts_installation()
+    public void An_installation_picked_on_the_page_goes_to_both_parts()
     {
         var b = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", Leds, ColorFormat.Rgb)]);
         _ws.SaveInstallation("b", b);
@@ -346,8 +348,32 @@ public sealed class ShowTests : IDisposable
         show.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
         Assert.Equal("a", show.Selected!.Id);
         show.Selected = show.Installations.Single(i => i.Id == "b");
-        Assert.Equal("b", show.Timeline.Selected!.Id);
+        Assert.Equal(("b", "b"), (show.Timeline.Selected!.Id, show.Effects.Selected!.Id));
         Assert.Contains(nameof(IInstallationPage.Selected), raised); // the shell shares it on this
+    }
+
+    [AvaloniaFact]
+    public void When_the_shared_installation_is_gone_both_parts_and_the_picker_take_the_one_that_is_there()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+        var picker = Named<ComboBox>(window, "InstallationPicker");
+        Assert.Equal("a", (picker.SelectedItem as InstallationChoice)?.Id);
+
+        shell.NavigateCommand.Execute("Devices");
+        Dispatcher.UIThread.RunJobs();
+        _ws.SaveInstallation("b", _ws.LoadInstallation("a"));
+        _ws.DeleteInstallation("a"); // as the Installations screen does
+        shell.NavigateCommand.Execute("Show"); // the picker lets go of "a" while the list is read again
+        Dispatcher.UIThread.RunJobs();
+
+        var show = shell.ShowPage!;
+        Assert.Equal(("b", "b"), (show.Timeline.Selected?.Id, show.Effects.Selected?.Id));
+        Assert.Equal("b", (picker.SelectedItem as InstallationChoice)?.Id);
+        Assert.NotNull(show.Positions);
     }
 
     [AvaloniaFact]
@@ -408,6 +434,14 @@ public sealed class ShowTests : IDisposable
         Assert.True(lanes.Focus());
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Assert.Null(timeline.LoopRange);
+
+        // Space on a button that has the focus presses that button.
+        var stop = Named<Control>(view, "Transport").GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "■");
+        Assert.True(stop.Focus());
+        window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(_show.IsPlaying || timeline.IsOutputOn);
 
         // While a scene is edited there is no playhead to step.
         _show.EditedScene = _show.Effects.Scenes[0];
@@ -478,12 +512,158 @@ public sealed class ShowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Stop_ends_a_running_calibration_too()
+    {
+        var show = _show;
+        show.Entered();
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(show.Music!.Calibration.IsRunning && _engine.IsRunning, show.Music.Calibration.Status);
+
+        await show.StopCommand.ExecuteAsync(null); // "Stop: lights off" means every light this screen lit
+        Assert.False(show.Music.Calibration.IsRunning);
+        Assert.False(_player.IsPlaying);
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+    }
+
+    [AvaloniaFact]
+    public async Task A_part_that_starts_the_lights_ends_the_calibration_and_stopping_the_calibration_then_leaves_them_on()
+    {
+        var show = _show;
+        show.Entered();
+        var calibration = show.Music!.Calibration;
+
+        // A scene's layer preview.
+        show.EditedScene = show.Effects.Scenes[0];
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(calibration.IsRunning, calibration.Status);
+        await show.Effects.PreviewCommand.ExecuteAsync(null);
+        Assert.False(calibration.IsRunning);
+        Assert.False(_player.IsPlaying); // the beeps
+        Assert.True(show.Effects.IsPlaying && _engine.IsRunning, show.Status);
+        await calibration.StopAsync(); // as "Stop calibration" pressed late: it is not the calibration's output any more
+        await show.ToggleCalibrationCommand.ExecuteAsync(null); // starts it again, after stopping the preview
+        Assert.False(show.Effects.IsPlaying);
+        Assert.True(calibration.IsRunning, calibration.Status);
+
+        // A click in the scene's effect list.
+        await show.Effects.PreviewEffect(show.Effects.Effects[0]);
+        Assert.False(calibration.IsRunning);
+        Assert.True(show.Effects.IsPlaying && _engine.IsRunning, show.Status);
+        await show.StopCommand.ExecuteAsync(null);
+
+        // A click in the timeline's effect list, with the calibration running.
+        await show.EnterTimelineCommand.ExecuteAsync(null);
+        show.Timeline.SeekCommand.Execute(3.0);
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(calibration.IsRunning, calibration.Status);
+        await show.Timeline.PreviewEffect(show.Timeline.Effects[0]);
+        Assert.False(calibration.IsRunning);
+        Assert.True(show.Timeline.IsOutputOn && _engine.IsRunning, show.Status);
+        await calibration.StopAsync();
+        Assert.True(_engine.IsRunning); // the preview's lights stay
+        Assert.Equal(3, show.Timeline.Position);
+        await show.LeaveAsync(); // here, not in Dispose: stopping needs this test's thread
+    }
+
+    [AvaloniaFact]
+    public async Task After_a_calibration_the_timeline_plays_on_from_its_playhead()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        var show = _show;
+        show.Entered();
+        await show.Timeline.LoadMusicAsync(song);
+        show.Timeline.SeekCommand.Execute(4.0);
+        await show.ToggleCalibrationCommand.ExecuteAsync(null); // the beeps take the player
+        Assert.True(show.Music!.Calibration.IsRunning, show.Music.Calibration.Status);
+
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.False(show.Music.Calibration.IsRunning);
+        Assert.True(show.Timeline.IsPlaying && _player.IsPlaying, show.Status);
+        Assert.Equal(4, _player.PositionSeconds); // the song is back, where the playhead is
+        Assert.Equal(4, show.Timeline.Position);
+        await show.LeaveAsync(); // here, not in Dispose: stopping needs this test's thread
+    }
+
+    [AvaloniaFact]
+    public void Both_parts_notices_show_together()
+    {
+        var show = _show;
+        show.Entered();
+        Assert.Null(show.Notice);
+        _doc.Show.Scenes[0].Layers[0].Mask = new DeviceGroupMask("Roof"); // as a show made for another installation
+        show.Effects.SyncShow();
+        Assert.Contains("'Roof'", show.Notice);
+
+        // The timeline finds something else, then finds it gone: the scene part's notice stays through both.
+        _doc.Show.Timelines[0].Tracks[0].Clips.Add(new Clip { Duration = 1, Content = new GroupInstanceEffect { DefinitionId = "gone" } });
+        show.Timeline.AddTrackCommand.Execute(null);
+        show.Timeline.RemoveTrackCommand.Execute(null); // validates
+        Assert.Contains("'Roof'", show.Notice);
+        Assert.Contains("a group that is not in the show", show.Notice);
+        _doc.Show.Timelines[0].Tracks[0].Clips.Clear();
+        show.Timeline.AddTrackCommand.Execute(null);
+        show.Timeline.RemoveTrackCommand.Execute(null);
+        Assert.Contains("'Roof'", show.Notice);
+        Assert.DoesNotContain("a group that is not in the show", show.Notice);
+    }
+
+    [AvaloniaFact]
+    public async Task Undo_waits_while_a_part_is_still_switching_its_lights_off()
+    {
+        var show = _show;
+        show.Entered();
+        show.Timeline.AddTrackCommand.Execute(null);
+        Assert.True(show.CanUndo);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_engine.IsRunning, show.Status);
+        var during = new List<bool>();
+        show.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(show.IsSwitching) && show.IsSwitching) during.Add(show.CanUndo || show.PlayPauseCommand.CanExecute(null));
+        };
+        show.EditedScene = show.Effects.Scenes[0];
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.Equal([false], during);
+        Assert.True(show.CanUndo && show.PlayPauseCommand.CanExecute(null));
+    }
+
+    [AvaloniaFact]
+    public void A_narrow_windows_panel_is_opened_and_closed_with_buttons_that_stay_in_reach()
+    {
+        var (window, view) = Open(600);
+        void Click(Control c)
+        {
+            Assert.True(c.IsEffectivelyVisible, "not visible: " + (c as ContentControl)?.Content);
+            var at = c.TranslatePoint(new Point(c.Bounds.Width / 2, c.Bounds.Height / 2), window)!.Value;
+            Assert.Same(c, (window.InputHitTest(at) as Visual)?.FindAncestorOfType<ToggleButton>(includeSelf: true)); // nothing lies over it
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+        }
+        ToggleButton Open_(string text) => Named<Control>(view, "Transport").GetVisualDescendants().OfType<ToggleButton>().Single(t => t.Content as string == text);
+        ToggleButton Close(string panel) => Named<Control>(view, panel).GetVisualDescendants().OfType<ToggleButton>().Single(t => t.Content as string == "Close");
+
+        Click(Open_("Properties"));
+        Assert.True(_show.RightOpen && Named<Control>(view, "RightPanel").IsEffectivelyVisible);
+        Click(Close("RightPanel"));
+        Assert.False(_show.RightOpen || Named<Control>(view, "RightPanel").IsEffectivelyVisible);
+        Click(Open_("Effects"));
+        Assert.True(_show.LeftOpen && Named<Control>(view, "LeftPanel").IsEffectivelyVisible);
+        Click(Close("LeftPanel"));
+        Assert.False(_show.LeftOpen || Named<Control>(view, "LeftPanel").IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void A_wide_window_has_no_panel_buttons()
     {
         var (window, view) = Open(1400);
         var toggles = Named<Control>(view, "Transport").GetVisualDescendants().OfType<ToggleButton>().Where(t => t is not CheckBox).ToList();
         Assert.Equal(2, toggles.Count);
         Assert.All(toggles, t => Assert.False(t.IsEffectivelyVisible));
+        Assert.DoesNotContain(view.GetVisualDescendants().OfType<ToggleButton>(), t => t.Content as string == "Close" && t.IsEffectivelyVisible);
         window.Close();
     }
 
@@ -533,5 +713,82 @@ public sealed class ShowTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         Assert.False(bar.IsEffectivelyVisible);
         Assert.True(shell.HasShowFile);
+    }
+
+    private static string Here([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
+
+    /// <summary>Not a test: draws the Show screen with a demo show and saves it as a PNG, to look at the layout.
+    /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_the_show_screen</c>.</summary>
+    [AvaloniaFact]
+    public async Task Screenshot_of_the_show_screen()
+    {
+        if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
+        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure", "show-screen.png"));
+
+        // A tree: 300 LEDs winding up a cone.
+        const int leds = 300;
+        var tree = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", leds, ColorFormat.Rgb)]);
+        tree.Name = "Christmas tree";
+        for (int i = 0; i < leds; i++)
+        {
+            float h = i / (float)leds, r = 0.6f * (1 - h), a = i * 0.35f;
+            tree.Leds[i].Position = new Vector3(r * MathF.Cos(a), r * MathF.Sin(a), 1.8f * h);
+        }
+        _ws.DeleteInstallation("a");
+        _ws.SaveInstallation("tree", tree);
+
+        PageViewModel[] pages = [new("Devices"), new("Installations"), new("Scan"), new("Correct"), _show, new("Bake"), new("Settings")];
+        var shell = new ShellViewModel(pages, new StartupInfo(), _engine, _doc, settings: _settings);
+        var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+
+        var timeline = _show.Timeline;
+        _show.Effects.ShowName = "Jingle Bells demo";
+        string song = Path.Combine(_root, "Jingle Bells.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await timeline.LoadMusicAsync(song);
+        void Clip(string effect, double start, double length, int track)
+        {
+            while (timeline.Tracks.Count <= track) timeline.AddTrackCommand.Execute(null);
+            timeline.SelectTrack(track);
+            timeline.SelectedEffect = timeline.Effects.First(e => e.TypeName == effect);
+            timeline.SeekCommand.Execute(start);
+            timeline.AddClipCommand.Execute(null);
+            timeline.SelectedClip!.Duration = length;
+        }
+        Clip("fire", 0, 9, 0);
+        Clip("chase", 0, 4, 1);
+        Clip("sparkle", 5, 4, 2);
+        Clip("sphere", 2, 5, 1);
+        timeline.Length = 10;
+        timeline.SetLoopRange(6, 8);
+        timeline.SeekCommand.Execute(3.5);
+
+        // The frame at the playhead, in the 3D view only.
+        _show.OnLights = false;
+        await _show.PlayPauseCommand.ExecuteAsync(null);
+        await _show.PlayPauseCommand.ExecuteAsync(null); // paused: the view holds the frame
+        var sw = Stopwatch.StartNew();
+        while (_show.Colors == null && sw.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+
+        using (var frame = window.CaptureRenderedFrame())
+        {
+            Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+            frame.Save(png);
+#pragma warning restore CS0618
+        }
+        Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
+        await _show.LeaveAsync();
+        window.Close();
     }
 }

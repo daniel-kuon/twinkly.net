@@ -15,7 +15,7 @@ public sealed record EffectLibraryItem(EffectInfo Info, string? FamilyHeader)
     public bool IsPreset => PresetLibrary.IsPreset(Info);
 }
 
-/// <summary>The effect list of the Effects and Timeline screens: the saved presets, then every built-in effect by
+/// <summary>The effect list of the Show screen: the saved presets, then every built-in effect by
 /// family, with its description and a live demo, narrowed by a search text.</summary>
 public sealed partial class EffectLibraryViewModel : ObservableObject
 {

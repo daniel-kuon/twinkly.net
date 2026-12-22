@@ -412,7 +412,7 @@ public sealed class BakeTests : IDisposable
         report = ProjectPackage.Import(third, Export());
         Assert.Equal(["ABC.analysis.json"], Directory.GetFiles(third.MusicFolder).Select(Path.GetFileName));
         Assert.Null(third.LoadShow("Xmas").Timelines[0].MusicPath);
-        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Timeline screen.", report);
+        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Show screen.", report);
         Assert.Contains("  Its device 'Lights a' is expected at a; it is not in the device list.", report);
         Assert.Empty(third.LoadRegistry().Devices);
     }
@@ -449,7 +449,7 @@ public sealed class BakeTests : IDisposable
         var report = ProjectPackage.Import(other, Export(music: true));
 
         Assert.Null(other.LoadShow("Xmas").Timelines[0].MusicPath);
-        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Timeline screen.", report);
+        Assert.Contains("  The music of 'Xmas' is not in the package: pick it again on the Show screen.", report);
     }
 
     [Fact]

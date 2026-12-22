@@ -11,29 +11,7 @@
     <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
     <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
   </UserControl.KeyBindings>
-  <UserControl.Styles>
-    <Style Selector="Border#LeftPanel, Border#RightPanel">
-      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
-    </Style>
-    <!-- The buttons that open the side panels: only where the panels are folded away. -->
-    <Style Selector="ToggleButton.panel">
-      <Setter Property="IsVisible" Value="False" />
-    </Style>
-    <!-- Narrow: the side panels fold away and open over the middle. -->
-    <ContainerQuery Name="ShowArea" Query="max-width:900">
-      <Style Selector="Border#LeftPanel, Border#RightPanel">
-        <Setter Property="IsVisible" Value="False" />
-        <Setter Property="Grid.Column" Value="1" />
-        <Setter Property="ZIndex" Value="1" />
-      </Style>
-      <Style Selector="Border#LeftPanel.open, Border#RightPanel.open">
-        <Setter Property="IsVisible" Value="True" />
-      </Style>
-      <Style Selector="ToggleButton.panel">
-        <Setter Property="IsVisible" Value="True" />
-      </Style>
-    </ContainerQuery>
-  </UserControl.Styles>
+  <!-- The side panels' look and their folding on a narrow screen (container ShowArea) are in App.axaml. -->
 
   <DockPanel Container.Name="ShowArea" Container.Sizing="Width" IsEnabled="{Binding !IsSwitching}">
     <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
@@ -42,9 +20,11 @@
     <Grid ColumnDefinitions="Auto,*,Auto">
 
       <!-- Left: what to put into the show. Effects, scenes, groups. -->
-      <Border Name="LeftPanel" Grid.Column="0" Width="280" HorizontalAlignment="Left" Padding="0,0,12,0" Classes.open="{Binding LeftOpen}">
+      <Border Name="LeftPanel" Classes="sidepanel" Grid.Column="0" Width="280" HorizontalAlignment="Left" Padding="0,0,12,0" Classes.open="{Binding LeftOpen}">
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <!-- Folded (narrow screen): the panel lies over the middle, so its way out is in the panel itself. -->
+            <ToggleButton DockPanel.Dock="Right" Classes="panel" Content="Close" IsChecked="{Binding LeftOpen}" />
             <c:Help DockPanel.Dock="Right"
                     Text="**Click**: play it on the lights while the list has the focus. **Double-click**: add it (a layer of the scene, or a clip at the playhead). **Drag** onto a track: a clip there." />
             <TextBlock Classes="h" Text="Effects" Margin="0" />
@@ -112,13 +92,13 @@
                           Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" HandleDragCommand="{Binding MoveHandleCommand}" />
 
         <StackPanel Grid.Row="1">
-          <Border IsVisible="{Binding Timeline.IsEditingGroup}" Background="#553377" Padding="8" Margin="0,6,0,0" CornerRadius="4">
+          <Border Classes="banner" IsVisible="{Binding Timeline.IsEditingGroup}">
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="Back to the timeline" Command="{Binding Timeline.CloseGroupCommand}" />
               <TextBlock Text="{Binding Timeline.EditingTitle}" VerticalAlignment="Center" FontWeight="SemiBold" />
             </DockPanel>
           </Border>
-          <Border IsVisible="{Binding IsSceneMode}" Background="#335577" Padding="8" Margin="0,6,0,0" CornerRadius="4">
+          <Border Classes="banner scene" IsVisible="{Binding IsSceneMode}">
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="Back to the timeline" Command="{Binding EnterTimelineCommand}" />
               <TextBlock VerticalAlignment="Center" FontWeight="SemiBold">
@@ -202,7 +182,9 @@
       </Grid>
 
       <!-- Right: the properties of what is selected. The layers of the scene, or the track and clip of the timeline. -->
-      <Border Name="RightPanel" Grid.Column="2" Width="360" HorizontalAlignment="Right" Padding="12,0,0,0" Classes.open="{Binding RightOpen}">
+      <Border Name="RightPanel" Classes="sidepanel" Grid.Column="2" Width="360" HorizontalAlignment="Right" Padding="12,0,0,0" Classes.open="{Binding RightOpen}">
+        <DockPanel>
+        <ToggleButton DockPanel.Dock="Top" Classes="panel" Content="Close" IsChecked="{Binding RightOpen}" HorizontalAlignment="Right" Margin="0,0,12,6" />
         <ScrollViewer>
           <StackPanel Margin="0,0,12,0">
             <StackPanel IsVisible="{Binding IsSceneMode}">
@@ -356,6 +338,7 @@
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
   </DockPanel>

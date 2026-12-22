@@ -13,7 +13,14 @@ namespace LightShow.App.Tests;
 
 public static class TestAppBuilder
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
+    /// <summary>Set to 1 to draw real pixels (Skia), for the screenshot helpers. Off by default: the tests measure
+    /// with the headless platform's own font, and real fonts would move what they click.</summary>
+    public const string RenderVariable = "LIGHTSHOW_RENDER";
+    public static bool Renders => Environment.GetEnvironmentVariable(RenderVariable) == "1";
+
+    public static AppBuilder BuildAvaloniaApp() => Renders
+        ? AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+        : AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
 }
 
 public sealed class ShellViewTests : IDisposable

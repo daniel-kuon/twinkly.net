@@ -11,6 +11,8 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.2" />
+    <!-- Real pixels for the screenshot helper (ShowTests.Screenshot_of_the_show_screen); the tests themselves run without it. -->
+    <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
     <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

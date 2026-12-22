@@ -15,17 +15,7 @@
     <controls:MusicVolumeView />
 
     <!-- Live meters at the playhead -->
-    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-      <Grid.Styles>
-        <Style Selector="TextBlock">
-          <Setter Property="Margin" Value="0,0,12,4" />
-        </Style>
-        <Style Selector="ProgressBar">
-          <Setter Property="Maximum" Value="1" />
-          <Setter Property="MinWidth" Value="200" />
-          <Setter Property="Margin" Value="0,0,0,4" />
-        </Style>
-      </Grid.Styles>
+    <Grid Classes="meters" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
       <TextBlock Grid.Row="0" Text="Bass" />
       <ProgressBar Grid.Row="0" Grid.Column="1" Value="{Binding Bass}" />
       <TextBlock Grid.Row="1" Text="Mid" />

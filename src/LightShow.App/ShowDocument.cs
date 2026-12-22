@@ -5,7 +5,7 @@ using LightShow.Effects;
 
 namespace LightShow.App;
 
-/// <summary>The show that is open: the one object the Effects and the Timeline screen both edit, so what is made on
+/// <summary>The show that is open: the one object the two parts of the Show screen both edit, so what is made on
 /// one is there on the other without saving. Opening or starting another show replaces it and raises
 /// <see cref="Changed"/>; edits inside the show raise nothing (a screen reads the show again when it is entered), but
 /// the screen that made one calls <see cref="Touch"/>: the show is then <see cref="IsDirty"/> and, within
@@ -66,6 +66,10 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
         Schedule();
     }
 
+    /// <summary>The autosave that was started last; done when its file is written. For what must not touch the
+    /// workspace folder meanwhile (tests that delete it).</summary>
+    public Task Writing { get; private set; } = Task.CompletedTask;
+
     private void Schedule()
     {
         _pending = true;
@@ -77,7 +81,7 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
                 // written off it.
                 _post(() =>
                 {
-                    if (Snapshot() is { } copy) Task.Run(() => Write(copy));
+                    if (Snapshot() is { } copy) Writing = Task.Run(() => Write(copy));
                 });
             }
             catch (Exception) { /* no UI thread to post to (the app is going down): Flush on the close path has it */ }

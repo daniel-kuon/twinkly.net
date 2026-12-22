@@ -23,12 +23,10 @@ public sealed partial class MusicViewModel : ObservableObject
     private CancellationTokenSource? _loading;
     private double _lastPosition;
 
-    /// <param name="output">Not used any more (the timeline plays the lights); kept so that callers stay as they are.</param>
-    /// <param name="picker">Not used any more (the timeline picks its music).</param>
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
     /// <param name="decoder">Reads what the player cannot (m4a, aac, mp4); without it such files are refused.</param>
-    public MusicViewModel(Workspace workspace, AppSettings settings, IAudioPlayer player, OutputEngine output,
-        CalibrationViewModel calibration, IFilePicker? picker = null, Action<Action>? post = null, IAudioDecoder? decoder = null)
+    public MusicViewModel(Workspace workspace, AppSettings settings, IAudioPlayer player, CalibrationViewModel calibration,
+        Action<Action>? post = null, IAudioDecoder? decoder = null)
     {
         _decoder = decoder;
         _workspace = workspace;

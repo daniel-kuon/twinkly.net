@@ -97,7 +97,7 @@ public sealed class MusicTests : IDisposable
 
     private CalibrationViewModel Calibration() => new(_workspace, _settings, _player, _engine, a => a());
     private MusicViewModel Music(CalibrationViewModel? calibration = null, IAudioDecoder? decoder = null) =>
-        new(_workspace, _settings, _player, _engine, calibration ?? Calibration(), null, a => a(), decoder);
+        new(_workspace, _settings, _player, calibration ?? Calibration(), a => a(), decoder);
 
     /// <summary>The timeline editor over the same fakes: it is what plays a song with the lights.</summary>
     private TimelineViewModel Timeline(MusicViewModel music, ShowDocument? document = null) =>
@@ -158,7 +158,7 @@ public sealed class MusicTests : IDisposable
         // Kept: saved with the settings, and the next start plays as loud as the last one.
         music.Volume = 60;
         _workspace.SaveSettings(_settings);
-        var later = new MusicViewModel(_workspace, _workspace.LoadSettings(), _player, _engine, Calibration(), null, a => a());
+        var later = new MusicViewModel(_workspace, _workspace.LoadSettings(), _player, Calibration(), a => a());
         Assert.Equal(60, later.Volume);
         Assert.Equal(0.6, _player.Volume, 6);
     }

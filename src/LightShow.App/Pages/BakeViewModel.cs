@@ -26,7 +26,7 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     private bool _showChanged; // another show became the open one while a job ran
     private const string AsItIsNow = "it is baked as it is now, not as it was saved.";
 
-    /// <param name="document">The show open on the Effects and Timeline screens (picked in the top bar): it is baked
+    /// <param name="document">The show open on the Show screen (picked in the top bar): it is baked
     /// as it is there, unsaved changes included, also before it was ever saved. Null gives this screen one of its own.</param>
     public BakeViewModel(Workspace workspace, AppSettings settings, BakeService service, IFilePicker? picker = null, ShowDocument? document = null) : base("Bake")
     {
@@ -103,7 +103,7 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
         else if (Status.EndsWith(AsItIsNow)) Status = "";
     }
 
-    /// <summary>The open show as it is on the Effects and Timeline screens, not as it was last saved.</summary>
+    /// <summary>The open show as it is on the Show screen, not as it was last saved.</summary>
     private void LoadSources()
     {
         string? keep = _source;

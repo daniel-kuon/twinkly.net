@@ -71,7 +71,7 @@ public sealed class TimelineTests : IDisposable
         for (int i = 0; i < Leds; i++) inst.Leds[i].Position = new Vector3(i % 2, i / 2 % 2, i / 4);
         _ws.SaveInstallation("a", inst);
         _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
-        var music = new MusicViewModel(_ws, _settings, _player, _engine, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), null, a => a());
+        var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
         _doc = new ShowDocument(_ws); // saved and opened from the top bar, not by the timeline
         _vm = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc) { Fps = Fps };
     }
