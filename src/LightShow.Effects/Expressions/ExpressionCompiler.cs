@@ -108,6 +108,35 @@ public static class ExpressionCompiler
         return (body, p.Vars);
     }
 
+    /// <summary>End of the number starting at <paramref name="pos"/>: digits and points, then an exponent if one follows.
+    /// Shared with <see cref="ExpressionCatalog.Tokenize"/>, so both read the same characters.</summary>
+    internal static int NumberEnd(string s, int pos)
+    {
+        while (pos < s.Length && (char.IsAsciiDigit(s[pos]) || s[pos] == '.')) pos++;
+        if (pos + 1 < s.Length && s[pos] is 'e' or 'E' && (char.IsAsciiDigit(s[pos + 1]) || s[pos + 1] is '-' or '+'))
+        {
+            pos += 2;
+            while (pos < s.Length && char.IsAsciiDigit(s[pos])) pos++;
+        }
+        return pos;
+    }
+
+    /// <summary>End of the name starting at <paramref name="pos"/>: letters and digits, then one member (<c>tint.g</c>).</summary>
+    internal static int NameEnd(string s, int pos)
+    {
+        while (pos < s.Length && char.IsAsciiLetterOrDigit(s[pos])) pos++;
+        if (pos + 1 < s.Length && s[pos] == '.' && char.IsAsciiLetter(s[pos + 1]))
+        {
+            pos++;
+            while (pos < s.Length && char.IsAsciiLetterOrDigit(s[pos])) pos++;
+        }
+        return pos;
+    }
+
+    /// <summary>The function called <paramref name="name"/> in expressions, or null.</summary>
+    internal static MethodInfo? FindFunction(string name) =>
+        typeof(Functions).GetMethod(name, BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+
     // Not in Functions, so no expression can call it. A scope that no longer fits the values reads 0 instead of throwing.
     private static float Slot(float[]? s, int k) => s != null && (uint)k < (uint)s.Length ? s[k] : 0f;
 
@@ -207,24 +236,14 @@ public static class ExpressionCompiler
             }
             if (char.IsAsciiDigit(c) || c == '.')
             {
-                while (_pos < s.Length && (char.IsAsciiDigit(s[_pos]) || s[_pos] == '.')) _pos++;
-                if (_pos + 1 < s.Length && s[_pos] is 'e' or 'E' && (char.IsAsciiDigit(s[_pos + 1]) || s[_pos + 1] is '-' or '+'))
-                {
-                    _pos += 2;
-                    while (_pos < s.Length && char.IsAsciiDigit(s[_pos])) _pos++;
-                }
+                _pos = NumberEnd(s, _pos);
                 return float.TryParse(s.AsSpan(start, _pos - start), NumberStyles.Float, CultureInfo.InvariantCulture, out float number)
                     ? Expression.Constant(number)
                     : throw Error($"Invalid number '{s[start.._pos]}'", start);
             }
             if (char.IsAsciiLetter(c))
             {
-                while (_pos < s.Length && char.IsAsciiLetterOrDigit(s[_pos])) _pos++;
-                if (_pos + 1 < s.Length && s[_pos] == '.' && char.IsAsciiLetter(s[_pos + 1])) // a member: tint.g
-                {
-                    _pos++;
-                    while (_pos < s.Length && char.IsAsciiLetterOrDigit(s[_pos])) _pos++;
-                }
+                _pos = NameEnd(s, _pos);
                 string name = s[start.._pos];
                 if (Eat("("))
                 {
@@ -256,14 +275,14 @@ public static class ExpressionCompiler
 
         private MethodInfo Function(string name, int argCount, int at)
         {
-            var m = typeof(Functions).GetMethod(name, BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                ?? throw Error($"Unknown function '{name}'", at);
+            var m = FindFunction(name) ?? throw Error($"Unknown function '{name}'", at);
             int expected = m.GetParameters().Length;
             return expected == argCount ? m : throw Error($"'{name}' takes {expected} argument(s), got {argCount}", at);
         }
     }
 
-    /// <summary>The callable functions: the method name is the name used in expressions.</summary>
+    /// <summary>The callable functions: the method name is the name used in expressions, and the parameter names are the
+    /// ones <see cref="ExpressionCatalog"/> shows (<c>clamp(x, lo, hi)</c>).</summary>
     private static class Functions
     {
         public static float sin(float x) => MathF.Sin(x);
@@ -282,6 +301,6 @@ public static class ExpressionCompiler
         public static float mix(float a, float b, float t) => a + (b - a) * t;
         public static float noise(float x, float y, float z) => Fx.Noise(x, y, z, 0);
         public static float step(float edge, float x) => x < edge ? 0f : 1f;
-        public static float smoothstep(float edge0, float edge1, float x) => Fx.Smooth((x - edge0) / (edge1 - edge0));
+        public static float smoothstep(float e0, float e1, float x) => Fx.Smooth((x - e0) / (e1 - e0));
     }
 }
