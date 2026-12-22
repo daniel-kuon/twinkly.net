@@ -338,7 +338,11 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             finally { _loading = false; }
         Status = notice;
         UpdateStops();
+        Loaded?.Invoke();
     }
+
+    /// <summary>The selected installation was read (again) and shows as it is saved, with its stops.</summary>
+    public event Action? Loaded;
 
     /// <summary>Shows the installation the Installations screen sent here ("Scan" sets <see cref="AppSettings.LastInstallationId"/>),
     /// else stays with the one that is selected and the stops captured so far.</summary>

@@ -146,13 +146,29 @@
           <Button Content="Scan later" Command="{Binding ScanLaterCommand}" />
           <c:Help Text="Ends the setup without a scan. The installation is kept and can be scanned on the **Scan** screen." />
         </StackPanel>
+        <Border DockPanel.Dock="Top" Classes="warning" Margin="0,0,0,8" IsVisible="{Binding !HasCamera}">
+          <TextBlock Text="No camera here. Scan on a phone: press Scan later." />
+        </Border>
         <p:ScanView DataContext="{Binding ScanPage.Scan}" />
       </DockPanel>
 
       <!-- 5 Fix and 6 Check: the Scan screen's Correct and Check steps as they are -->
-      <Panel IsVisible="{Binding IsFixOrCheck}">
+      <DockPanel IsVisible="{Binding IsFixOrCheck}">
+        <!-- 5 Fix: one press for what can be fixed without looking -->
+        <WrapPanel DockPanel.Dock="Top" IsVisible="{Binding IsFix}">
+          <Button Content="Fix automatically" Classes="accent" Command="{Binding FixAllCommand}" Margin="0,0,8,8" />
+          <Button Content="Cancel" Command="{Binding FixAllCancelCommand}" Margin="0,0,0,8" />
+          <c:Help Margin="4,0,12,8" Text="With a camera: looks for every LED the scan **did not see** (Fill gaps). Then puts uncertain or unseen LEDs that lie **far from their neighbours** on the line between them, and saves.&#10;**Undo** takes a step back. What is still red or orange is in the list below." />
+          <TextBlock Name="NeedsALook" Margin="0,0,16,8" VerticalAlignment="Center"
+                     Text="{Binding ScanPage.Correction.NeedsALook, StringFormat='{}{0} LEDs need a look'}" />
+          <Border Classes="warning" Margin="0,0,0,8" IsVisible="{Binding HasCamera}">
+            <TextBlock Text="Lights LEDs one at a time. Keep the camera still where it sees the lights." />
+          </Border>
+        </WrapPanel>
+        <TextBlock Name="FixStatus" DockPanel.Dock="Top" Classes="hint" MaxWidth="Infinity" Margin="0,0,0,8" Text="{Binding FixStatus}"
+                   IsVisible="{Binding FixStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <p:CorrectionView DataContext="{Binding ScanPage.Correction}" />
-      </Panel>
+      </DockPanel>
 
       <!-- 7 Done -->
       <StackPanel IsVisible="{Binding IsDone}" Spacing="12">

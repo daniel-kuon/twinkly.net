@@ -30,6 +30,10 @@
           <TextBlock Classes="h" Text="LEDs" />
           <ComboBox ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" HorizontalAlignment="Stretch" />
           <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" Height="180" />
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Button Content="Put strays between neighbours" Command="{Binding PlaceStraysCommand}" />
+            <c:Help Margin="0" Text="Uncertain or unseen LEDs **far from their neighbours** go onto the line between them. They stay red: check them." />
+          </StackPanel>
         </StackPanel>
 
         <!-- Check -->

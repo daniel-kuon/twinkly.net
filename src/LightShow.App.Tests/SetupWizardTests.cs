@@ -7,15 +7,17 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LightShow.App.Pages;
+using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.App.Views;
 using LightShow.Core;
+using LightShow.Scanning;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 
 namespace LightShow.App.Tests;
 
-/// <summary>The "New lights" page: the wizard's frame and its Lights, Installation, Speed and Done steps.</summary>
+/// <summary>The "New lights" page: the wizard's frame and its steps.</summary>
 public sealed class SetupWizardTests : IDisposable
 {
     private const string SlowToStop = "The last step is slow to stop. If lights are still on, wait a moment.";
@@ -29,7 +31,7 @@ public sealed class SetupWizardTests : IDisposable
     private readonly Workspace _ws;
     private readonly DeviceSession _session;
     private readonly OutputEngine _engine;
-    private readonly VirtualDevice _aa = new("aa", 8), _bb = new("bb", 6), _cc = new("cc", 4);
+    private readonly VirtualDevice _aa = new("aa", 8), _bb = new("bb", 6), _cc = new("cc", 4), _wall = new("wall", 60);
 
     public SetupWizardTests()
     {
@@ -87,18 +89,58 @@ public sealed class SetupWizardTests : IDisposable
         return inst;
     }
 
-    private SetupWizardViewModel Wizard(TimeSpan? leaveWait = null) => new(_ws, _settings,
+    private SetupWizardViewModel Wizard(TimeSpan? leaveWait = null, ICameraSource? camera = null) => new(_ws, _settings,
         new DevicesViewModel(_ws, _session, new ListDiscovery(_found), _time),
-        new ScanPageViewModel(new ScanViewModel(_ws, _settings, null, _session, _engine, a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero },
-            new CorrectionViewModel(_ws, _settings, _engine, _session, null, a => a())),
-        hasCamera: false, _navigated.Add) { LeaveWait = leaveWait ?? TimeSpan.FromSeconds(5) };
+        new ScanPageViewModel(new ScanViewModel(_ws, _settings, camera, _session, _engine, a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero },
+            new CorrectionViewModel(_ws, _settings, _engine, _session, camera, a => a()) { GapFill = GapRig.Fast }),
+        hasCamera: camera != null, _navigated.Add) { LeaveWait = leaveWait ?? TimeSpan.FromSeconds(5) };
 
     /// <summary>The page is shown and its search has ended.</summary>
-    private async Task<SetupWizardViewModel> Shown(TimeSpan? leaveWait = null)
+    private async Task<SetupWizardViewModel> Shown(TimeSpan? leaveWait = null, ICameraSource? camera = null)
     {
-        var w = Wizard(leaveWait);
+        var w = Wizard(leaveWait, camera);
         w.Entered();
         await Searched(w);
+        return w;
+    }
+
+    /// <summary>A new wall installation of the 60 LEDs of "wall" (reached through <paramref name="lights"/>), on the Scan step.</summary>
+    private async Task<SetupWizardViewModel> OnScan(double width = 1, TimeSpan? leaveWait = null, ICameraSource? camera = null, ILightDevice? lights = null)
+    {
+        OnNetwork(lights ?? _wall, "10.0.0.7");
+        var w = await Shown(leaveWait, camera);
+        foreach (var l in w.Lights) l.Use = l.Item.Info.Id == "wall";
+        await Next(w, SetupStep.Installation);
+        (w.Mode, w.WallWidth) = (ScanMode.Wall2D, width);
+        await Next(w, SetupStep.Speed);
+        await Next(w, SetupStep.Scan);
+        return w;
+    }
+
+    /// <summary>Captures simulated stops until there is a result (a wall: one). Not saved.</summary>
+    private static async Task DemoScan(SetupWizardViewModel w)
+    {
+        var scan = w.ScanPage.Scan;
+        scan.Demo = true;
+        for (int i = 0; i < 4 && !scan.HasResult; i++) await scan.AddStopCommand.ExecuteAsync(null);
+        Assert.True(scan.HasResult, scan.Status);
+    }
+
+    /// <summary>The device of an installation that is there already is known and answers; the wizard is on the Fix
+    /// step of that installation.</summary>
+    private async Task<SetupWizardViewModel> OnFix(string id, ILightDevice device, ICameraSource? camera = null)
+    {
+        var info = _ws.LoadInstallation(id).Devices.Single();
+        Register(info);
+        _net[info.Address] = device;
+        var w = await Shown(camera: camera);
+        foreach (var l in w.Lights) l.Use = l.Item.Info.Id == info.Id;
+        await Next(w, SetupStep.Installation);
+        (w.IsNew, w.ExistingChoice) = (false, w.Existing.Single(c => c.Id == id));
+        await Next(w, SetupStep.Speed);
+        await Next(w, SetupStep.Scan);
+        await Next(w, SetupStep.Fix);
+        Assert.Equal(id, w.ScanPage.Correction.Selected?.Id);
         return w;
     }
 
@@ -121,6 +163,8 @@ public sealed class SetupWizardTests : IDisposable
             await Task.Delay(2, TestContext.Current.CancellationToken);
         }
     }
+
+    private ScanState State(string id) => new InstallationItemViewModel(_ws, id, _ws.LoadInstallation(id), _ws.LoadRegistry()).ScanState;
 
     private static SetupDevice Row(SetupWizardViewModel w, string id) => w.Lights.Single(l => l.Item.Info.Id == id);
 
@@ -281,7 +325,7 @@ public sealed class SetupWizardTests : IDisposable
         _ws.SaveInstallation("x", x);
         _ws.SaveStops("x", new SavedStops([], [], []) { Mode = ScanMode.Wall2D, Size = 3f });
         var w = await Shown();
-        (w.ScanPage.Scan.Mode, w.ScanPage.Scan.WallWidth) = (ScanMode.Wall2D, 3); // as the Scan screen left it
+        Assert.Equal((ScanMode.Tree3D, 1.0), (w.ScanPage.Scan.Mode, w.ScanPage.Scan.WallWidth)); // as the Scan screen left it
         await Next(w, SetupStep.Installation);
         Assert.Equal((ScanMode.Tree3D, 2.0), (w.Mode, w.Size));
 
@@ -291,9 +335,33 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Equal(ScanMode.Wall2D, _ws.LoadInstallation("x").Mode);
         Assert.Equal(["aa", "bb", "cc"], _ws.LoadInstallation("x").Devices.Select(d => d.Id));
 
+        // The Scan step follows the installation, whatever it scanned last.
         await Next(w, SetupStep.Scan);
         Assert.Equal(("x", ScanMode.Wall2D, 3.0), (w.ScanPage.Scan.Selected?.Id, w.ScanPage.Scan.Mode, w.ScanPage.Scan.WallWidth));
         Assert.Null(w.ScanPage.Scan.ConfirmText);
+    }
+
+    [AvaloniaFact]
+    public async Task Unsaved_stops_of_an_unscanned_installation_keep_their_shape_and_nothing_is_asked()
+    {
+        OneOldTwoNew();
+        var x = _ws.LoadInstallation("x");
+        x.Mode = ScanMode.Wall2D; // the file says wall; two stops of a walk around it as a tree were captured and not saved
+        _ws.SaveInstallation("x", x);
+        var stop = new StopObservations(640, 480, new Dictionary<int, Observation>(), 0);
+        _ws.SaveStops("x", new SavedStops(ScanSolver.Chain(x), [stop, stop], [null, null]) { Mode = ScanMode.Tree3D, Size = 2.5f }, draft: true);
+        var w = await Shown();
+        foreach (var l in w.Lights) l.Use = l.Item.Info.Id == "aa";
+        await Next(w, SetupStep.Installation);
+        (w.IsNew, w.ExistingChoice) = (false, w.Existing.Single(c => c.Id == "x"));
+        await Next(w, SetupStep.Speed);
+
+        await Next(w, SetupStep.Scan);
+        var scan = w.ScanPage.Scan;
+        Assert.Equal(("x", true, 2), (scan.Selected?.Id, scan.Unsaved, scan.Stops.Count));
+        Assert.Equal((ScanMode.Tree3D, 2.5), (scan.Mode, scan.TreeHeight)); // the draft's
+        Assert.Null(scan.ConfirmText);
+        Assert.NotNull(_ws.LoadStops("x", draft: true));
     }
 
     [AvaloniaFact]
@@ -521,7 +589,8 @@ public sealed class SetupWizardTests : IDisposable
         await w.ScanLaterCommand.ExecuteAsync(null);
         await Until(() => !w.IsSwitching, "the step to change");
         Assert.Equal(SetupStep.Done, w.Step);
-        Assert.Equal(["'Porch': 2 devices, 14 LEDs.", "Not scanned yet.", "Speed tested: 1 of 2 devices."], w.Summary.Split('\n'));
+        Assert.Equal(["'Porch': 2 devices, 14 LEDs.", "Not scanned yet.", "Speed tested: 1 of 2 devices.",
+            "Move it to a phone with a package (Settings), scan there, move it back."], w.Summary.Split('\n')); // no camera here
         Assert.False(w.NextCommand.CanExecute(null));
         Assert.False(w.BackCommand.CanExecute(null));
         Assert.All(_net.Values.OfType<VirtualDevice>(), d => Assert.Empty(d.SentFrames));
@@ -693,7 +762,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.EndsWith("is scanned: adding lights means scanning all of it again.", w.Warning);
 
         // The folder is gone (a file in its place): the save fails with the system's own, long message.
-        (w.IsNew, w.Name) = (true, new string('M', 200));
+        (w.IsNew, w.Name, w.Mode) = (true, new string('M', 200), ScanMode.Wall2D);
         Directory.Delete(_ws.InstallationsFolder, true);
         File.WriteAllText(_ws.InstallationsFolder, "");
         await Warns("Not saved: ");
@@ -711,14 +780,440 @@ public sealed class SetupWizardTests : IDisposable
         w.DismissCommand.Execute(null);
         await Next(w, SetupStep.Scan);
         Check(w.Hint, "Capture the lights");
+        await Warns("Capture and save a scan first, or press Scan later.");
+        await DemoScan(w);
         await Next(w, SetupStep.Fix);
-        Check(w.Hint, "6 LEDs need a look. Check them in the list."); // nothing is scanned
+        Check(w.Hint, w.ScanPage.Correction.NeedsALook is var n && n == 0 ? "Nothing to fix: every LED was found."
+            : $"{n} LEDs need a look. Fix automatically, then check the rest in the list.");
         await Next(w, SetupStep.Check);
-        Check(w.Hint, "Stand where you did not scan from");
+        Check(w.Hint, "Switch the slice on and move it");
         await Next(w, SetupStep.Done);
         Check(w.Hint, "Ready.");
         Assert.All(w.Summary.Split('\n'), line => Check(line, ""));
         Assert.Equal(seen.Count, seen.Distinct().Count()); // every one of them was a text of its own
+    }
+
+    // ----- Scan, Fix, Check -----
+
+    private const string ScanFirst = "Capture and save a scan first, or press Scan later.";
+
+    [AvaloniaFact]
+    public async Task Next_on_scan_pushes_the_shape_from_step_two()
+    {
+        var w = await OnScan(width: 1.5);
+        var scan = w.ScanPage.Scan;
+        Assert.Equal((w.InstallationId, ScanMode.Wall2D, 1.5), (scan.Selected?.Id, scan.Mode, scan.WallWidth));
+        Assert.Null(scan.ConfirmText);
+        Assert.True(w.IsScan);
+        Assert.Empty(_wall.SentFrames); // nothing lit by getting here
+
+        // Once: what is set on the Scan step afterwards is the Scan step's.
+        scan.WallWidth = 2;
+        await w.BackCommand.ExecuteAsync(null);
+        await Next(w, SetupStep.Scan);
+        Assert.Equal(2, scan.WallWidth);
+        // Until step 2 says something else.
+        await w.BackCommand.ExecuteAsync(null);
+        await w.BackCommand.ExecuteAsync(null);
+        w.WallWidth = 3;
+        await Next(w, SetupStep.Speed);
+        await Next(w, SetupStep.Scan);
+        Assert.Equal(3, scan.WallWidth);
+    }
+
+    [AvaloniaFact]
+    public async Task Next_on_scan_saves_an_unsaved_result_and_stays_without_one()
+    {
+        var w = await OnScan();
+        var scan = w.ScanPage.Scan;
+        string id = w.InstallationId!;
+
+        await w.NextCommand.ExecuteAsync(null); // no stop
+        Assert.Equal((ScanFirst, SetupStep.Scan), (w.Warning, w.Step));
+        Assert.Equal(ScanState.Unscanned, State(id));
+
+        await DemoScan(w);
+        Assert.True(scan.Unsaved);
+        Assert.Equal(ScanState.Unscanned, State(id)); // capturing saves nothing
+        await Next(w, SetupStep.Fix);
+        Assert.Null(w.Warning);
+        Assert.False(scan.Unsaved);
+        var file = _ws.LoadInstallation(id);
+        Assert.Equal((ScanState.Scanned, ScanMode.Wall2D), (State(id), file.Mode));
+        Assert.True(_ws.LoadStops(id)!.Demo);
+        Assert.Equal(id, w.ScanPage.Correction.Selected?.Id);
+        Assert.Empty(_wall.SentFrames); // the demo does not touch the real lights
+        Assert.Empty(_wall.SolidColors);
+
+        // Back and Next again: it is saved, nothing is asked or written again.
+        var written = File.GetLastWriteTimeUtc(Path.Combine(_ws.InstallationsFolder, id + ".json"));
+        await w.BackCommand.ExecuteAsync(null);
+        await Until(() => !w.IsSwitching, "the step to change");
+        Assert.Equal(SetupStep.Scan, w.Step);
+        await Next(w, SetupStep.Fix);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(Path.Combine(_ws.InstallationsFolder, id + ".json")));
+    }
+
+    [AvaloniaFact]
+    public async Task A_question_the_save_raises_stays_on_the_scan_step()
+    {
+        var real = Installation.CreateUnscanned([Info("wall", "10.0.0.7", 60)]);
+        real.Name = "Real";
+        for (int i = 0; i < 60; i++) (real.Leds[i].Position, real.Leds[i].Status, real.Leds[i].Confidence) = (new Vector3(i, 0, 0), LedStatus.Measured, 0.9f);
+        real.Mode = ScanMode.Wall2D;
+        _ws.SaveInstallation("real", real);
+        Register(Info("wall", "10.0.0.7", 60));
+        _net["10.0.0.7"] = _wall;
+        var w = await Shown();
+        Row(w, "wall").Use = true;
+        await Next(w, SetupStep.Installation);
+        (w.IsNew, w.ExistingChoice) = (false, w.Existing.Single());
+        await Next(w, SetupStep.Speed);
+        await Next(w, SetupStep.Scan);
+        await DemoScan(w);
+
+        await w.NextCommand.ExecuteAsync(null); // a demo result over a real scan: asked first
+        Assert.Equal(SetupStep.Scan, w.Step);
+        Assert.StartsWith("This installation has a real scan.", w.ScanPage.Scan.ConfirmText);
+        Assert.Null(w.Warning); // the question says what is the matter
+        Assert.Equal(new Vector3(7, 0, 0), _ws.LoadInstallation("real").Leds[7].Position);
+
+        await w.ScanPage.Scan.ConfirmCommand.ExecuteAsync(null);
+        await Next(w, SetupStep.Fix);
+        Assert.NotEqual(new Vector3(7, 0, 0), _ws.LoadInstallation("real").Leds[7].Position);
+    }
+
+    [AvaloniaFact]
+    public async Task Unsaved_stops_of_another_installation_are_asked_about_not_lost()
+    {
+        var other = Installation.CreateUnscanned([Info("other", "10.0.0.8", 30)]);
+        other.Name = "B";
+        _ws.SaveInstallation("b", other);
+        OnNetwork(_wall, "10.0.0.7");
+        var w = Wizard();
+        var scan = w.ScanPage.Scan;
+        // The Scan screen holds an unsaved (simulated) stop of "b".
+        _settings.LastInstallationId = "b";
+        w.ScanPage.Entered();
+        (scan.Mode, scan.Demo) = (ScanMode.Wall2D, true);
+        await scan.AddStopCommand.ExecuteAsync(null);
+        Assert.Equal(("b", true, true), (scan.Selected?.Id, scan.Unsaved, scan.HasResult));
+        await w.ScanPage.LeaveAsync();
+
+        w.Entered();
+        await Searched(w);
+        await Next(w, SetupStep.Installation);
+        (w.Mode, w.WallWidth) = (ScanMode.Wall2D, 1.5);
+        await Next(w, SetupStep.Speed);
+        await Next(w, SetupStep.Scan);
+        string id = w.InstallationId!;
+
+        Assert.StartsWith("Leave this installation? Its 1 unsaved stops", scan.ConfirmText);
+        Assert.Equal("b", scan.Selected?.Id); // still there, with what it has
+        await w.NextCommand.ExecuteAsync(null);
+        Assert.Equal((SetupStep.Scan, null), (w.Step, w.Warning)); // the question says what is the matter; nothing is saved into "b" from here
+        Assert.True(scan.Unsaved);
+        Assert.True(scan.HasResult);
+        Assert.NotNull(scan.ConfirmText);
+        Assert.Equal(ScanState.Unscanned, State("b"));
+        Assert.Null(_ws.LoadStops("b"));
+
+        // Yes: the Scan step is on the wizard's installation, with the shape of step 2.
+        await scan.ConfirmCommand.ExecuteAsync(null);
+        Assert.Equal((id, false, ScanMode.Wall2D, 1.5), (scan.Selected?.Id, scan.Unsaved, scan.Mode, scan.WallWidth));
+        await DemoScan(w);
+        await Next(w, SetupStep.Fix);
+        Assert.Equal(ScanState.Scanned, State(id));
+        Assert.Equal(ScanState.Unscanned, State("b"));
+    }
+
+    [AvaloniaFact]
+    public async Task Changing_devices_after_the_scan_needs_a_new_scan()
+    {
+        OnNetwork(_cc, "10.0.0.3");
+        var w = await OnScan();
+        string id = w.InstallationId!;
+        await DemoScan(w);
+        await Next(w, SetupStep.Fix);
+        Assert.Equal(["wall"], _ws.LoadInstallation(id).Devices.Select(d => d.Id));
+
+        while (w.Step != SetupStep.Lights)
+        {
+            await w.BackCommand.ExecuteAsync(null);
+            await Until(() => !w.IsSwitching, "the step to change");
+        }
+        Row(w, "cc").Use = true;
+        await Next(w, SetupStep.Installation);
+        await Next(w, SetupStep.Speed);
+        var file = _ws.LoadInstallation(id);
+        Assert.Equal(["cc", "wall"], file.Devices.Select(d => d.Id).Order());
+        Assert.Equal(ScanState.NeedsRescan, State(id));
+        await Next(w, SetupStep.Scan);
+
+        await w.NextCommand.ExecuteAsync(null); // the scan there is does not cover the new lights
+        Assert.Equal((SetupStep.Scan, ScanFirst), (w.Step, w.Warning));
+        Assert.False(w.ScanPage.Scan.HasResult);
+
+        await DemoScan(w);
+        await Next(w, SetupStep.Fix);
+        file = _ws.LoadInstallation(id);
+        Assert.Equal((64, ScanState.Scanned), (file.Leds.Count, State(id)));
+    }
+
+    [AvaloniaFact]
+    public async Task Fix_automatically_places_strays_and_saves_without_a_camera()
+    {
+        _ws.SaveInstallation("line", TestScans.Line());
+        var device = new VirtualDevice("dev", 20);
+        var w = await OnFix("line", device);
+        var correction = w.ScanPage.Correction;
+        Assert.False(w.HasCamera);
+        Assert.Equal("2 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
+        Assert.True(w.FixAllCommand.CanExecute(null));
+        correction.SelectedIndex = 5;
+        correction.NudgeCommand.Execute("Y-"); // a correction by hand that is not saved yet
+        Assert.True(correction.IsDirty);
+
+        await w.FixAllCommand.ExecuteAsync(null);
+
+        var file = _ws.LoadInstallation("line");
+        Assert.Equal((new Vector3(1, 0, 0), LedStatus.Interpolated), (file.Leds[10].Position, file.Leds[10].Status)); // saved
+        Assert.Equal(LedStatus.Manual, file.Leds[5].Status);
+        Assert.False(correction.IsDirty);
+        Assert.Empty(device.SentFrames); // nothing lit
+        Assert.Empty(device.SolidColors);
+        Assert.Null(_session.HardwareOwner);
+        Assert.Null(w.FixStatus); // no pass with the camera
+        Assert.Equal("1 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
+
+        // Undo takes the strays back; Next saves what is pending.
+        correction.UndoCommand.Execute(null);
+        Assert.True(correction.IsDirty);
+        await Next(w, SetupStep.Check);
+        Assert.False(correction.IsDirty);
+        Assert.Equal((new Vector3(1, 3, 0), LedStatus.Uncertain), (_ws.LoadInstallation("line").Leds[10].Position, _ws.LoadInstallation("line").Leds[10].Status));
+        Assert.False(w.FixAllCommand.CanExecute(null)); // the Fix step's
+    }
+
+    [AvaloniaFact]
+    public async Task Fix_automatically_fills_gaps_with_the_camera()
+    {
+        var rig = GapRig.Wall();
+        var camera = rig.Camera();
+        _ws.SaveInstallation("wall", rig.Inst);
+        var w = await OnFix("wall", rig.Lights, camera);
+        Assert.True(w.HasCamera);
+        Assert.Equal("20 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
+        Assert.Empty(rig.Device.SentFrames); // nothing lit before the press
+        Assert.False(camera.IsRunning);
+        List<string?> raised = [];
+        w.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        await w.FixAllCommand.ExecuteAsync(null);
+
+        var file = _ws.LoadInstallation("wall");
+        Assert.All(rig.Gaps, g => Assert.Equal(LedStatus.Measured, file.Leds[g].Status));
+        Assert.All(rig.Gaps, g => Assert.True(Vector3.Distance(file.Leds[g].Position, rig.Truth[g]) <= rig.PixelSize));
+        Assert.False(w.ScanPage.Correction.IsDirty);
+        Assert.True(rig.Device.IsOff);
+        Assert.NotEmpty(rig.Device.SentFrames);
+        Assert.False(camera.IsRunning);
+        Assert.Null(_session.HardwareOwner);
+        Assert.StartsWith("20 LEDs placed.", w.FixStatus);
+        Assert.Equal("Nothing to fix: every LED was found.", w.Hint);
+        Assert.Contains(nameof(w.Hint), raised);
+    }
+
+    [AvaloniaFact]
+    public async Task Back_during_fix_automatically_switches_the_lights_off_first()
+    {
+        var rig = GapRig.Wall();
+        var camera = rig.Camera();
+        _ws.SaveInstallation("wall", rig.Inst);
+        var w = await OnFix("wall", rig.Lights, camera);
+        var correction = w.ScanPage.Correction;
+        Func<Task>? act = null;
+        Task? acted = null;
+        correction.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(correction.Status) && correction.Status.StartsWith("Looking for LED 3 ") && act is { } now) (act, acted) = (null, now());
+        };
+        async Task<Task> Started()
+        {
+            var fix = w.FixAllCommand.ExecuteAsync(null);
+            while (acted == null && !fix.IsCompleted) await Task.Delay(5, TestContext.Current.CancellationToken);
+            Assert.NotNull(acted); // the pass was under way, with a light on
+            return fix;
+        }
+        async Task Stopped(Task fix)
+        {
+            Assert.True(rig.Device.IsOff);
+            Assert.True(fix.IsCompleted);
+            Assert.False(correction.FillGapsCommand.IsRunning);
+            Assert.False(camera.IsRunning);
+            Assert.Null(_session.HardwareOwner);
+            int sent = rig.Device.SentFrames.Count;
+            _time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(30, TestContext.Current.CancellationToken);
+            Assert.Equal(sent, rig.Device.SentFrames.Count);
+            Assert.All(rig.Gaps, g => Assert.Equal(LedStatus.Interpolated, _ws.LoadInstallation("wall").Leds[g].Status)); // nothing half done is saved
+        }
+
+        // Back: the pass ends and the lights are off before the Scan step can be used.
+        act = () => w.BackCommand.ExecuteAsync(null);
+        var fix = await Started();
+        await acted!;
+        await Until(() => w.Step == SetupStep.Scan && !w.IsSwitching, "the Scan step");
+        await Stopped(fix);
+
+        // Leaving the page by the navigation: off before the next page is entered; coming back continues on Fix.
+        await Next(w, SetupStep.Fix);
+        (act, acted) = (w.LeaveAsync, null);
+        fix = await Started();
+        await acted!;
+        await Stopped(fix);
+        w.Entered();
+        Assert.Equal(SetupStep.Fix, w.Step);
+        Assert.Equal("wall", correction.Selected?.Id);
+        Assert.True(rig.Device.IsOff); // coming back lights nothing
+
+        // Cancel in the Fix header ends the pass too.
+        (act, acted) = (() => { w.FixAllCancelCommand.Execute(null); return Task.CompletedTask; }, null);
+        fix = await Started();
+        await fix;
+        await Stopped(fix);
+        Assert.Equal(SetupStep.Fix, w.Step);
+    }
+
+    [AvaloniaFact]
+    public async Task Fix_and_check_hints_follow_the_installation()
+    {
+        const string treeCheck = "Stand where you did not scan from, then Capture and check.";
+        const string wallCheck = "Switch the slice on and move it: the lit band should stay clean.";
+        _ws.SaveInstallation("line", TestScans.Line());
+        var flat = TestScans.Line("flat");
+        flat.Mode = ScanMode.Wall2D;
+        foreach (int i in new[] { 5, 10 }) (flat.Leds[i].Position, flat.Leds[i].Status) = (new Vector3(i * 0.1f, 0, 0), LedStatus.Measured);
+        _ws.SaveInstallation("flat", flat);
+
+        var w = await OnFix("line", new VirtualDevice("dev", 20));
+        var correction = w.ScanPage.Correction;
+        Assert.Equal("2 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
+        List<string?> raised = [];
+        w.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        correction.SelectedIndex = 5;
+        correction.MarkCorrectCommand.Execute(null);
+        Assert.Equal("1 LEDs need a look. Fix automatically, then check the rest in the list.", w.Hint);
+        Assert.Contains(nameof(w.Hint), raised); // as it happens
+        correction.SelectedIndex = 10;
+        correction.MarkCorrectCommand.Execute(null);
+        Assert.Equal("Nothing to fix: every LED was found.", w.Hint);
+        await Next(w, SetupStep.Check);
+        Assert.Equal(treeCheck, w.Hint);
+        await w.LeaveAsync();
+
+        var w2 = await OnFix("flat", new VirtualDevice("flat", 20));
+        Assert.Equal("Nothing to fix: every LED was found.", w2.Hint);
+        await Next(w2, SetupStep.Check);
+        Assert.Equal(wallCheck, w2.Hint);
+    }
+
+    [AvaloniaFact]
+    public async Task Without_a_camera_scan_later_ends_with_the_package_route()
+    {
+        const string route = "Move it to a phone with a package (Settings), scan there, move it back.";
+        var w = await OnScan();
+        Assert.False(w.HasCamera);
+        Assert.True(w.ScanLaterCommand.CanExecute(null));
+        await w.ScanLaterCommand.ExecuteAsync(null);
+        await Until(() => !w.IsSwitching, "the step to change");
+        Assert.Equal(SetupStep.Done, w.Step);
+        Assert.Contains("package", w.Summary);
+        Assert.Equal(route, w.Summary.Split('\n')[^1]);
+        Assert.Empty(_wall.SentFrames);
+        await w.LeaveAsync();
+
+        // With a camera there is nothing to move: the scan is one screen away.
+        var withCamera = Wizard(camera: GapRig.Wall().Camera());
+        withCamera.Entered();
+        await Searched(withCamera);
+        Row(withCamera, "wall").Use = true;
+        await Next(withCamera, SetupStep.Installation);
+        await Next(withCamera, SetupStep.Speed);
+        await Next(withCamera, SetupStep.Scan);
+        await withCamera.ScanLaterCommand.ExecuteAsync(null);
+        await Until(() => !withCamera.IsSwitching, "the step to change");
+        Assert.Equal("Not scanned yet.", withCamera.Summary.Split('\n')[1]);
+        Assert.DoesNotContain("package", withCamera.Summary);
+    }
+
+    [AvaloniaFact]
+    public async Task Deleting_what_the_run_created_while_a_capture_is_slow_to_stop_does_not_bring_it_back()
+    {
+        var codes = CodeBook.Create(60);
+        var camera = new FakeCameraSource(_wall, FakeCameraSource.WallFrames(60, codes), codes);
+        var gate = new TaskCompletionSource();
+        var slow = new FlakyDevice(_wall);
+        var w = await OnScan(leaveWait: TimeSpan.FromMilliseconds(300), camera: camera, lights: slow);
+        var scan = w.ScanPage.Scan;
+        string id = w.InstallationId!;
+
+        // A real capture that has every picture and hangs while switching the lights off.
+        slow.OffGate = gate.Task;
+        int offs = slow.OffCalls;
+        var capture = scan.AddStopCommand.ExecuteAsync(null);
+        await Until(() => slow.OffCalls > offs, "the capture to switch off");
+        Assert.True(scan.IsBusy);
+
+        await w.CancelCommand.ExecuteAsync(null);
+        var (warning, question) = (w.Warning, w.ConfirmText);
+        w.DeleteCommand.Execute(null);
+        var left = (_ws.InstallationIds().Count, scan.Selected, w.ScanPage.Correction.Selected);
+
+        gate.SetResult(); // now the capture ends, with its stop (before anything is asserted: a capture that hangs would hang the test's end)
+        await capture;
+        await Until(() => _wall.IsOff, "the lights to go off");
+        Assert.Equal(SlowToStop, warning);
+        Assert.NotNull(question);
+        Assert.Equal((0, null, null), left); // deleted, and the Scan step lets go of what is gone
+        await scan.SaveCommand.ExecuteAsync(null);
+        w.ScanPage.Correction.SaveCommand.Execute(null);
+        Assert.Empty(Directory.GetFiles(_ws.InstallationsFolder)); // no installation, no stops, no draft
+        Assert.False(scan.Unsaved);
+        Assert.Empty(scan.Stops);
+        Assert.Equal(["Devices"], _navigated);
+    }
+
+    [AvaloniaFact]
+    public async Task Deleting_what_the_run_created_drops_corrections_that_are_still_in_the_fix_step()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new FlakyDevice(_wall);
+        var w = await OnScan(leaveWait: TimeSpan.FromMilliseconds(300), lights: slow);
+        var correction = w.ScanPage.Correction;
+        string id = w.InstallationId!;
+        await DemoScan(w);
+        await Next(w, SetupStep.Fix);
+        correction.SelectedIndex = 0;
+        correction.OnLights = true; // the LED blinks on the lights, which are slow to go off
+        await Until(() => _wall.SentFrames.Count > 0, "the first frame");
+        slow.OffGate = gate.Task;
+
+        await w.CancelCommand.ExecuteAsync(null);
+        string? warning = w.Warning;
+        w.DeleteCommand.Execute(null);
+        var left = (_ws.InstallationIds().Count, correction.Selected, w.ScanPage.Scan.Selected);
+
+        // Whatever still arrives there: the installation is gone and stays gone.
+        correction.SelectedIndex = 0;
+        correction.MarkCorrectCommand.Execute(null);
+        correction.SaveCommand.Execute(null);
+        gate.SetResult();
+        await Until(() => _wall.IsOff, "the lights to go off");
+        Assert.Equal(SlowToStop, warning);
+        Assert.Equal((0, null, null), left);
+        Assert.Empty(Directory.GetFiles(_ws.InstallationsFolder));
+        Assert.DoesNotContain(id, _ws.InstallationIds());
     }
 
     [AvaloniaFact]
@@ -831,6 +1326,8 @@ public sealed class SetupWizardTests : IDisposable
 
         foreach (var step in w.Steps.Skip(1))
         {
+            if (w.Step == SetupStep.Installation) w.ModeIndex = 1; // a wall: one simulated stop is a scan
+            if (w.Step == SetupStep.Scan) await DemoScan(w);
             await Next(w, step);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(step, bar.SelectedItem);
@@ -838,6 +1335,10 @@ public sealed class SetupWizardTests : IDisposable
             Assert.False(Button("Test colors"));
             Assert.Equal(step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check ? 1 : 0, Clouds()); // one 3D view at most
             Assert.Equal(step == SetupStep.Scan, Button("Scan later"));
+            Assert.Equal(step == SetupStep.Fix, Button("Fix automatically"));
+            Assert.Equal(step == SetupStep.Fix, Button("Put strays between neighbours"));
+            Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<TextBlock>() // there is no camera in this test
+                .Any(t => t.IsEffectivelyVisible && t.Text == "No camera here. Scan on a phone: press Scan later."));
             Assert.Equal(step == SetupStep.Done, Button("Set up more lights"));
             Assert.Equal(step != SetupStep.Done, Button("Next"));
             Assert.Equal(step != SetupStep.Done, Button("Cancel"));
@@ -874,7 +1375,8 @@ public sealed class SetupWizardTests : IDisposable
 
     /// <summary>Not a test: draws the wizard's steps into the plan's folder, to look at.
     /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_the_setup_wizard_step</c>.</summary>
-    [AvaloniaTheory, InlineData(SetupStep.Lights), InlineData(SetupStep.Installation), InlineData(SetupStep.Speed), InlineData(SetupStep.Done)]
+    [AvaloniaTheory, InlineData(SetupStep.Lights), InlineData(SetupStep.Installation), InlineData(SetupStep.Speed), InlineData(SetupStep.Scan),
+     InlineData(SetupStep.Fix), InlineData(SetupStep.Check), InlineData(SetupStep.Done)]
     public async Task Screenshot_of_the_setup_wizard_step(SetupStep step)
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
@@ -892,12 +1394,26 @@ public sealed class SetupWizardTests : IDisposable
         var w = Assert.IsType<SetupWizardViewModel>(shell.CurrentPage);
         await Searched(w);
         if (step >= SetupStep.Installation) await Next(w, SetupStep.Installation);
+        if (step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check) (w.Mode, w.WallWidth) = (ScanMode.Wall2D, 2.4);
         if (step >= SetupStep.Speed) await Next(w, SetupStep.Speed);
+        if (step >= SetupStep.Scan) await Next(w, SetupStep.Scan);
         if (step == SetupStep.Done)
         {
-            await Next(w, SetupStep.Scan);
             await w.ScanLaterCommand.ExecuteAsync(null);
             await Until(() => !w.IsSwitching, "the step to change");
+        }
+        else if (step >= SetupStep.Scan) await DemoScan(w);
+        if (step is SetupStep.Fix or SetupStep.Check)
+        {
+            // Saved, and then two LEDs the scan got wrong, so that there is something to fix.
+            await w.ScanPage.Scan.SaveCommand.ExecuteAsync(null);
+            var inst = _ws.LoadInstallation(w.InstallationId!);
+            (inst.Leds[40].Position, inst.Leds[40].Status, inst.Leds[40].Confidence) = (inst.Leds[40].Position + new Vector3(0.8f, 0.9f, 0), LedStatus.Uncertain, 0.4f);
+            (inst.Leds[200].Status, inst.Leds[200].Confidence) = (LedStatus.Interpolated, 0.3f);
+            _ws.SaveInstallation(w.InstallationId!, inst);
+            await Next(w, SetupStep.Fix);
+            if (step == SetupStep.Check) await Next(w, SetupStep.Check);
+            else w.ScanPage.Correction.SelectedIndex = 40;
         }
         Assert.Equal(step, w.Step);
 

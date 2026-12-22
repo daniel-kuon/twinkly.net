@@ -125,6 +125,108 @@ public sealed class CorrectionTests : IDisposable
     }
 
     [Fact]
+    public void Needs_a_look_counts_uncertain_and_interpolated()
+    {
+        var vm = Vm();
+        Assert.Equal(2, vm.NeedsALook);
+        vm.Filter = "All"; // whatever the list shows
+        Assert.Equal(2, vm.NeedsALook);
+        vm.SelectedIndex = 3;
+        vm.MarkCorrectCommand.Execute(null);
+        Assert.Equal(1, vm.NeedsALook);
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(2, vm.NeedsALook);
+    }
+
+    [Fact]
+    public void Place_strays_moves_far_leds_between_neighbours_in_one_undo_step()
+    {
+        _ws.SaveInstallation("line", TestScans.Line());
+        _settings.LastInstallationId = "line";
+        var vm = Vm();
+        Led Led(int i) => _ws.LoadInstallation("line").Leds[i];
+
+        vm.PlaceStraysCommand.Execute(null);
+
+        Assert.Equal("1 stray LEDs put between their neighbours.", vm.Status);
+        Assert.Equal(new Vector3(1, 0, 0), vm.Positions![10]);
+        Assert.Equal(new Vector3(0.5f, 0.01f, 0), vm.Positions[5]); // near its neighbours: kept
+        Assert.True(vm.IsDirty);
+        Assert.Equal(new Vector3(1, 3, 0), Led(10).Position); // nothing saved yet
+        vm.SaveCommand.Execute(null);
+        Assert.Equal((new Vector3(1, 0, 0), LedStatus.Interpolated), (Led(10).Position, Led(10).Status)); // a guess still: red in the list
+        Assert.True(Led(10).Confidence <= 0.3f);
+        Assert.Equal((new Vector3(0.5f, 0.01f, 0), LedStatus.Uncertain, 0.4f), (Led(5).Position, Led(5).Status, Led(5).Confidence));
+        Assert.Equal(2, vm.NeedsALook);
+
+        vm.PlaceStraysCommand.Execute(null); // it is between them now
+        Assert.Equal("No stray LEDs.", vm.Status);
+
+        vm.UndoCommand.Execute(null);
+        Assert.Equal(new Vector3(1, 3, 0), vm.Positions[10]);
+        Assert.False(vm.UndoCommand.CanExecute(null)); // one step
+        vm.SaveCommand.Execute(null);
+        Assert.Equal((LedStatus.Uncertain, 0.4f), (Led(10).Status, Led(10).Confidence));
+    }
+
+    [Fact]
+    public void A_stray_without_a_measured_led_on_both_sides_is_left_and_said()
+    {
+        var inst = TestScans.Line();
+        (inst.Leds[19].Position, inst.Leds[19].Status, inst.Leds[19].Confidence) = (new Vector3(1.9f, 2, 0), LedStatus.Interpolated, 0.3f); // the end of the string
+        _ws.SaveInstallation("line", inst);
+        _settings.LastInstallationId = "line";
+        var vm = Vm();
+
+        vm.PlaceStraysCommand.Execute(null);
+
+        Assert.Equal("1 stray LEDs put between their neighbours. 1 left: no measured LED on both sides.", vm.Status);
+        Assert.Equal(new Vector3(1.9f, 2, 0), vm.Positions![19]);
+        Assert.Equal(new Vector3(1, 0, 0), vm.Positions[10]);
+
+        // The selected LED goes to the same place by "Interpolate from neighbours", as a correction by hand.
+        vm.UndoCommand.Execute(null);
+        vm.SelectedIndex = 10;
+        vm.InterpolateCommand.Execute(null);
+        Assert.Equal(new Vector3(1, 0, 0), vm.Positions[10]);
+        vm.SelectedIndex = 19;
+        vm.InterpolateCommand.Execute(null);
+        Assert.StartsWith("There is no measured or corrected LED on both sides", vm.Status);
+    }
+
+    [Fact]
+    public void Corrections_of_an_installation_that_was_deleted_do_not_bring_it_back()
+    {
+        var vm = Vm();
+        vm.SelectedIndex = 3;
+        vm.MarkCorrectCommand.Execute(null);
+        _ws.DeleteInstallation("a");
+
+        vm.SaveCommand.Execute(null);
+        Assert.Empty(_ws.InstallationIds());
+        vm.Refresh(); // lets go of it
+        Assert.Empty(_ws.InstallationIds());
+        Assert.Null(vm.Selected);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Put_strays_between_neighbours_is_on_the_correct_step_only()
+    {
+        var vm = Vm();
+        var window = new Avalonia.Controls.Window { Width = 1000, Height = 900, Content = new CorrectionView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var button = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<Avalonia.Controls.Button>(),
+            b => b.Content as string == "Put strays between neighbours");
+        Assert.Same(vm.PlaceStraysCommand, button.Command);
+        Assert.True(button.IsEffectivelyVisible);
+        vm.IsCheckStep = true;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(button.IsEffectivelyVisible);
+    }
+
+    [Fact]
     public async Task The_slice_lights_exactly_the_leds_inside_it_and_the_selected_led_blinks()
     {
         var vm = Vm();

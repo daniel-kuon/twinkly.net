@@ -389,6 +389,8 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     [ObservableProperty] public partial int SelectedIndex { get; set; } = -1;
     /// <summary>How many LEDs have which status.</summary>
     [ObservableProperty] public partial string Summary { get; private set; } = "";
+    /// <summary>How many LEDs are uncertain or interpolated (the "Needs a look" filter).</summary>
+    [ObservableProperty] public partial int NeedsALook { get; private set; }
     [ObservableProperty] public partial string Status { get; private set; } = "";
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     /// <summary>One color per LED by status (<see cref="LedColors"/>).</summary>
@@ -504,6 +506,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
         {
             Colors = [.. leds.Select(l => LedColors.Of(l.Status))];
             Summary = leds.Count == 0 ? "" : $"{leds.Count} LEDs: " + string.Join(", ", leds.GroupBy(l => l.Status).OrderBy(g => g.Key).Select(g => $"{g.Count()} {g.Key.ToString().ToLowerInvariant()}"));
+            NeedsALook = leds.Count(l => l.Status is LedStatus.Uncertain or LedStatus.Interpolated);
             _syncingRows = true; // the list control clears its selection while its items are replaced
             Rows = [.. leds.Select((l, i) => (l, i)).Where(t => Filter switch
             {
@@ -590,21 +593,41 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     [RelayCommand(CanExecute = nameof(HasSelection))]
     private void Interpolate()
     {
-        var leds = _inst!.Leds;
-        var led = leds[SelectedIndex];
+        if (Between(_inst!.Leds, SelectedIndex) is { } position) Correct(_ => position);
+        else Status = "There is no measured or corrected LED on both sides of this one on its string. Drag or nudge it instead.";
+    }
+
+    /// <summary>Where Interpolate from neighbours would put the LED, or null without a Measured/Manual LED on both sides on its string.</summary>
+    private static Vector3? Between(IReadOnlyList<Led> leds, int index)
+    {
+        var led = leds[index];
         Led? Nearest(int step)
         {
-            for (int i = SelectedIndex + step; i >= 0 && i < leds.Count && leds[i].Ref.DeviceId == led.Ref.DeviceId; i += step)
+            for (int i = index + step; i >= 0 && i < leds.Count && leds[i].Ref.DeviceId == led.Ref.DeviceId; i += step)
                 if (leds[i].Status is LedStatus.Measured or LedStatus.Manual) return leds[i];
             return null;
         }
-        if (Nearest(-1) is not { } a || Nearest(1) is not { } b)
-        {
-            Status = "There is no measured or corrected LED on both sides of this one on its string. Drag or nudge it instead.";
-            return;
-        }
-        float t = (led.Ref.LocalIndex - a.Ref.LocalIndex) / (float)(b.Ref.LocalIndex - a.Ref.LocalIndex);
-        Correct(_ => Vector3.Lerp(a.Position, b.Position, t));
+        if (Nearest(-1) is not { } a || Nearest(1) is not { } b) return null;
+        return Vector3.Lerp(a.Position, b.Position, (led.Ref.LocalIndex - a.Ref.LocalIndex) / (float)(b.Ref.LocalIndex - a.Ref.LocalIndex));
+    }
+
+    /// <summary>Puts every stray LED (uncertain or not seen, and far from its neighbours on the string) on the line
+    /// between the nearest measured or corrected LEDs before and after it. They stay guesses
+    /// (<see cref="LedStatus.Interpolated"/>, red in the list); one step for <see cref="UndoCommand"/>.</summary>
+    [RelayCommand]
+    private void PlaceStrays()
+    {
+        if (_inst is not { } inst) return;
+        var leds = inst.Leds;
+        var candidates = Enumerable.Range(0, leds.Count).Where(i => leds[i].Status is LedStatus.Uncertain or LedStatus.Interpolated).ToHashSet();
+        // The candidates count as placed where they are (that is what is tested); other LEDs only if they are measured.
+        var strays = GapFillService.AwayFromNeighbours(leds, candidates, GapFill.NeighbourFitFactor, i => candidates.Contains(i) ? leds[i].Position : null);
+        var to = strays.Select(i => (Index: i, Position: Between(leds, i))).Where(s => s.Position != null).ToDictionary(s => leds[s.Index], s => s.Position!.Value);
+        Apply([.. strays.Where(i => to.ContainsKey(leds[i]))], led =>
+            (led.Position, led.Status, led.Confidence) = (to[led], LedStatus.Interpolated, Math.Min(led.Confidence, 0.3f)));
+        int left = strays.Count - to.Count;
+        Status = strays.Count == 0 ? "No stray LEDs."
+            : $"{to.Count} stray LEDs put between their neighbours." + (left > 0 ? $" {left} left: no measured LED on both sides." : "");
     }
 
     /// <summary>The selected LED is where it is shown.</summary>
@@ -632,6 +655,13 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
         if (!IsDirty || _inst == null || _id == null) return;
         try
         {
+            if (!_workspace.InstallationIds().Contains(_id))
+            {
+                // Deleted meanwhile (the setup wizard's Cancel, while this screen was slow to stop): saving would bring it back.
+                IsDirty = false;
+                Status = "This installation was deleted: the corrections are dropped.";
+                return;
+            }
             _workspace.SaveInstallation(_id, _inst);
             IsDirty = false;
             Status = "Saved.";

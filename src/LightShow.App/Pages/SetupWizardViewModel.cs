@@ -42,9 +42,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     private bool _nameEdited, _settingName;
     private (ScanMode Mode, double Tree, double Wall)? _ownShape; // the shape picked for a new installation, while an existing one's shows
     private string? _createdId, _createdName;      // the installation this run created
-    private (ScanMode Mode, double Size)? _shape;  // what step 2 chose for a new installation, until the Scan step has taken it
-    private int _needALook;                        // for the Fix hint
-    private bool _checkTree = true;                // for the Check hint
+    private (ScanMode Mode, double? Size, bool Own)? _shape; // the shape of step 2, until the Scan step has taken it; Own: picked for a new installation
 
     /// <param name="hasCamera">A camera service is registered (cameras are not listed up front: that can hang).</param>
     /// <param name="navigate">Shows the screen with this title.</param>
@@ -59,6 +57,11 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         devices.DiscoverCommand.PropertyChanged += (_, _) => Refresh();
         scanPage.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanPageViewModel.IsSwitching)) Refresh(); };
         scanPage.Scan.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanViewModel.IsBusy)) Refresh(); };
+        scanPage.Scan.Loaded += PushShape; // also after the question about another installation's unsaved stops was answered
+        scanPage.Correction.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(CorrectionViewModel.NeedsALook) or nameof(CorrectionViewModel.IsFlat)) OnPropertyChanged(nameof(Hint));
+        };
     }
 
     /// <summary>How long a step waits for the one before to stop; then it is entered anyway (as the shell's).</summary>
@@ -71,7 +74,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public bool HasCamera { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsLights), nameof(IsInstallation), nameof(IsSpeed), nameof(IsScan), nameof(IsFixOrCheck), nameof(IsDone), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(IsLights), nameof(IsInstallation), nameof(IsSpeed), nameof(IsScan), nameof(IsFix), nameof(IsFixOrCheck), nameof(IsDone), nameof(Hint))]
     public partial SetupStep Step { get; private set; }
     public IReadOnlyList<SetupStep> Steps { get; } = Enum.GetValues<SetupStep>();
     public static FuncValueConverter<SetupStep, string> StepLabel { get; } = new(s => $"{(int)s + 1} {s}");
@@ -80,6 +83,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public bool IsInstallation => Step == SetupStep.Installation;
     public bool IsSpeed => Step == SetupStep.Speed;
     public bool IsScan => Step == SetupStep.Scan;
+    public bool IsFix => Step == SetupStep.Fix;
     public bool IsFixOrCheck => Step is SetupStep.Fix or SetupStep.Check;
     public bool IsDone => Step == SetupStep.Done;
 
@@ -97,10 +101,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         SetupStep.Installation => "Where do these lights hang? Name it and pick its shape.",
         SetupStep.Speed => "Optional: test how fast each controller shows frames. Next skips it.",
         SetupStep.Scan => "Capture the lights with the camera, then save.",
-        SetupStep.Fix => _needALook == 0 ? "Nothing to fix: every LED was found."
-            : $"{_needALook} LEDs need a look. Check them in the list.",
-        SetupStep.Check => _checkTree ? "Stand where you did not scan from, then Capture and check."
-            : "Switch the slice on and move it: the lit band should stay clean.",
+        SetupStep.Fix => ScanPage.Correction.NeedsALook is var n && n == 0 ? "Nothing to fix: every LED was found."
+            : $"{n} LEDs need a look. Fix automatically, then check the rest in the list.",
+        SetupStep.Check => ScanPage.Correction.IsFlat ? "Switch the slice on and move it: the lit band should stay clean."
+            : "Stand where you did not scan from, then Capture and check.",
         _ => "Ready. Pick what to do next.",
     };
 
@@ -153,6 +157,12 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>The installation the wizard works on, once Next of step 2 wrote it.</summary>
     public string? InstallationId { get; private set; }
 
+    // ----- step 5: fix -----
+
+    /// <summary>What the camera pass of the last "Fix automatically" said (how many LEDs it placed, or why it could
+    /// not run); null if there was none.</summary>
+    [ObservableProperty] public partial string? FixStatus { get; private set; }
+
     // ----- done, cancel -----
 
     /// <summary>What was set up, a line each.</summary>
@@ -179,6 +189,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         BackCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         ScanLaterCommand.NotifyCanExecuteChanged();
+        FixAllCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnStepChanged(SetupStep value) => Refresh();
@@ -265,6 +276,15 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <param name="to">The step that follows, or null when the wizard itself is left.</param>
     private async Task Leave(SetupStep from, SetupStep? to)
     {
+        if (from == SetupStep.Fix)
+        {
+            // "Fix automatically" ends first (its camera pass switches the lights off as it ends); then what was
+            // corrected is saved, wherever the wizard goes from here.
+            FixAllCancelCommand.Execute(null);
+            await (FixAllCommand.ExecutionTask ?? Task.CompletedTask);
+            ScanPage.Correction.SaveCommand.Execute(null);
+            FixStatus = null;
+        }
         if (IsScanPart(from))
         {
             if (to is { } next && IsScanPart(next)) return; // the Scan screen's own step change stops what its part did
@@ -335,29 +355,37 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 if (ScannedWarning() is { } warning) Warning = warning; // else what is there stays (a step that was slow to stop)
                 break;
             case SetupStep.Scan or SetupStep.Fix or SetupStep.Check:
-                var inst = InstallationId is { } id ? Read(id) : null;
-                _needALook = inst?.Leds.Count(l => l.Status is LedStatus.Uncertain or LedStatus.Interpolated) ?? 0;
-                _checkTree = inst?.Mode != ScanMode.Wall2D;
+                // The Scan screen's own step change stops what the step before did (IsSwitching says when it is done).
                 ScanPage.Step = Step switch { SetupStep.Scan => ScanStep.Scan, SetupStep.Fix => ScanStep.Correct, _ => ScanStep.Check };
-                if (_scanEntered) break;
-                _scanEntered = true;
-                if (InstallationId != null) Share(InstallationId); // another screen may have picked another one meanwhile
-                ScanPage.Entered();
-                // The shape step 2 picked for a new installation reaches the scan once; after that the Scan step's own
-                // values hold. An existing installation is scanned with what the Scan step has for it.
-                if (_shape is { } shape && ScanPage.Scan.Selected?.Id == InstallationId)
+                if (!_scanEntered)
                 {
-                    ScanPage.Scan.Mode = shape.Mode;
-                    if (shape.Mode == ScanMode.Tree3D) ScanPage.Scan.TreeHeight = shape.Size;
-                    else ScanPage.Scan.WallWidth = shape.Size;
-                    _shape = null;
+                    _scanEntered = true;
+                    if (InstallationId != null) Share(InstallationId); // another screen may have picked another one meanwhile
+                    ScanPage.Entered();
                 }
+                PushShape();
                 break;
             case SetupStep.Done:
                 Summary = Summarize();
                 break;
         }
         OnPropertyChanged(nameof(Hint));
+    }
+
+    /// <summary>The shape of step 2 reaches the Scan step once, when that is on the wizard's installation; after that
+    /// the Scan step's own values hold. The shape picked for a new installation is set whatever the Scan step holds
+    /// (with unsaved stops of another shape the Scan step asks before it throws them away). An existing installation's
+    /// shape is set only if nothing is unsaved: stops that were captured and not saved keep the shape they were captured with.</summary>
+    private void PushShape()
+    {
+        var scan = ScanPage.Scan;
+        if (!_scanEntered || _shape is not { } shape || InstallationId == null || scan.Selected?.Id != InstallationId) return;
+        _shape = null;
+        if (!shape.Own && scan.Unsaved) return;
+        scan.Mode = shape.Mode;
+        if (shape.Size is not { } size) return; // a wall that was never captured: its width is the Scan step's to set
+        if (shape.Mode == ScanMode.Tree3D) scan.TreeHeight = size;
+        else scan.WallWidth = size;
     }
 
     public override void Entered()
@@ -399,6 +427,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 return;
             }
             if (IsInstallation && !SaveInstallation()) return;
+            if (IsScan && !await ScanSavedAsync()) return;
             await GoAsync(Step + 1);
         }
         finally
@@ -432,6 +461,45 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         }
         foreach (var row in Lights) _ticks[row.Item.Info.Id] = row.Use; // from here on they are this run's, whatever installation they end up in
         return true;
+    }
+
+    /// <summary>The Scan step's result is saved (Next saves one that is solved and not saved yet) and the installation
+    /// is scanned with the devices it has now. A question the save raises (a demo result over a real scan) stays on
+    /// the step, and so do unsaved stops of another installation: nothing of that one is saved from here.</summary>
+    private async Task<bool> ScanSavedAsync()
+    {
+        var scan = ScanPage.Scan;
+        if (InstallationId is { } id && scan.Selected?.Id == id)
+        {
+            if (scan.Unsaved && scan.SaveCommand.CanExecute(null)) await scan.SaveCommand.ExecuteAsync(null); // never throws: what went wrong is its status
+            if (!scan.Unsaved && Read(id) is { } inst && InstallationsViewModel.StateOf(inst) == ScanState.Scanned) return true;
+        }
+        return scan.ConfirmText == null && Warn("Capture and save a scan first, or press Scan later."); // a question says itself what is the matter
+    }
+
+    // ----- Fix automatically -----
+
+    private bool CanFix => IsFix && CanUse;
+
+    /// <summary>One press: looks for the LEDs the scan did not see with the camera (only with a camera and such LEDs;
+    /// this lights them one at a time), puts stray LEDs between their neighbours, and saves. Cancel ends the camera
+    /// pass (lights off) and leaves the rest undone.</summary>
+    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanFix))]
+    private async Task FixAll(CancellationToken ct)
+    {
+        var correction = ScanPage.Correction;
+        if (InstallationId is not { } id || correction.Selected?.Id != id) return;
+        FixStatus = null;
+        correction.SaveCommand.Execute(null); // corrections that are pending: the file is what gets fixed
+        if (HasCamera && Read(id) is { } inst && GapFillService.Gaps(inst.Leds).Count > 0)
+        {
+            using var cancel = ct.Register(() => correction.FillGapsCancelCommand.Execute(null));
+            await correction.FillGapsCommand.ExecuteAsync(null); // never throws; the lights are off when it ends
+            FixStatus = correction.Status;
+        }
+        if (ct.IsCancellationRequested || correction.Selected?.Id != id) return;
+        correction.PlaceStraysCommand.Execute(null);
+        correction.SaveCommand.Execute(null);
     }
 
     /// <summary>Writes the installation: a new one (the same file every time Next is pressed) or the ticked devices at
@@ -481,7 +549,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
             InstallationId = id;
             Share(id);
-            _shape = IsNew ? (Mode, Size) : null;
+            _shape = (Mode, IsNew || IsTree ? Size : WallWidthOf(id), IsNew); // an existing one's: what its file and its stops say
             return true;
         }
         catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { return Warn("Not saved: " + Reason(e)); }
@@ -517,8 +585,11 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         if (ExistingChoice is not { } choice || Read(choice.Id) is not { } inst) return;
         Mode = inst.Mode;
         if (IsTree) TreeHeight = inst.Height;
-        else if ((_workspace.LoadStops(choice.Id, draft: true) ?? _workspace.LoadStops(choice.Id)) is { Size: > 0 } stops) WallWidth = stops.Size;
+        else if (WallWidthOf(choice.Id) is { } width) WallWidth = width;
     }
+
+    /// <summary>The width the wall's stops were last captured or solved for; null if it has none.</summary>
+    private double? WallWidthOf(string id) => (_workspace.LoadStops(id, draft: true) ?? _workspace.LoadStops(id)) is { Size: > 0 } stops ? stops.Size : null;
 
     /// <summary>Why a file operation failed, without the way to the file: the system's messages name the full path,
     /// and a warning of 120 characters must keep the reason.</summary>
@@ -535,12 +606,14 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     {
         if (InstallationId is not { } id || Read(id) is not { } inst) return "";
         int Count(LedStatus status) => inst.Leds.Count(l => l.Status == status);
+        bool scanned = InstallationsViewModel.StateOf(inst) == ScanState.Scanned;
         int tested = inst.Devices.Count(d => Devices.Items.Any(i => i.Info.Id == d.Id && i.Info.Timing != null));
         return string.Join('\n',
             $"'{Clip(inst.Name, 40)}': {inst.Devices.Count} devices, {inst.Leds.Count} LEDs.",
-            InstallationsViewModel.StateOf(inst) != ScanState.Scanned ? "Not scanned yet."
+            !scanned ? "Not scanned yet."
                 : $"{Count(LedStatus.Measured)} measured, {Count(LedStatus.Uncertain)} uncertain, {Count(LedStatus.Interpolated)} not seen, {Count(LedStatus.Manual)} by hand.",
-            $"Speed tested: {tested} of {inst.Devices.Count} devices.");
+            $"Speed tested: {tested} of {inst.Devices.Count} devices.")
+            + (scanned || HasCamera ? "" : "\nMove it to a phone with a package (Settings), scan there, move it back.");
     }
 
     [RelayCommand]
@@ -592,6 +665,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 Warn("Not saved: " + Reason(e)); // the question stays: Keep still ends the wizard
                 return;
             }
+        // The Scan screen lets go of what is gone, with the stops and corrections it still holds of it: a step that
+        // was slow to stop must not save them later and so bring the installation back.
+        ScanPage.Scan.Refresh();
+        ScanPage.Correction.Refresh();
         End();
     }
 
@@ -616,7 +693,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         Step = SetupStep.Lights;
         (InstallationId, _createdId, _createdName, _searched, _shape, _ownShape, _nameEdited) = (null, null, null, false, null, null, false);
         _ticks.Clear();
-        (ConfirmText, Warning, Summary, IsNew, ExistingChoice) = (null, null, "", true, null);
+        (ConfirmText, Warning, Summary, FixStatus, IsNew, ExistingChoice) = (null, null, "", null, true, null);
         SetName("");
     }
 }
