@@ -325,6 +325,18 @@ public sealed class DesignerTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Typing_the_name_it_has_is_no_undo_step()
+    {
+        await _show.NewDesignCommand.ExecuteAsync(null);
+        var designer = _show.Effects.Designer!;
+        designer.Name = "Glowing";
+        designer.Description = "Mine";
+        designer.Name = "Glowing "; // the same name once trimmed
+        _show.UndoCommand.Execute(null);
+        Assert.Equal(("Glowing", ""), (_doc.Show.Designs[0].Name, _doc.Show.Designs[0].Description));
+    }
+
+    [AvaloniaFact]
     public async Task A_parameter_with_a_broken_name_is_shown_and_can_be_named()
     {
         var design = new DesignedEffect

@@ -199,7 +199,7 @@ public sealed partial class DesignerViewModel : ObservableObject
         NameError = name.Length == 0 ? "Give the effect a name."
             : _show.Designs.Any(d => d != null && d != _design && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) ? $"Another effect is already called '{name}'."
             : null;
-        if (NameError == null) Store(() => _design.Name = name, nameof(Name));
+        if (NameError == null && name != _design.Name) Store(() => _design.Name = name, nameof(Name)); // the name it has is no undo step
     }
 
     [ObservableProperty] public partial string Description { get; set; }

@@ -937,6 +937,7 @@ public sealed class ShowTests : IDisposable
         await _show.Timeline.LoadMusicAsync(song);
         Assert.NotNull(_show.Timeline.Music);
         var (window, view) = Open(1400);
+        await _show.Timeline.MusicAttached; // entering asks for the music again and does not wait for it
 
         var strip = Named<Control>(view, "MusicStrip");
         var wave = strip.GetVisualDescendants().OfType<WaveformView>().Single();

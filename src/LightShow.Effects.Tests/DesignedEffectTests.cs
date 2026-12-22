@@ -413,6 +413,26 @@ public class DesignedEffectTests
     }
 
     [Fact]
+    public void Renaming_a_parameter_carries_what_groups_expose_of_it_along()
+    {
+        var design = Design(Speed());
+        var show = ShowOf(design, Design(Speed()));
+        var use = Kit.Clip(Use(design));
+        var stranger = Kit.Clip(Use(show.Designs[1]));
+        var exposed = new List<ExposedParam>
+        {
+            new("Pace", use.Id, "speed"), new("Other", use.Id, "other"), new("Theirs", stranger.Id, "speed"),
+        };
+        show.Groups.Add(new GroupDefinition { Content = Kit.Timeline(Kit.Track(0, use, stranger)), Exposed = exposed });
+
+        show.RenameDesignParam(design, "speed", "pace");
+
+        Assert.Same(exposed, show.Groups[0].Exposed);
+        Assert.Equal(
+            [new("Pace", use.Id, "pace"), new("Other", use.Id, "other"), new("Theirs", stranger.Id, "speed")], exposed);
+    }
+
+    [Fact]
     public void Renaming_a_parameter_to_another_case_of_its_own_name_works()
     {
         var design = Design();

@@ -74,7 +74,7 @@ public sealed class ScanPageTests : IDisposable
 
     private bool Lit => !_device.IsOff && _device.SentFrames.Count > 0 && _device.SentFrames[^1].Any(c => c != Rgb.Black);
 
-    [Fact]
+    [AvaloniaFact]
     public async Task The_steps_share_one_installation_and_correct_shows_the_saved_scan()
     {
         var page = Page();
@@ -104,7 +104,7 @@ public sealed class ScanPageTests : IDisposable
         Assert.Same(page.Scan.Selected, page.Selected);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task Going_to_scan_ends_the_correction_lights_and_leaving_check_ends_the_slice()
     {
         var page = Page();
@@ -132,7 +132,7 @@ public sealed class ScanPageTests : IDisposable
         Assert.False(page.Correction.Slice.IsOn);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task A_capture_is_cancelled_when_the_step_changes()
     {
         var page = Page(new ScanWizardTests.StuckCamera(opens: false));
@@ -307,7 +307,7 @@ public sealed class ScanPageTests : IDisposable
         window.Close();
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task A_screen_entered_while_its_step_is_changing_does_not_share_what_that_step_had_before()
     {
         var page = Page(new ScanWizardTests.StuckCamera(opens: false, new TaskCompletionSource().Task), TimeSpan.FromMilliseconds(200));
@@ -331,7 +331,7 @@ public sealed class ScanPageTests : IDisposable
         Assert.True(shell.CanPickInstallation);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task A_step_that_hangs_while_stopping_does_not_lock_the_screen()
     {
         var page = Page(new ScanWizardTests.StuckCamera(opens: false, new TaskCompletionSource().Task), TimeSpan.FromMilliseconds(50));
@@ -362,7 +362,7 @@ public sealed class ScanPageTests : IDisposable
         public event Action<LightShow.Scanning.GrayImage>? FrameArrived { add { } remove { } }
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task Going_to_check_waits_until_placing_by_camera_has_ended()
     {
         var gate = new TaskCompletionSource();

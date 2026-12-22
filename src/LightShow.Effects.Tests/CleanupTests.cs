@@ -150,6 +150,18 @@ public class BakeUnregisteredEffectTests
             Baker.Render(new ShowRenderer(show, LedGeometry.From(inst)), t, 0, 1, 10, inst, 100));
         Assert.Contains(nameof(HomeMadeEffect), e.Message);
     }
+
+    [Fact]
+    public void Bake_UnregisteredEffectAsALayerOfADesignedEffect_ThrowsNamingTheType()
+    {
+        var inst = Installation.CreateUnscanned([new DeviceInfo("a", "virtual", "", "A", 10, ColorFormat.Rgb)]);
+        var show = new Show { Designs = { new DesignedEffect { Layers = { new Layer { Content = new HomeMadeEffect() } } } } };
+
+        var e = Assert.Throws<InvalidOperationException>(() => Baker.Render(
+            new ShowRenderer(show, LedGeometry.From(inst)), Kit.Timeline(Kit.Track(0, Kit.Clip(Kit.Solid(Kit.Red)))), 0, 1, 10, inst, 100));
+        Assert.Contains("Cannot bake", e.Message);
+        Assert.Contains(nameof(HomeMadeEffect), e.Message);
+    }
 }
 
 /// <summary>Files from elsewhere may say "null" where this program writes an empty list.</summary>

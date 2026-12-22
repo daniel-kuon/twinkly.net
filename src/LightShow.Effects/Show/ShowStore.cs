@@ -82,8 +82,11 @@ public static class ShowStore
                 (p.Name, p.Label, p.Description, p.Unit, p.Palette) = (p.Name ?? "", p.Label ?? "", p.Description ?? "", p.Unit ?? "", p.Palette ?? "Rainbow");
         }
         foreach (var effect in s.AllEffects())
+        {
+            if (effect is PaletteEffect palette) palette.PaletteName ??= "";
             foreach (string name in effect.Params.Where(p => p.Value == null).Select(p => p.Key).ToList())
                 effect.Params.Remove(name);
+        }
 
         static List<T> Clean<T>(List<T>? list) where T : class => [.. (list ?? []).Where(x => x != null)];
         static List<Layer> Layers(List<Layer>? list) => [.. Clean(list).Where(l => l.Content != null)];

@@ -194,7 +194,8 @@ public class ExpressionBox : TextBox
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        _typing = true;
+        // Ctrl+Z, Ctrl+Y and Ctrl+X change the text without typing; what Ctrl+V brings is seen by _pasting.
+        _typing = !e.KeyModifiers.HasFlag(KeyModifiers.Control);
         try { base.OnKeyDown(e); }
         finally { _typing = false; }
     }
@@ -265,7 +266,8 @@ public class ExpressionPresenter : TextPresenter
             _brushes.Clear();
             foreach (var (kind, key) in BrushKeys)
                 if (this.TryFindResource(key, ActualThemeVariant, out object? found) && found is IBrush brush) _brushes[kind] = brush;
-            _brushesOf = ActualThemeVariant;
+            // Laid out before it is in the window, it finds none: then they are looked up again next time.
+            if (_brushes.Count > 0) _brushesOf = ActualThemeVariant;
         }
 
         var typeface = new Typeface(FontFamily, FontStyle, FontWeight, FontStretch, FontVariations);

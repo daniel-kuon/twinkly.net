@@ -54,7 +54,8 @@ public sealed class Show
 
     /// <summary>Renames parameter <paramref name="from"/> of <paramref name="design"/> to <paramref name="to"/> and carries
     /// everything that refers to it along: the name in the formulas of the design's layers (also as <c>name.r/.g/.b</c>),
-    /// palette fields set to the parameter, and the value every use of the design has for it.</summary>
+    /// palette fields set to the parameter, the value every use of the design has for it, and what groups expose of it
+    /// from a use inside them.</summary>
     /// <exception cref="ArgumentException">The design has no such parameter, or <paramref name="to"/> is not allowed (the
     /// message of <see cref="ParamScope.CheckName"/>). Nothing has changed then.</exception>
     public void RenameDesignParam(DesignedEffect design, string from, string to)
@@ -82,6 +83,15 @@ public sealed class Show
             Move(use.Params);
             Move(use.Colors);
             Move(use.Palettes);
+        }
+        // What a group lets its copies set of a use inside it is found by the parameter's name as well.
+        foreach (var group in Each(Groups))
+        {
+            var uses = Each(Each(group.Content?.Tracks).SelectMany(t => Each(t.Clips)))
+                .Where(c => c.Content is DesignedEffectInstance u && u.DefinitionId == design.Id).Select(c => c.Id).ToHashSet();
+            for (int i = 0; i < (group.Exposed?.Count ?? 0); i++)
+                if (group.Exposed![i] is { } e && e.ParamName == from && uses.Contains(e.ClipId))
+                    group.Exposed[i] = e with { ParamName = to };
         }
         parameter.Name = to;
 

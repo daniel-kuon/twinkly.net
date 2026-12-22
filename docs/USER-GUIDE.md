@@ -585,7 +585,8 @@ scene or another screen switch the lights off.
   switched to **Formula**. With a parameter `speed`: `frac(h - t * speed)`.
 - A **color** is three names, `tint.r`, `tint.g`, `tint.b` (each 0..1).
 - A **palette** is picked in a layer's **Palette** field, listed first as "parameter: _name_".
-- Renaming a parameter rewrites the formulas, palette fields and the values of every use in one undo step.
+- Renaming a parameter rewrites the formulas, palette fields, the values of every use and what groups expose
+  of it in one undo step.
   Removing one, or changing its type, rewrites nothing: formulas that read it show the name in red and count it
   as 0.
 

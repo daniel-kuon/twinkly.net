@@ -721,8 +721,25 @@ public sealed partial class TimelineViewModel : PageViewModel
         });
     }
 
-    /// <summary>Gets the selected timeline's music analysed and into the player. Never throws.</summary>
-    private async Task AttachMusic()
+    private Task _attaching = Task.CompletedTask;
+    private (Timeline? Timeline, string? Path) _attachingFor;
+
+    /// <summary>Done once the music of the selected timeline is in the player (or was found to be missing): what was
+    /// asked for last, also from <see cref="Entered"/> and a change of timeline, which do not wait for it.</summary>
+    public Task MusicAttached => _attaching;
+
+    /// <summary>Gets the selected timeline's music analysed and into the player. Never throws. Asked again for the same
+    /// music while that is under way, it is the same task: a second pass would load the player and seek once more,
+    /// after whatever the user did since.</summary>
+    private Task AttachMusic()
+    {
+        var wanted = (SelectedTimeline, SelectedTimeline?.MusicPath);
+        if (!_attaching.IsCompleted && _attachingFor == wanted) return _attaching;
+        _attachingFor = wanted;
+        return _attaching = AttachMusicOnce();
+    }
+
+    private async Task AttachMusicOnce()
     {
         var timeline = SelectedTimeline;
         try

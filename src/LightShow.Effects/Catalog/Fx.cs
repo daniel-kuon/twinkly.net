@@ -63,7 +63,7 @@ public abstract class PaletteEffect : CatalogEffect
 
     protected Palette PalFor(EffectContext c)
     {
-        string name = PaletteName;
+        string name = PaletteName ?? ""; // a file may say null; then it is the fallback below
         if (c.Design != null && name.StartsWith(ParamPrefix, StringComparison.Ordinal) &&
             c.Design.Palettes.TryGetValue(name[ParamPrefix.Length..], out string? chosen))
             name = chosen;

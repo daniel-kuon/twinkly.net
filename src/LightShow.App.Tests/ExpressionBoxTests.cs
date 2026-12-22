@@ -394,6 +394,27 @@ public sealed class ExpressionBoxTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void Undo_with_the_keyboard_does_not_open_the_list()
+    {
+        var (window, box) = Open();
+        Type(window, "1 + sm");
+        Press(window, PhysicalKey.Enter);
+        Assert.Equal("1 + smoothstep(", box.Text);
+        Assert.False(box.IsCompletionOpen);
+
+        Press(window, PhysicalKey.Z, RawInputModifiers.Control);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("1 + sm", box.Text); // a name could be completed here, but nothing was typed
+        Assert.False(box.IsCompletionOpen);
+        // Deleting is typing.
+        Press(window, PhysicalKey.Backspace);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("1 + s", box.Text);
+        Assert.True(box.IsCompletionOpen);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Only_what_the_user_types_opens_the_list_and_the_caret_is_the_real_one()
     {
         var (window, box) = Open("1+");

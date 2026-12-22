@@ -42,9 +42,8 @@ public static class Baker
         // Effects remember what they played (trails, particles, distance travelled), so the live objects are not touched.
         // The copy is made through JSON, which only knows registered effect types.
         var options = ShowStore.Options;
-        var effects = r.Show.Timelines.Append(t).Concat(r.Show.Groups.Select(g => g.Content))
-            .SelectMany(timeline => timeline.Tracks).SelectMany(track => track.Clips).Select(clip => clip.Content)
-            .Concat(r.Show.Scenes.SelectMany(scene => scene.Layers).Select(layer => layer.Content));
+        // The timeline need not be one of the show's; the layers of the designed effects count as well.
+        var effects = r.Show.AllEffects().Concat(t.Tracks.SelectMany(track => track.Clips).Select(clip => clip.Content));
         if (effects.FirstOrDefault(e => e != null && !EffectJson.IsRegistered(e.GetType())) is { } unknown)
             throw new InvalidOperationException(
                 $"Cannot bake: the show uses the effect type {unknown.GetType().Name}, which is not registered. " +

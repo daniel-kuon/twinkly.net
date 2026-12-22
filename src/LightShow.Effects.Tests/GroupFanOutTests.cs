@@ -122,6 +122,25 @@ public class ShowPaletteTests
     }
 
     [Fact]
+    public void PaletteEffect_WithoutAName_UsesTheFirstBuiltIn()
+    {
+        Assert.Equal(Render(new Show(), Palette.BuiltIn[0].Name), Render(new Show(), null!));
+
+        // A file from elsewhere may say "null" for the name.
+        string json = ShowStore.ToJson(new Show
+        {
+            Scenes = { new Scene { Layers = { new Layer { Content = new HeightGradient { PaletteName = "to be null" } } } } },
+        }).Replace("\"to be null\"", "null");
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, json);
+            Assert.Equal("", ((PaletteEffect)ShowStore.Load(path).Scenes[0].Layers[0].Content).PaletteName);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void PaletteEffect_FallsBackToBuiltIn()
     {
         var show = new Show { Palettes = { new Palette("Mine", [Kit.Green, Kit.Green]) } };
