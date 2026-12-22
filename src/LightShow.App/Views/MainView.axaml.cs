@@ -16,7 +16,7 @@ public partial class MainView : UserControl
     protected override void OnDataContextEndUpdate()
     {
         base.OnDataContextEndUpdate();
-        if (DataContext is ShellViewModel) Nav.SelectionMode = SelectionMode.AlwaysSelected;
+        if (DataContext is ShellViewModel && Nav is { } nav) nav.SelectionMode = SelectionMode.AlwaysSelected;
     }
 
     // On the window (the single view's root on a phone), not on this view: a key pressed with the focus nowhere,

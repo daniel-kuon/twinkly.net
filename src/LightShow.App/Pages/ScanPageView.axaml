@@ -4,9 +4,10 @@
              x:Class="LightShow.App.Pages.ScanPageView"
              x:DataType="p:ScanPageViewModel">
   <DockPanel>
-    <!-- The steps. Not while the step that was left is still switching its lights off. -->
+    <!-- The steps. Not while the step that was left is still switching its lights off. Always one selected: set in
+         the code-behind once the view model is in (see there). -->
     <ListBox Name="Steps" DockPanel.Dock="Top" Classes="segmented" HorizontalAlignment="Left" Margin="0,0,0,8"
-             ItemsSource="{Binding Steps}" SelectedItem="{Binding Step}" SelectionMode="AlwaysSelected" IsEnabled="{Binding !IsSwitching}">
+             ItemsSource="{Binding Steps}" SelectedItem="{Binding Step}" IsEnabled="{Binding !IsSwitching}">
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="p:ScanStep">
           <TextBlock Text="{Binding Converter={x:Static p:ScanPageViewModel.StepLabel}}" />

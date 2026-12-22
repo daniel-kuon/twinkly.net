@@ -27,6 +27,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 {
     private const string SlowToStop = "The last step is slow to stop. If lights are still on, wait a moment.";
 
+    /// <summary>"Not now": the installation files (full path without extension) that step 1 does not offer to
+    /// continue any more while the app runs. Not saved; shared by every wizard of this run.</summary>
+    private static readonly HashSet<string> NotNowPaths = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly Action<string>? _navigate;
@@ -118,7 +122,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>The ticked devices, in the order of the device list (the chain order of a new installation).</summary>
     public IEnumerable<DeviceItemViewModel> Ticked => Lights.Where(l => l.Use).Select(l => l.Item);
 
-    /// <summary>Installations with devices that are not scanned, need a rescan, or have a stops draft; filled on entering Lights.</summary>
+    /// <summary>Installations with devices that are not scanned, need a rescan, or have a stops draft, without those
+    /// "Not now" was pressed for; filled on entering Lights.</summary>
     public ObservableCollection<InstallationChoice> Unfinished { get; } = [];
     [ObservableProperty] public partial InstallationChoice? UnfinishedChoice { get; set; }
 
@@ -195,13 +200,18 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         ScanLaterCommand.NotifyCanExecuteChanged();
         FixAllCommand.NotifyCanExecuteChanged();
         ContinueCommand.NotifyCanExecuteChanged();
+        NotNowCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnStepChanged(SetupStep value) => Refresh();
     partial void OnConfirmTextChanged(string? value) => Refresh();
     partial void OnIsNewChanged(bool value) => ChoiceChanged();
     partial void OnExistingChoiceChanged(InstallationChoice? value) => ChoiceChanged();
-    partial void OnUnfinishedChoiceChanged(InstallationChoice? value) => ContinueCommand.NotifyCanExecuteChanged();
+    partial void OnUnfinishedChoiceChanged(InstallationChoice? value)
+    {
+        ContinueCommand.NotifyCanExecuteChanged();
+        NotNowCommand.NotifyCanExecuteChanged();
+    }
 
     partial void OnNameChanged(string value)
     {
@@ -495,7 +505,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         try
         {
             foreach (string id in _workspace.InstallationIds())
-                if (Read(id) is { Devices.Count: > 0 } inst
+                if (!NotNowPaths.Contains(PathOf(id)) && Read(id) is { Devices.Count: > 0 } inst
                     && (InstallationsViewModel.StateOf(inst) != ScanState.Scanned || _workspace.LoadStops(id, draft: true) != null))
                     now.Add(new InstallationChoice(id, inst.Name));
         }
@@ -507,10 +517,22 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             foreach (var c in now) Unfinished.Add(c);
             UnfinishedChoice = choice; // the box let go of it when the list was cleared
         }
-        if (UnfinishedChoice is not { } old || !Unfinished.Contains(old)) UnfinishedChoice = Unfinished.FirstOrDefault();
+        if (UnfinishedChoice is { } old && !Unfinished.Contains(old)) UnfinishedChoice = null; // nothing is picked for the user
     }
 
+    private string PathOf(string id) => Path.Combine(_workspace.InstallationsFolder, id);
+
     private bool CanContinue => IsLights && CanUse && UnfinishedChoice != null;
+
+    /// <summary>The picked installation is left as it is and not offered again while the app runs (one that is
+    /// meant to stay unscanned). Nothing is deleted or written.</summary>
+    [RelayCommand(CanExecute = nameof(CanContinue))]
+    private void NotNow()
+    {
+        if (UnfinishedChoice is not { } choice) return;
+        NotNowPaths.Add(PathOf(choice.Id));
+        LoadUnfinished();
+    }
 
     /// <summary>Goes on with an installation that was set up earlier: its devices are the ticked ones, step 2 is
     /// "add to" it, every screen works on it, and the Scan step shows with its own values (no shape is pushed; nothing

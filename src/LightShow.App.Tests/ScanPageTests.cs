@@ -495,4 +495,24 @@ public sealed class ScanPageTests : IDisposable
         await shell.ShutdownAsync();
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void A_view_built_on_a_later_step_does_not_pass_through_the_first()
+    {
+        var page = Page();
+        page.Step = ScanStep.Check; // the page is not entered: nothing to stop, the step changes at once
+        var steps = new List<ScanStep>();
+        page.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanPageViewModel.Step)) steps.Add(page.Step); };
+
+        var window = new Window { Width = 1300, Height = 800, Content = new ScanPageView { DataContext = page } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Empty(steps); // the step bar did not pick its first entry on the way
+        Assert.Equal(ScanStep.Check, page.Step);
+        var bar = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Steps");
+        Assert.Equal(ScanStep.Check, bar.SelectedItem);
+        Assert.Equal(SelectionMode.AlwaysSelected, bar.SelectionMode); // and a step always shows
+    }
+
 }

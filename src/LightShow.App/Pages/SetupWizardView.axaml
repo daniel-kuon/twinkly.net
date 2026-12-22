@@ -51,8 +51,9 @@
         <WrapPanel Name="UnfinishedRow" DockPanel.Dock="Top" IsVisible="{Binding !!Unfinished.Count}">
           <TextBlock Text="Unfinished" VerticalAlignment="Center" Margin="0,0,8,8" />
           <ComboBox ItemsSource="{Binding Unfinished}" SelectedItem="{Binding UnfinishedChoice}" PlaceholderText="Installation" Width="240" Margin="0,0,8,8" />
-          <Button Content="Continue" Command="{Binding ContinueCommand}" Margin="0,0,0,8" />
-          <c:Help Margin="4,0,0,8" Text="Lights set up earlier but **not scanned yet**. Continue goes straight to the scan." />
+          <Button Content="Continue" Command="{Binding ContinueCommand}" Margin="0,0,8,8" />
+          <Button Content="Not now" Command="{Binding NotNowCommand}" Margin="0,0,0,8" />
+          <c:Help Margin="4,0,0,8" Text="Lights set up earlier but **not scanned yet**. Continue goes straight to the scan.&#10;**Not now** hides the picked one until the app is started again. Delete it on Installations to remove it for good." />
         </WrapPanel>
         <WrapPanel DockPanel.Dock="Top">
           <Button Content="Search the network" Command="{Binding Devices.DiscoverCommand}" Margin="0,0,8,8" />

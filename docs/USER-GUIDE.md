@@ -201,7 +201,9 @@ Leaving and coming back:
 - After a restart the wizard starts at step 1. If an installation has devices but no scan, had its devices
   changed, or has captured stops that were not saved, step 1 shows **Unfinished** with a list and **Continue**.
   Continue ticks that installation's devices and goes straight to step 4 with it; nothing is written and its
-  shape is not changed. Cancel then keeps it without asking.
+  shape is not changed. Cancel then keeps it without asking. Nothing is picked beforehand: pick one first.
+  **Not now** hides the picked one until the app is started again (for one that is meant to stay unscanned).
+  Delete it on Installations to remove it for good.
 
 Without a camera (a desktop without a webcam):
 

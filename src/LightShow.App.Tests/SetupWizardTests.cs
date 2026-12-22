@@ -1404,7 +1404,9 @@ public sealed class SetupWizardTests : IDisposable
         w.Entered();
         await Searched(w);
         Assert.Equal(["b", "d", "e"], w.Unfinished.Select(u => u.Id).Order());
-        Assert.Contains(w.UnfinishedChoice, w.Unfinished); // one press on Continue is enough
+        Assert.Null(w.UnfinishedChoice); // nothing is picked for the user
+        Assert.False(w.ContinueCommand.CanExecute(null));
+        Assert.False(w.NotNowCommand.CanExecute(null));
         Assert.Null(_session.HardwareOwner);
 
         // Read again every time the step is entered; a choice that is gone is let go.
@@ -1413,7 +1415,36 @@ public sealed class SetupWizardTests : IDisposable
         _ws.DeleteInstallation("b");
         w.Entered();
         Assert.Equal(["d", "e"], w.Unfinished.Select(u => u.Id).Order());
-        Assert.NotEqual("b", w.UnfinishedChoice?.Id);
+        Assert.Null(w.UnfinishedChoice);
+
+        // Not now: the one that is picked is not offered again while the app runs, also by another wizard. Nothing is
+        // deleted or written.
+        w.UnfinishedChoice = w.Unfinished.Single(u => u.Id == "d");
+        Assert.True(w.NotNowCommand.CanExecute(null));
+        w.NotNowCommand.Execute(null);
+        Assert.Equal(["e"], w.Unfinished.Select(u => u.Id));
+        Assert.Null(w.UnfinishedChoice);
+        await w.LeaveAsync();
+        w.Entered();
+        Assert.Equal(["e"], w.Unfinished.Select(u => u.Id));
+        var again = await Shown();
+        Assert.Equal(["e"], again.Unfinished.Select(u => u.Id));
+        Assert.Contains("d", _ws.InstallationIds());
+        Assert.Equal(ScanState.NeedsRescan, State("d"));
+
+        // Another workspace's installation of the same name is its own.
+        string other = _root + "-b";
+        try
+        {
+            var ws = Workspace.Open(other);
+            ws.SaveInstallation("d", _ws.LoadInstallation("d"));
+            var there = new SetupWizardViewModel(ws, new AppSettings(), new DevicesViewModel(ws, _session, new ListDiscovery([]), _time), w.ScanPage, hasCamera: false);
+            there.Entered();
+            await Searched(there);
+            Assert.Equal(["d"], there.Unfinished.Select(u => u.Id));
+            await there.LeaveAsync();
+        }
+        finally { Directory.Delete(other, true); }
     }
 
     [AvaloniaFact]
@@ -1434,6 +1465,9 @@ public sealed class SetupWizardTests : IDisposable
         w.Entered();
         Dispatcher.UIThread.RunJobs();
         Assert.Equal("b", Assert.Single(w.Unfinished).Id);
+        Assert.False(w.ContinueCommand.CanExecute(null)); // not before one is picked
+        w.UnfinishedChoice = w.Unfinished[0];
+        Assert.Contains(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Not now" && b.Command == w.NotNowCommand);
         Assert.Equal(["aa"], w.Ticked.Select(t => t.Info.Id)); // the one in no installation
         (w.Mode, w.WallWidth) = (ScanMode.Wall2D, 3); // whatever the Installation step shows
         var scan = w.ScanPage.Scan;
