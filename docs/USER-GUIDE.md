@@ -29,7 +29,7 @@ Above every screen:
 
 - **Installation**: the installation every screen works on. Pick it once; Scan, Show, Bake and Backup all use it.
   It is not shown on screens that need none (New lights, Devices, Installations, Settings).
-- **Show file** (on Show and Bake): the show's name, **Save**, **New**, the list of saved shows and **Open**. What
+- Show file (on Show and Bake): the show's name, **Save**, **New**, the list of saved shows and **Open**. What
   Save or Open did, or why it failed, is shown beside them.
 - **Undo** / **Redo** (on Show): see Show, "The show file, autosave and undo".
 - **Lights on** / **Lights off** at the right: on while a show, a preview or a check plays on the real lights.
@@ -161,7 +161,7 @@ did not go on.
    it is. **Next** connects every ticked device and stays if one does not answer or reports 0 LEDs. An orange
    firmware line is a note, not a stop.
 2. **Installation**: **A new installation** (named after the first ticked device; change it) with its shape,
-   **Tree (3D)** and its height or **Wall (2D)** and its width, 0.1 to 50 m. Or **Add to an installation**: the
+   **Tree (3D, walk around it)** and its height or **Wall (2D, one picture)** and its width, 0.1 to 50 m. Or **Add to an installation**: the
    lights go to its end, its shape stays as it is, and one that is scanned must be scanned again (the red line says
    so). **Next** saves the installation and makes it the one every screen works on.
 3. **Speed** (optional): per ticked device its frame timing and **Test…**, the frame-rate test (see Devices) in
@@ -575,7 +575,7 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
 ### The timeline's bar
 
 The timeline picker (**+** adds another timeline), **Length** in seconds (it grows when a clip is put past the
-end), **+ Clip**, **− Clips** (removes the selected clips), **+ Track**, **− Track** (removes the selected track
+end), **+ Clip**, **− Clip** (removes the selected clips), **+ Track**, **− Track** (removes the selected track
 with its clips).
 
 ### Music strip and the Music… flyout
@@ -675,7 +675,7 @@ define. It is listed in the effect list under **My effects**, first of all, and 
 **linked**: change the design and every clip and layer made from it follows. It is saved in the show (and travels
 with it in a package); other shows do not have it.
 
-**Making one** (buttons under the effect list and under the scenes):
+Making one (buttons under the effect list and under the scenes):
 
 - **New effect** starts an empty one.
 - **Save as effect** under the effect list, with one of **My presets** picked, makes one from that preset;
@@ -784,7 +784,7 @@ own values of a group copy) colors what you type and offers the names you can us
   functions green, a designed effect's parameters pink; operators and brackets keep the text color. A name the
   formula cannot use there, and the place the formula breaks at, are **red and underlined**; the line below the box
   says what is wrong. The colors follow the light or dark theme.
-- **List of names**: while you type a name, the names that start with it open under the box, each with what it
+- List of names: while you type a name, the names that start with it open under the box, each with what it
   is: `clamp(x, lo, hi)  x kept between lo and hi`. **↑ ↓** pick, **Enter** or **Tab** (or a tap) puts the name
   in, a function with its opening bracket; **Esc** closes the list. Typing on narrows it.
 - **Ctrl+Space** (or **Alt+↓**) lists every name the box knows, with the one that fits the word at the caret picked. A parameter

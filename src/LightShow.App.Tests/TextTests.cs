@@ -112,7 +112,8 @@ public sealed class TextTests
     {
         string docs = Path.GetFullPath(Path.Combine(App, "..", "..", "docs"));
         string[] old = ["Capture stop", "Remove last stop", "Unsaved stops", "2 Correct", "Step 2: Correct", "Real lights off", "Place copy", "Edit group",
-            "Preview a group", "Preview a device group", "Edit design", "Designing '", "Saved in", "Keep** (", "fw "];
+            "Preview a group", "Preview a device group", "Edit design", "Designing '", "Saved in", "Keep** (", "fw ",
+            "− Clips", "Group the selected clips", "Edit design…", "Interpolated", "prio "];
         foreach (string file in new[] { "USER-GUIDE.md", "QUICKSTART.md" })
         {
             string text = File.ReadAllText(Path.Combine(docs, file));
