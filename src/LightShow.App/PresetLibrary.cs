@@ -59,7 +59,7 @@ public sealed class PresetLibrary
 
     /// <summary>Saves a copy of <paramref name="effect"/>'s settings as <paramref name="name"/>, replacing a preset of
     /// that name (case ignored).</summary>
-    /// <exception cref="ArgumentException">No name, a name too long, or a group copy (it only points at its show's group).</exception>
+    /// <exception cref="ArgumentException">No name, a name too long, or a group copy or designed effect (those only point at something in their show).</exception>
     /// <exception cref="InvalidOperationException"><c>presets.json</c> could not be read when the app started.</exception>
     /// <exception cref="IOException">The file could not be written; nothing changed.</exception>
     public EffectInfo Save(string name, Effect effect)
@@ -68,6 +68,7 @@ public sealed class PresetLibrary
         if (name.Length == 0) throw new ArgumentException("Give the preset a name.");
         if (name.Length > MaxNameLength) throw new ArgumentException($"Keep the name under {MaxNameLength} characters.");
         if (effect is GroupInstanceEffect) throw new ArgumentException("A group copy only points at its show's group, so it cannot be a preset.");
+        if (effect is DesignedEffectInstance) throw new ArgumentException("A designed effect lives in its show, so it cannot be a preset.");
         if (LoadError != null) throw new InvalidOperationException($"presets.json could not be read, so nothing is saved over it: {LoadError}");
 
         var item = Item(name, effect);

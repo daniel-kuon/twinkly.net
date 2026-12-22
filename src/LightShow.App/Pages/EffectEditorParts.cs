@@ -64,6 +64,9 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Called after an effect got or lost parameters (a ball was added or removed).</summary>
     public Action? ParamsChanged { get; set; }
 
+    /// <summary>Opens the designed effect of that <see cref="DesignedEffect.Id"/> in the designer ("Edit design…" on a use).</summary>
+    public Action<string>? EditDesign { get; set; }
+
     /// <summary>The show's palettes, then the built-in ones a show palette does not replace.</summary>
     public IReadOnlyList<PaletteChoice> Palettes =>
         [.. Show.Palettes.Concat(Palette.BuiltIn).DistinctBy(p => p.Name).Select(p => new PaletteChoice(p.Name, p.Stops))];
@@ -139,7 +142,11 @@ public sealed record PaletteChoice(string Name, IReadOnlyList<Rgb> Stops)
             startPoint: new RelativePoint(0, 0.5, RelativeUnit.Relative), endPoint: new RelativePoint(1, 0.5, RelativeUnit.Relative)),
     };
 
-    public override string ToString() => Name;
+    /// <summary>What to show instead of <see cref="Name"/>: "parameter: glow" for the name "param:glow".</summary>
+    public string? Display { get; init; }
+    public string Shown => Display ?? Name;
+
+    public override string ToString() => Shown;
 }
 
 public enum ParamKind { Constant, Keyframes, Music, Formula }
@@ -194,6 +201,7 @@ public sealed partial class ParamViewModel : ObservableObject
         _scope = scope;
         Name = name;
         Label = label ?? name;
+        Help = ParamHelp.For(Label);
         Unit = unit;
         _store = store;
         _toDisplay = toDisplay ?? (v => Math.Round(v, 5));
@@ -239,7 +247,9 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>"m", "%" or empty.</summary>
     public string Unit { get; }
     /// <summary>What the parameter does, for the "?" beside it; null if nothing is known about it.</summary>
-    public string? Help => ParamHelp.For(Label);
+    public string? Help { get; init; }
+    /// <summary>How far an arrow key moves the slider.</summary>
+    public double Step { get; init; } = 0.01;
     /// <summary>Seconds the key strip stands for: how long the effect plays.</summary>
     [ObservableProperty] public partial double Span { get; set; }
     /// <summary>What a formula's result is counted in: "m", "0–1" (percent is saved as a share), or empty for a plain number.
@@ -280,6 +290,8 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>The lowest value allowed (constant, keyframes and both ends of the music range); anything below is
     /// raised to it when it is stored. A formula's result is not checked.</summary>
     public double Floor { get; set; } = double.NegativeInfinity;
+    /// <summary>The highest value allowed, as <see cref="Floor"/> is the lowest.</summary>
+    public double Ceiling { get; init; } = double.PositiveInfinity;
 
     public ObservableCollection<KeyframeViewModel> Keys { get; } = [];
 
@@ -377,6 +389,11 @@ public sealed partial class ParamViewModel : ObservableObject
             if (key.Value < Floor) key.Value = Floor;
         if (MusicMin < Floor) MusicMin = Floor;
         if (MusicMax < Floor) MusicMax = Floor;
+        if (Value > Ceiling) Value = Ceiling;
+        foreach (var key in Keys)
+            if (key.Value > Ceiling) key.Value = Ceiling;
+        if (MusicMin > Ceiling) MusicMin = Ceiling;
+        if (MusicMax > Ceiling) MusicMax = Ceiling;
         var formula = Kind == ParamKind.Formula ? new ExpressionParam(Formula ?? "") : null;
         FormulaError = formula?.ErrorIn(_scope?.Invoke());
         ParamValue param = Kind switch
@@ -416,21 +433,12 @@ public static class ColorText
     private static int Byte(double channel) => (int)Math.Round(Math.Clamp(channel, 0, 1) * 255);
 }
 
-/// <summary>One ball of a <see cref="Balls"/> effect: its color and its parameters.</summary>
-public sealed partial class BallViewModel(int number, Rgb color, Action<Rgb> store) : ObservableObject
+/// <summary>A color to set: three channels of 0..1, also as #RRGGBB. Every change goes to <c>store</c>.</summary>
+public partial class ColorValueViewModel(string label, string? help, Rgb color, Action<Rgb> store) : ObservableObject
 {
-    /// <summary>"Ball 2 x" for a ball's parameter "2.x"; other names as they are.</summary>
-    public static string ParamLabel(string name) =>
-        name.IndexOf('.') is > 0 and var dot && int.TryParse(name.AsSpan(0, dot), out int k) && Balls.ParamNames.Contains(name[(dot + 1)..])
-            ? $"Ball {k} {name[(dot + 1)..]}" : name;
-
-    public static FuncValueConverter<string, string> ParamLabelConverter { get; } = new(name => ParamLabel(name ?? ""));
-
-    /// <summary>Counted from 1, as in the parameter names.</summary>
-    public int Number => number;
-    public string Title => $"Ball {number}";
-    /// <summary>x, y, z, radius, inner, softness, brightness.</summary>
-    public List<ParamViewModel> Params { get; } = [];
+    public string Label => label;
+    /// <summary>What the color is for, for the "?" beside it; null without.</summary>
+    public string? Help => help;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Red { get; set; } = Math.Round(color.R, 3);
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ColorHex))] public partial double Green { get; set; } = Math.Round(color.G, 3);
@@ -454,6 +462,45 @@ public sealed partial class BallViewModel(int number, Rgb color, Action<Rgb> sto
         // A channel typed outside 0..1 is brought back in; that comes back here.
         (Red, Green, Blue) = (NumberText.Clamp(Red, 0, 1), NumberText.Clamp(Green, 0, 1), NumberText.Clamp(Blue, 0, 1));
         store(new Rgb((float)Red, (float)Green, (float)Blue));
+    }
+}
+
+/// <summary>One ball of a <see cref="Balls"/> effect: its color and its parameters.</summary>
+public sealed class BallViewModel(int number, Rgb color, Action<Rgb> store) : ColorValueViewModel($"Ball {number}", null, color, store)
+{
+    /// <summary>"Ball 2 x" for a ball's parameter "2.x"; other names as they are.</summary>
+    public static string ParamLabel(string name) =>
+        name.IndexOf('.') is > 0 and var dot && int.TryParse(name.AsSpan(0, dot), out int k) && Balls.ParamNames.Contains(name[(dot + 1)..])
+            ? $"Ball {k} {name[(dot + 1)..]}" : name;
+
+    public static FuncValueConverter<string, string> ParamLabelConverter { get; } = new(name => ParamLabel(name ?? ""));
+
+    /// <summary>Counted from 1, as in the parameter names.</summary>
+    public int Number => number;
+    public string Title => Label;
+    /// <summary>x, y, z, radius, inner, softness, brightness.</summary>
+    public List<ParamViewModel> Params { get; } = [];
+}
+
+/// <summary>The palette a use of a designed effect picks for one of the design's palette parameters.</summary>
+public sealed class PaletteParamViewModel(string label, string? help, IReadOnlyList<PaletteChoice> choices, string name, Action<string> store) : ObservableObject
+{
+    private string _name = name;
+
+    public string Label => label;
+    public string? Help => help;
+    public IReadOnlyList<PaletteChoice> Choices => choices;
+
+    public PaletteChoice? SelectedPalette
+    {
+        get => choices.FirstOrDefault(p => p.Name == _name);
+        set
+        {
+            if (value == null || value.Name == _name) return; // null: the list is being rebuilt
+            _name = value.Name;
+            store(_name);
+            OnPropertyChanged();
+        }
     }
 }
 
@@ -683,12 +730,18 @@ public sealed partial class LayerViewModel : ObservableObject
         Layer = layer;
         _ctx = ctx;
         var effect = layer.Content;
-        Title = Names.GetValueOrDefault(effect.GetType(), effect is GroupInstanceEffect ? "Group copy" : effect.GetType().Name);
+        Title = effect is DesignedEffectInstance use
+            ? Design(use)?.Name ?? "Missing effect"
+            : Names.GetValueOrDefault(effect.GetType(), effect is GroupInstanceEffect ? "Group copy" : effect.GetType().Name);
         (Priority, Blend, Opacity, Enabled, WhiteLight) = (layer.Priority, layer.Blend, Math.Round(layer.Opacity, 3), layer.Enabled, layer.WhiteLight);
         if (effect is ColorEffect color) (Red, Green, Blue) = (Math.Round(color.Color.R, 3), Math.Round(color.Color.G, 3), Math.Round(color.Color.B, 3));
         if (effect is PaletteEffect palette)
         {
-            Palettes = [.. ctx.Palettes.Append(new PaletteChoice(palette.PaletteName, [])).DistinctBy(p => p.Name)];
+            var known = ctx.Palettes;
+            // In the designer: the design's palette parameters first, each with the colors of its default.
+            var ofDesign = (ctx.Design?.Params ?? []).Where(p => p is { Name: not null, Type: DesignParamType.Palette }).Take(DesignedEffect.MaxParams)
+                .Select(p => new PaletteChoice(PaletteEffect.ParamPrefix + p.Name, known.FirstOrDefault(k => k.Name == p.Palette)?.Stops ?? []) { Display = "parameter: " + p.Name });
+            Palettes = [.. ofDesign.Concat(known).Append(new PaletteChoice(palette.PaletteName, [])).DistinctBy(p => p.Name)];
             PaletteName = palette.PaletteName;
         }
         if (effect is SphereEffect sphere) (Shell, StoredUnit) = (sphere.Shell, sphere.Unit);
@@ -709,6 +762,23 @@ public sealed partial class LayerViewModel : ObservableObject
 
     public Layer Layer { get; }
     public string Title { get; }
+
+    /// <summary>A use of a designed effect: the panel shows the design's parameters and nothing of what is inside it.</summary>
+    public bool IsDesign => Layer.Content is DesignedEffectInstance;
+    /// <summary>The use points at a design the show does not have: it draws nothing.</summary>
+    public bool IsMissingDesign => Layer.Content is DesignedEffectInstance use && Design(use) == null;
+    /// <summary>The values of a use for the design's color parameters. Its numbers are in <see cref="Params"/>.</summary>
+    public ObservableCollection<ColorValueViewModel> DesignColors { get; } = [];
+    /// <summary>The palettes a use picked for the design's palette parameters.</summary>
+    public ObservableCollection<PaletteParamViewModel> DesignPalettes { get; } = [];
+
+    private DesignedEffect? Design(DesignedEffectInstance use) => _ctx.Show.Designs?.Find(d => d?.Id == use.DefinitionId);
+
+    /// <summary>Opens the design of this use in the designer.</summary>
+    [RelayCommand(CanExecute = nameof(CanEditDesign))]
+    private void EditDesign() => _ctx.EditDesign?.Invoke(((DesignedEffectInstance)Layer.Content).DefinitionId);
+
+    private bool CanEditDesign() => IsDesign && !IsMissingDesign;
     public IReadOnlyList<BlendMode> Blends => Enum.GetValues<BlendMode>();
     public IReadOnlyList<CoordinateUnit> Units => Enum.GetValues<CoordinateUnit>();
     public IReadOnlyList<ExpressionMode> Modes => Enum.GetValues<ExpressionMode>();
@@ -948,6 +1018,11 @@ public sealed partial class LayerViewModel : ObservableObject
         var effect = Layer.Content;
         Params.Clear();
         Balls.Clear();
+        if (effect is DesignedEffectInstance use)
+        {
+            BuildDesignParams(use);
+            return;
+        }
         var centers = new HashSet<string>(); // the parameters that are a coordinate of the center
         if (effect is Balls balls)
             for (int k = 1; k <= balls.Colors.Count; k++)
@@ -992,5 +1067,44 @@ public sealed partial class LayerViewModel : ObservableObject
                 FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",
             };
         }
+    }
+
+    /// <summary>The parameters the design defines, with the values of this use (the design's defaults where it has none).
+    /// A value is stored with the use the first time it is set.</summary>
+    private void BuildDesignParams(DesignedEffectInstance use)
+    {
+        DesignColors.Clear();
+        DesignPalettes.Clear();
+        var palettes = _ctx.Palettes;
+        foreach (var p in (Design(use)?.Params ?? []).Where(p => p?.Name != null).Take(DesignedEffect.MaxParams))
+        {
+            string name = p.Name;
+            string? help = string.IsNullOrWhiteSpace(p.Description) ? null : p.Description;
+            switch (p.Type)
+            {
+                case DesignParamType.Number:
+                    bool ranged = p.Min < p.Max; // only then the use's value is kept inside (as it is rendered)
+                    Params.Add(new ParamViewModel(name, use.Params.GetValueOrDefault(name) ?? new ConstantParam(p.Default),
+                        v => _ctx.Edit(() => use.Params[name] = v, (use, name)), range: ranged ? (p.Min, p.Max) : null, unit: p.Unit ?? "", label: p.Shown,
+                        fallback: () => p.Default)
+                    {
+                        Span = _ctx.ClipSeconds, Help = help, Step = p.Step > 0 ? p.Step : 0.01,
+                        Floor = ranged ? p.Min : double.NegativeInfinity, Ceiling = ranged ? p.Max : double.PositiveInfinity,
+                    });
+                    break;
+                case DesignParamType.Color:
+                    DesignColors.Add(new ColorValueViewModel(p.Shown, help, use.Colors.TryGetValue(name, out var own) ? own : p.Color,
+                        color => _ctx.Edit(() => use.Colors[name] = color, (use, name))));
+                    break;
+                default:
+                    string chosen = use.Palettes.GetValueOrDefault(name) ?? p.Palette ?? "";
+                    DesignPalettes.Add(new PaletteParamViewModel(p.Shown, help, [.. palettes.Append(new PaletteChoice(chosen, [])).DistinctBy(c => c.Name)], chosen,
+                        palette => _ctx.Edit(() => use.Palettes[name] = palette, (use, name))));
+                    break;
+            }
+        }
+        PositionParams = [];
+        ShapeParams = [];
+        OnPropertyChanged(nameof(HasEffectSection));
     }
 }

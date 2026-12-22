@@ -61,7 +61,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             Operation(_ctx!.Editing, () => Edit(change));
             UpdateHandles();
-        }) { MasksChanged = Validate, ClipSeconds = PreviewSeconds };
+        }) { MasksChanged = Validate, ClipSeconds = PreviewSeconds, EditDesign = id => DesignRequested?.Invoke(id) };
         _document.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(CanUndo) or nameof(CanRedo)) OnPropertyChanged(e.PropertyName);
@@ -111,6 +111,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
 
     /// <summary>What does not fit the installation, e.g. devices the show uses that it does not have; null if all fits.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
+    /// <summary>"Edit design…" on a layer: the designed effect of that id is to be opened in the designer.</summary>
+    public event Action<string>? DesignRequested;
 
     public ObservableCollection<SceneViewModel> Scenes { get; } = [];
     [ObservableProperty] public partial SceneViewModel? SelectedScene { get; set; }
@@ -452,8 +454,10 @@ public sealed partial class EffectTestViewModel : PageViewModel
                 problems.Add($"'{inst.Name}' has no device group {string.Join(", ", groups.Select(n => $"'{n}'"))}: layers limited to it light nothing here.");
         }
 
-        var copies = _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Content).Concat(tracks.SelectMany(t => t.Clips).Select(c => c.Content)).OfType<GroupInstanceEffect>();
-        foreach (var copy in copies)
+        var contents = _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Content).Concat(tracks.SelectMany(t => t.Clips).Select(c => c.Content)).ToList();
+        if (contents.OfType<DesignedEffectInstance>().Any(use => FindDesign(use.DefinitionId) == null))
+            problems.Add(DesignedEffectInstance.MissingDesign);
+        foreach (var copy in contents.OfType<GroupInstanceEffect>())
             if (_show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition)
                 problems.Add("A group copy refers to a group that is not in the show; it draws nothing.");
             else if (copy.Overrides.Keys.Where(name => definition.Exposed.TrueForAll(e => e.Name != name)).ToList() is { Count: > 0 } unknown)

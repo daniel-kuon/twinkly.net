@@ -70,12 +70,74 @@
               <DataTemplate x:DataType="p:PaletteChoice">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Border Width="72" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
-                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
                 </StackPanel>
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
         </DockPanel>
+      </StackPanel>
+    </Expander>
+
+    <!-- A use of a designed effect: the parameters its design defines, and nothing of what is inside it. -->
+    <Expander Name="DesignSection" c:SectionMemory.Key="Parameters" IsVisible="{Binding IsDesign}">
+      <Expander.Header>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Classes="section" Text="Parameters" />
+          <c:Help Text="What this effect lets you set. The values belong to this use; **Edit design…** changes the effect itself, for every use." />
+        </StackPanel>
+      </Expander.Header>
+      <StackPanel Spacing="4">
+        <TextBlock Classes="hint" Text="This effect is not in the show, so it draws nothing. Remove it, or undo what removed the effect."
+                   IsVisible="{Binding IsMissingDesign}" />
+        <ItemsControl ItemsSource="{Binding Params}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:ParamViewModel">
+              <p:ParamEditorView />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding DesignColors}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:ColorValueViewModel">
+              <DockPanel Margin="0,6,0,0">
+                <TextBox Name="DesignColorBox" DockPanel.Dock="Right" Classes="mono" Width="100" Margin="6,0,0,0" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+                <Border DockPanel.Dock="Right" Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                        Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" ToolTip.Tip="The color as it is now." />
+                <DockPanel HorizontalAlignment="Left">
+                  <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
+                          IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding DesignPalettes}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:PaletteParamViewModel">
+              <DockPanel Margin="0,6,0,0">
+                <ComboBox DockPanel.Dock="Right" Width="200" Margin="6,0,0,0" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedPalette}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="p:PaletteChoice">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Width="56" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Shown}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <DockPanel HorizontalAlignment="Left">
+                  <c:Help DockPanel.Dock="Right" Text="{Binding Help, Mode=OneTime}"
+                          IsVisible="{Binding Help, Mode=OneTime, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <TextBlock Text="{Binding Label, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Content="Edit design…" Command="{Binding EditDesignCommand}" Margin="0,6,0,0"
+                ToolTip.Tip="Open this effect in the designer. What you change there shows in every use." />
       </StackPanel>
     </Expander>
 

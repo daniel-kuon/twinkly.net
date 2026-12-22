@@ -27,7 +27,7 @@
       </DockPanel>
     </DockPanel>
 
-    <Slider IsVisible="{Binding IsConstant}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" />
+    <Slider IsVisible="{Binding IsConstant}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" SmallChange="{Binding Step, Mode=OneTime}" />
 
     <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">
       <c:KeyStrip Height="16" Margin="0,2" Keys="{Binding Keys}" Span="{Binding Span}" SelectedKey="{Binding SelectedKey}"

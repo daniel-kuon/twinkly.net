@@ -156,4 +156,15 @@ public sealed class PresetTests : IDisposable
         Assert.False(effects.Items[0].IsPreset);
         Assert.False(timeline.DeletePresetCommand.CanExecute(null));
     }
+
+    [Fact]
+    public void A_designed_effect_cannot_be_saved_as_a_preset()
+    {
+        _ws.Presets.Save("one", new Solid());
+        string before = File.ReadAllText(_ws.PresetsPath);
+        var e = Assert.Throws<ArgumentException>(() => _ws.Presets.Save("mine", new DesignedEffectInstance { DefinitionId = "abc" }));
+        Assert.Equal("A designed effect lives in its show, so it cannot be a preset.", e.Message);
+        Assert.Equal(before, File.ReadAllText(_ws.PresetsPath));
+        Assert.Equal(["one"], _ws.Presets.All.Select(i => i.DisplayName));
+    }
 }

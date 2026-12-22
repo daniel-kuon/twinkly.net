@@ -491,6 +491,201 @@ public sealed class DesignerTests : IDisposable
         window.Close();
     }
 
+    // ----- using a designed effect -----
+
+    /// <summary>A design "Glow" in the open show: a number "speed", a color "tint" and a palette "glow".</summary>
+    private DesignedEffect GlowDesign()
+    {
+        var design = new DesignedEffect
+        {
+            Name = "Glow",
+            Layers = [new Layer { Content = new HeightGradient() }],
+            Params =
+            [
+                new DesignParam { Name = "speed", Label = "Speed", Description = "How fast", Min = 0, Max = 4, Unit = "×", Step = 0.5f },
+                new DesignParam { Name = "tint", Type = DesignParamType.Color, Color = new Rgb(1, 0, 0) },
+                new DesignParam { Name = "glow", Type = DesignParamType.Palette, Palette = "Ice", Description = "Its colors" },
+            ],
+        };
+        _doc.Show.Designs.Add(design);
+        return design;
+    }
+
+    private EditorContext Context() => new(_settings, a => a()) { Show = _doc.Show };
+
+    [Fact]
+    public void A_use_shows_only_the_defined_parameters()
+    {
+        var design = GlowDesign();
+        var layer = new LayerViewModel(new Layer { Content = new DesignedEffectInstance { DefinitionId = design.Id } }, Context());
+        Assert.True(layer.IsDesign);
+        Assert.False(layer.IsMissingDesign);
+        Assert.Equal("Glow", layer.Title);
+        var speed = Assert.Single(layer.Params);
+        Assert.Equal(("Speed", 0.0, 4.0, "×", "How fast", 0.5), (speed.Label, speed.Min, speed.Max, speed.Unit, speed.Help, speed.Step));
+        Assert.Equal(0, speed.Value);
+        var tint = Assert.Single(layer.DesignColors);
+        Assert.Equal(("tint", "#FF0000", null), (tint.Label, tint.ColorHex, tint.Help));
+        var glow = Assert.Single(layer.DesignPalettes);
+        Assert.Equal(("glow", "Ice", "Its colors"), (glow.Label, glow.SelectedPalette?.Name, glow.Help));
+        Assert.False(layer.HasEffectSection || layer.HasColorSection || layer.HasPosition || layer.IsExpression);
+
+        // An ordinary layer has none of it.
+        var plain = new LayerViewModel(new Layer { Content = new Chase() }, Context());
+        Assert.False(plain.IsDesign);
+        Assert.Empty(plain.DesignColors);
+        Assert.Equal(ParamHelp.For("speed"), plain.Params.First(p => p.Name == "speed").Help);
+    }
+
+    [Fact]
+    public void A_value_set_on_a_use_stays_with_that_use()
+    {
+        var design = GlowDesign();
+        var (instance, other) = (new DesignedEffectInstance { DefinitionId = design.Id }, new DesignedEffectInstance { DefinitionId = design.Id });
+        var layer = new LayerViewModel(new Layer { Content = instance }, Context());
+        layer.Params[0].Value = 2;
+        Assert.Equal(new ConstantParam(2), instance.Params["speed"]);
+        Assert.False(other.Params.ContainsKey("speed"));
+        Assert.Equal(0f, design.Params[0].Default);
+
+        layer.Params[0].Value = 9; // above the range: the use renders 4, so the box says 4
+        Assert.Equal((4d, new ConstantParam(4)), (layer.Params[0].Value, instance.Params["speed"]));
+        layer.Params[0].Kind = ParamKind.Formula; // the mode switch works as for any number
+        layer.Params[0].Formula = "1 + bass";
+        Assert.Equal(new ExpressionParam("1 + bass"), instance.Params["speed"]);
+        Assert.Null(layer.Params[0].FormulaError);
+
+        layer.DesignColors[0].ColorHex = "#0000FF";
+        Assert.Equal(new Rgb(0, 0, 1), instance.Colors["tint"]);
+        layer.DesignPalettes[0].SelectedPalette = layer.DesignPalettes[0].Choices.First(c => c.Name == "Fire");
+        Assert.Equal("Fire", instance.Palettes["glow"]);
+        Assert.Empty(other.Colors);
+        Assert.Empty(other.Palettes);
+        Assert.Equal((new Rgb(1, 0, 0), "Ice"), (design.Params[1].Color, design.Params[2].Palette));
+
+        // The editor of the use shows what was set when it is built again.
+        var again = new LayerViewModel(new Layer { Content = instance }, Context());
+        Assert.Equal((ParamKind.Formula, "#0000FF", "Fire"), (again.Params[0].Kind, again.DesignColors[0].ColorHex, again.DesignPalettes[0].SelectedPalette?.Name));
+    }
+
+    [AvaloniaFact]
+    public async Task Edit_design_from_a_clip_opens_the_designer()
+    {
+        var design = GlowDesign();
+        _show.Entered();
+        _show.Timeline.SelectedEffect = design.ToInfo();
+        _show.Timeline.AddClipCommand.Execute(null);
+        Assert.Equal("Glow", _show.Timeline.SelectedClip!.Title);
+        Assert.True(_show.Timeline.Editor!.IsDesign);
+        _show.Timeline.Editor.EditDesignCommand.Execute(null);
+        Assert.Equal(ShowMode.Design, _show.Mode);
+        Assert.Same(design, _show.Effects.EditedDesign);
+        Assert.False(_engine.IsRunning);
+
+        // What the designer changed shows on the clip when it is done.
+        _show.Effects.Designer!.Name = "Shine";
+        _show.Effects.Designer.Params[0].Label = "Tempo";
+        await _show.CloseDesignCommand.ExecuteAsync(null);
+        Assert.Equal("Shine", _show.Timeline.SelectedClip!.Title);
+        Assert.Equal(("Shine", "Tempo"), (_show.Timeline.Editor!.Title, _show.Timeline.Editor.Params[0].Label));
+
+        // And from a layer of a scene.
+        _show.EditedScene = _show.Effects.Scenes[0];
+        _show.Effects.SelectedEffect = design.ToInfo();
+        _show.Effects.AddLayerCommand.Execute(null);
+        Assert.True(_show.Effects.SelectedLayer!.IsDesign);
+        _show.Effects.SelectedLayer.EditDesignCommand.Execute(null);
+        Assert.Equal(ShowMode.Design, _show.Mode);
+        Assert.Same(design, _show.Effects.EditedDesign);
+    }
+
+    [AvaloniaFact]
+    public async Task Palette_fields_inside_a_design_offer_its_palette_parameters()
+    {
+        var design = GlowDesign();
+        await _show.EditDesignCommand.ExecuteAsync(design);
+        var layer = _show.Effects.Layers[0];
+        var choice = Assert.Single(layer.Palettes!, p => p.Name.StartsWith("param:"));
+        Assert.Equal(("param:glow", "parameter: glow", "parameter: glow"), (choice.Name, choice.ToString(), choice.Shown));
+        Assert.Equal(Palette.BuiltIn.First(p => p.Name == "Ice").Stops, choice.Stops); // the colors of its default
+        layer.SelectedPalette = choice;
+        Assert.Equal("param:glow", layer.PaletteName);
+        Assert.Equal("param:glow", ((HeightGradient)design.Layers[0].Content).PaletteName);
+
+        // Outside a design no such entry.
+        await _show.CloseDesignCommand.ExecuteAsync(null);
+        var outside = new LayerViewModel(new Layer { Content = new HeightGradient() }, Context());
+        Assert.DoesNotContain(outside.Palettes!, p => p.Name.StartsWith("param:"));
+        Assert.All(outside.Palettes!, p => Assert.Equal(p.Name, p.ToString()));
+    }
+
+    [AvaloniaFact]
+    public void A_missing_design_is_reported()
+    {
+        _doc.Show.Timelines.Insert(0, new Timeline
+        {
+            Name = "Song", Length = 10,
+            Tracks = [new Track { Name = "Track 1", Clips = [new Clip { Duration = 2, Content = new DesignedEffectInstance { DefinitionId = "gone" } }] }],
+        });
+        _show.Entered();
+        Assert.Contains(DesignedEffectInstance.MissingDesign, _show.Notice);
+        Assert.Single(_show.Notice!.Split('\n'), l => l == DesignedEffectInstance.MissingDesign); // both parts say it; once is enough
+        var clip = Assert.Single(_show.Timeline.Clips);
+        Assert.Equal("(missing effect)", clip.Title);
+
+        _show.Timeline.Select(clip);
+        var editor = _show.Timeline.Editor!;
+        Assert.True(editor.IsDesign && editor.IsMissingDesign);
+        Assert.Equal("Missing effect", editor.Title);
+        Assert.Empty(editor.Params);
+        Assert.False(editor.EditDesignCommand.CanExecute(null));
+
+        _show.Timeline.RemoveClipsCommand.Execute(null);
+        Assert.Null(_show.Timeline.Notice);
+    }
+
+    [AvaloniaFact]
+    public void Adding_a_designed_effect_from_the_library_places_a_linked_clip()
+    {
+        var design = GlowDesign();
+        _show.Entered();
+        _show.Timeline.SelectedEffect = design.ToInfo();
+        _show.Timeline.AddClipCommand.Execute(null);
+        var use = Assert.IsType<DesignedEffectInstance>(Assert.Single(_show.Timeline.Clips).Clip.Content);
+        Assert.Equal(design.Id, use.DefinitionId);
+        Assert.Empty(use.Params); // no values of its own: the design's defaults
+        Assert.Null(_show.Notice);
+    }
+
+    [AvaloniaFact]
+    public void The_property_panel_of_a_use_lists_its_parameters()
+    {
+        var design = GlowDesign();
+        var layer = new LayerViewModel(new Layer { Content = new DesignedEffectInstance { DefinitionId = design.Id } }, Context());
+        var window = new Window { Width = 420, Height = 700, Content = new LayerEditorView { DataContext = layer } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var section = window.GetVisualDescendants().OfType<Expander>().Single(e => e.Name == "DesignSection");
+            Assert.True(section.IsVisible);
+            Assert.Contains(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Edit design…" && b.IsEffectivelyVisible);
+            var slider = section.GetVisualDescendants().OfType<Slider>().First();
+            Assert.Equal((0d, 4d, 0.5), (slider.Minimum, slider.Maximum, slider.SmallChange));
+            var box = section.GetVisualDescendants().OfType<TextBox>().First(b => b.Classes.Contains("num"));
+            box.Focus();
+            box.Text = "1,5";
+            Assert.Empty(((DesignedEffectInstance)layer.Layer.Content).Params); // taken when the focus leaves
+            section.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "DesignColorBox").Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(new ConstantParam(1.5f), layer.Layer.Content.Params["speed"]);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
+        window.Close();
+    }
+
     private static string Here([System.Runtime.CompilerServices.CallerFilePath] string here = "") => here;
 
     /// <summary>Not a test: draws the effect designer and saves it as a PNG, to look at the layout.
@@ -551,6 +746,43 @@ public sealed class DesignerTests : IDisposable
         }
         Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
         await _show.LeaveAsync();
+        window.Close();
+    }
+
+    /// <summary>Not a test: draws the Show screen with a clip of a designed effect selected, to look at its property panel.
+    /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_a_use</c>.</summary>
+    [AvaloniaFact]
+    public void Screenshot_of_a_use_of_a_designed_effect()
+    {
+        if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
+        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-designed-effects", "use-panel.png"));
+
+        var design = GlowDesign();
+        design.Name = "Glowing spiral";
+        design.Params.Add(new DesignParam { Name = "width", Label = "Width", Description = "How wide the arm is", Default = 0.3f, Unit = "m" });
+        PageViewModel[] pages = [new("Devices", "Setup"), new("Installations", "Setup"), new("Scan"), _show, new("Bake", "Output"), new("Backup", "Output"), new("Settings")];
+        var shell = new ShellViewModel(pages, new StartupInfo(), _engine, _doc, settings: _settings);
+        var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+
+        _show.Timeline.SelectedEffect = design.ToInfo();
+        _show.Timeline.AddClipCommand.Execute(null);
+        _show.Timeline.Editor!.Params[0].Value = 1.5;
+        _show.Timeline.Editor.Params[1].Kind = ParamKind.Music;
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+
+        using (var frame = window.CaptureRenderedFrame())
+        {
+            Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+            frame.Save(png);
+#pragma warning restore CS0618
+        }
+        Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
         window.Close();
     }
 }

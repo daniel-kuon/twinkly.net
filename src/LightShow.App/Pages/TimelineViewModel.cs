@@ -242,7 +242,7 @@ public sealed partial class TimelineViewModel : PageViewModel
                 if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask, t.WhiteLight) = (p.Blend, p.Opacity, p.Priority, p.Mask, p.WhiteLight);
             }));
             Changed?.Invoke();
-        }) { ParamsChanged = ListExposable };
+        }) { ParamsChanged = ListExposable, EditDesign = id => DesignRequested?.Invoke(id) };
         Changed += UpdateHandles;
         _document.PropertyChanged += (_, e) =>
         {
@@ -272,6 +272,8 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     /// <summary>Something that is drawn changed (clips, tracks, selection): the lanes paint again.</summary>
     public event Action? Changed;
+    /// <summary>"Edit design…" on a clip: the designed effect of that id is to be opened in the designer.</summary>
+    public event Action<string>? DesignRequested;
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
@@ -551,6 +553,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             ShowName = _document.Name;
             RebuildScenes();
             Library.Reload(); // the scene part may have made, renamed or removed a designed effect
+            Rebuild();        // and the designer its parameters: clip titles and the selected clip's panel follow
             Validate();
         }
     }
@@ -776,6 +779,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     private static string TitleOf(Effect effect, Show show) => effect is GroupInstanceEffect copy
         ? "Group: " + (show.Groups.Find(g => g.Id == copy.DefinitionId)?.Name ?? "(missing)")
+        : effect is DesignedEffectInstance use ? show.Designs?.Find(d => d?.Id == use.DefinitionId)?.Name ?? "(missing effect)"
         : EffectNames.GetValueOrDefault(effect.GetType(), effect.GetType().Name);
 
     /// <summary>Reads tracks and clips again from <see cref="Current"/>; what was selected stays selected.</summary>
@@ -1078,15 +1082,19 @@ public sealed partial class TimelineViewModel : PageViewModel
         SelectedGroup = Groups.FirstOrDefault(g => g.Definition == select) ?? Groups.FirstOrDefault();
     }
 
-    private IEnumerable<GroupInstanceEffect> Copies() =>
+    /// <summary>Every effect placed in the show: on scenes, timelines and in groups.</summary>
+    private IEnumerable<Effect> Contents() =>
         _show.Scenes.SelectMany(s => s.Layers).Select(l => l.Content)
-            .Concat(_show.Timelines.Concat(_show.Groups.Select(g => g.Content)).SelectMany(t => t.Tracks).SelectMany(t => t.Clips).Select(c => c.Content))
-            .OfType<GroupInstanceEffect>();
+            .Concat(_show.Timelines.Concat(_show.Groups.Select(g => g.Content)).SelectMany(t => t.Tracks).SelectMany(t => t.Clips).Select(c => c.Content));
 
-    /// <summary>What group copies refer to that is not there.</summary>
+    private IEnumerable<GroupInstanceEffect> Copies() => Contents().OfType<GroupInstanceEffect>();
+
+    /// <summary>What group copies and uses of designed effects refer to that is not there.</summary>
     private void Validate()
     {
         var problems = new List<string>();
+        if (Contents().OfType<DesignedEffectInstance>().Any(use => _show.Designs?.Exists(d => d?.Id == use.DefinitionId) != true))
+            problems.Add(DesignedEffectInstance.MissingDesign);
         foreach (var copy in Copies())
             if (_show.Groups.Find(g => g.Id == copy.DefinitionId) is not { } definition)
                 problems.Add("A group copy refers to a group that is not in the show; it draws nothing.");
@@ -1263,9 +1271,14 @@ public sealed partial class TimelineViewModel : PageViewModel
         var clip = SelectedClip?.Clip;
         string? selected = SelectedExposable;
         ExposableParams = EditingGroup != null && clip != null
-            ? [.. clip.Content.Params.Keys.OrderBy(k => k.IndexOf('.') is > 0 and var dot && int.TryParse(k.AsSpan(0, dot), out int ball) ? ball : 0).ThenBy(k => k)]
+            ? [.. Names(clip.Content).OrderBy(k => k.IndexOf('.') is > 0 and var dot && int.TryParse(k.AsSpan(0, dot), out int ball) ? ball : 0).ThenBy(k => k)]
             : [];
         SelectedExposable = selected != null && ExposableParams.Contains(selected) ? selected : ExposableParams.FirstOrDefault();
+
+        // A use of a designed effect: the design's numbers, also those the use has no value of its own for yet.
+        IEnumerable<string> Names(Effect effect) => effect is DesignedEffectInstance use
+            ? (_show.Designs?.Find(d => d?.Id == use.DefinitionId)?.Params ?? []).Where(p => p is { Name: not null, Type: DesignParamType.Number }).Select(p => p.Name).Distinct()
+            : effect.Params.Keys;
     }
 
     // ----- undo -----

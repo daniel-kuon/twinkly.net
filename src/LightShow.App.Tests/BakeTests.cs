@@ -532,6 +532,37 @@ public sealed class BakeTests : IDisposable
         Assert.Empty(third.LoadRegistry().Devices);
     }
 
+    [Fact]
+    public void A_package_carries_the_designed_effects_of_its_shows()
+    {
+        var design = new DesignedEffect
+        {
+            Name = "Glow", Description = "Mine",
+            Layers = [new Layer { Content = new HeightGradient { PaletteName = "param:glow" } }],
+            Params = [new DesignParam { Name = "speed", Label = "Speed", Max = 4, Unit = "×" }, new DesignParam { Name = "glow", Type = DesignParamType.Palette, Palette = "Ice" }],
+        };
+        var use = new DesignedEffectInstance { DefinitionId = design.Id, Palettes = { ["glow"] = "Fire" } };
+        use.Params["speed"] = new ConstantParam(2);
+        _ws.SaveShow("Xmas", new Show
+        {
+            Designs = [design],
+            Timelines = [new Timeline { Name = "Song", Length = 10, Tracks = [new Track { Name = "Track 1", Clips = [new Clip { Duration = 2, Content = use }] }] }],
+        });
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+
+        Assert.Equal(["Show 'Xmas'."], ProjectPackage.Import(other, Export()));
+
+        var show = other.LoadShow("Xmas");
+        var there = Assert.Single(show.Designs);
+        Assert.Equal((design.Id, "Glow", "Mine"), (there.Id, there.Name, there.Description));
+        Assert.Equal([("speed", "Speed", DesignParamType.Number, 4f, "×"), ("glow", "", DesignParamType.Palette, 1f, "")],
+            there.Params.Select(p => (p.Name, p.Label, p.Type, p.Max, p.Unit)));
+        Assert.Equal("Ice", there.Params[1].Palette);
+        Assert.Equal("param:glow", Assert.IsType<HeightGradient>(Assert.Single(there.Layers).Content).PaletteName);
+        var clip = Assert.IsType<DesignedEffectInstance>(show.Timelines[0].Tracks[0].Clips[0].Content);
+        Assert.Equal((design.Id, new ConstantParam(2), "Fire"), (clip.DefinitionId, clip.Params["speed"], clip.Palettes["glow"]));
+    }
+
     [Theory]
     [InlineData(@"\\192.0.2.1\share\song.mp3", true)]
     [InlineData("//192.0.2.1/share/song.mp3", true)]

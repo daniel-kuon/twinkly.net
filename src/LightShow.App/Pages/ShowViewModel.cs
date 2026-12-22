@@ -33,6 +33,12 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         JoinNotices();
         effects.PropertyChanged += (_, e) => PartChanged(effects, e.PropertyName);
         timeline.PropertyChanged += (_, e) => PartChanged(timeline, e.PropertyName);
+        effects.DesignRequested += OpenDesign;
+        timeline.DesignRequested += OpenDesign;
+        void OpenDesign(string id)
+        {
+            if (Effects.FindDesign(id) is { } design) EditDesignCommand.Execute(design);
+        }
     }
 
     public EffectTestViewModel Effects { get; }
