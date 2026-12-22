@@ -85,7 +85,9 @@ public class EffectDemoView : Control
         {
             _scene = DemoScene(info);
             // Live: a demo that was out of view carries on at the new time instead of replaying what it missed.
-            _renderer = new ShowRenderer(Show ?? new Show(), Geometry) { LiveMode = true, MusicAt = MusicAt };
+            // A designed effect's demo looks for edits of its design about four times a second, not in every frame:
+            // that check writes the design's layers out, on the UI thread, for every demo in view.
+            _renderer = new ShowRenderer(Show ?? new Show(), Geometry) { LiveMode = true, MusicAt = MusicAt, DesignCheckEvery = 4 };
         }
         _renderer!.RenderScene(_scene, t, MusicAt(t), _frame);
         return _frame;

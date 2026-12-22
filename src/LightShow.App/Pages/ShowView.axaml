@@ -238,7 +238,7 @@
                   <Button Content="Remove" Command="{Binding RemoveLayerCommand}" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Button Content="Preview" Command="{Binding PreviewCommand}" ToolTip.Tip="Show the selected layer (or group) alone" />
+                  <Button Content="Preview" Command="{Binding PreviewCommand}" ToolTip.Tip="{Binding PreviewTip}" />
                   <Button Content="Stop preview" Command="{Binding StopPreviewCommand}" />
                   <CheckBox Content="Loop" IsChecked="{Binding Loop}" Margin="6,0,0,0" />
                   <TextBox Text="{Binding PreviewSeconds, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="56" />

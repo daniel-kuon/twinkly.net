@@ -32,6 +32,15 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
     public Show Show => show;
 
+    /// <summary>Uses of designed effects look for edits of their design's layers only in every so-many-th output frame (1:
+    /// in each). For small pictures that render often and need not follow an edit at once.</summary>
+    public int DesignCheckEvery
+    {
+        get => (_root ?? this)._designCheckEvery;
+        init => _designCheckEvery = value;
+    }
+    private readonly int _designCheckEvery = 1;
+
     /// <summary>What went wrong in the frame rendered last, in plain words; empty if nothing did. E.g. a group that
     /// contains itself, or more group copies than <see cref="MaxGroupsPerFrame"/>: those draw nothing.</summary>
     public IReadOnlyList<string> Warnings => (_root ?? this)._warnings;

@@ -12,6 +12,7 @@
       <TextBox Name="DesignName" DockPanel.Dock="Left" Width="200" Text="{Binding Name}" PlaceholderText="Effect name" Margin="0,0,6,0" />
       <TextBox Text="{Binding Description}" PlaceholderText="Description (shown in the effect list)" />
     </DockPanel>
+    <TextBlock Classes="error" Text="{Binding NameError}" IsVisible="{Binding NameError, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <StackPanel Orientation="Horizontal">
       <TextBlock Classes="h" Text="Parameters" Margin="0" />
       <c:Help Text="What a use of the effect can set. The layers read a parameter in their **formulas** by its name; a palette parameter is picked in a layer's **palette** field. At most 64." />

@@ -193,13 +193,16 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal(ShowMode.Design, _show.Mode);
         Assert.Same(_doc.Show.Designs[0], _show.Effects.EditedDesign);
 
-        // From a scene, where the design is the picked effect: the designer's list has no designs, so a built-in one is picked.
+        // From a scene, where the design is the picked effect: the designer's list has no designs, so the effect
+        // picked before it is the picked one again.
         _show.EditedScene = _show.Effects.Scenes[0];
+        _show.Library.Selected = _show.Library.Items.First(i => i.Info.TypeName == "fire");
         _show.Library.Selected = _show.Library.Items.First(i => i.IsDesign);
         Assert.Equal(_doc.Show.Designs[0].Id, DesignedEffect.IdOf(_show.Effects.SelectedEffect));
         await _show.EditSelectedDesignCommand.ExecuteAsync(null);
         Assert.Equal(ShowMode.Design, _show.Mode);
-        Assert.Null(DesignedEffect.IdOf(_show.Effects.SelectedEffect));
+        Assert.Equal("fire", _show.Effects.SelectedEffect.TypeName);
+        Assert.Equal("fire", _show.Library.Selected?.Info.TypeName);
         Assert.Null(_show.Library.Selected is { IsDesign: true } ? _show.Library.Selected : null);
     }
 
@@ -285,6 +288,40 @@ public sealed class DesignerTests : IDisposable
         designer.Name = "Glowing";
         designer.Description = "Mine";
         Assert.Equal(("Glowing", "Mine"), (design.Name, design.Description));
+    }
+
+    [AvaloniaFact]
+    public async Task A_range_that_moves_the_default_is_one_undo_step()
+    {
+        await _show.NewDesignCommand.ExecuteAsync(null);
+        _show.Effects.Designer!.AddParamCommand.Execute(DesignParamType.Number);
+        _show.Effects.Designer.Params[0].Min = 0.75; // the default 0.5 follows
+        var p = _doc.Show.Designs[0].Params[0];
+        Assert.Equal((0.75f, 1f, 0.75f), (p.Min, p.Max, p.Default));
+        _show.UndoCommand.Execute(null);
+        p = _doc.Show.Designs[0].Params[0];
+        Assert.Equal((0f, 1f, 0.5f), (p.Min, p.Max, p.Default));
+        var shown = _show.Effects.Designer!.Params[0];
+        Assert.Equal((0d, 0.5), (shown.Min, shown.Default));
+    }
+
+    [AvaloniaFact]
+    public async Task Two_designs_cannot_have_the_same_name()
+    {
+        await _show.NewDesignCommand.ExecuteAsync(null);
+        await _show.CloseDesignCommand.ExecuteAsync(null);
+        await _show.NewDesignCommand.ExecuteAsync(null);
+        var (designer, design) = (_show.Effects.Designer!, _doc.Show.Designs[1]);
+        Assert.Equal("Effect (2)", design.Name);
+        designer.Name = "effect";
+        Assert.Equal("Another effect is already called 'effect'.", designer.NameError);
+        Assert.Equal("Effect (2)", design.Name);
+        designer.Name = " ";
+        Assert.Equal("Give the effect a name.", designer.NameError);
+        Assert.Equal("Effect (2)", design.Name);
+        designer.Name = "EFFECT (2)"; // its own name in another case
+        Assert.Null(designer.NameError);
+        Assert.Equal("EFFECT (2)", design.Name);
     }
 
     [AvaloniaFact]

@@ -92,8 +92,10 @@ public sealed partial class DesignParamViewModel : ObservableObject
         if (_loading) return;
         RangeError = Min < Max ? null : NoRoom; // also when one is no number
         if (RangeError != null) return;
-        Store(() => (_param.Min, _param.Max) = ((float)Min, (float)Max), "Range");
-        StoreDefault();
+        // A default the new range leaves outside moves with it, in the same undo step.
+        double inside = double.IsFinite(Default) ? Math.Clamp(Default, Min, Max) : Math.Clamp(_param.Default, Min, Max);
+        Store(() => (_param.Min, _param.Max, _param.Default) = ((float)Min, (float)Max, (float)inside), "Range");
+        Default = inside; // stored already: only shown
     }
 
     partial void OnDefaultChanged(double value) => StoreDefault();
@@ -171,8 +173,21 @@ public sealed partial class DesignerViewModel : ObservableObject
         _loading = false;
     }
 
+    /// <summary>The name in the effect list. An empty one, or one another effect of the show has (case ignored), is not
+    /// stored: <see cref="NameError"/> says why.</summary>
     [ObservableProperty] public partial string Name { get; set; }
-    partial void OnNameChanged(string value) => Store(() => _design.Name = value ?? "", nameof(Name));
+    [ObservableProperty] public partial string? NameError { get; private set; }
+
+    partial void OnNameChanged(string value)
+    {
+        if (_loading) return;
+        string name = (value ?? "").Trim();
+        NameError = name.Length == 0 ? "Give the effect a name."
+            : _show.Designs.Any(d => d != null && d != _design && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) ? $"Another effect is already called '{name}'."
+            : null;
+        if (NameError == null) Store(() => _design.Name = name, nameof(Name));
+    }
+
     [ObservableProperty] public partial string Description { get; set; }
     partial void OnDescriptionChanged(string value) => Store(() => _design.Description = value ?? "", nameof(Description));
 

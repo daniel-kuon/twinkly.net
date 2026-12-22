@@ -595,4 +595,22 @@ public class DesignedEffectTests
         renderer.At(timeline, 0.2, g);
         Assert.Equal(2, ScopeProbe.Selves.Distinct().Count());
     }
+
+    [Fact]
+    public void A_renderer_can_look_for_edits_of_a_design_only_every_few_frames()
+    {
+        EffectJson.Register<ScopeProbe>("testScopeProbe");
+        var design = Of(new ScopeProbe());
+        var g = Kit.Line();
+        var renderer = new ShowRenderer(ShowOf(design), g) { DesignCheckEvery = 4 };
+        var timeline = Tracks(Use(design));
+        ScopeProbe.Selves.Clear();
+
+        renderer.At(timeline, 0, g); // the first frame always builds the copy
+        design.Layers[0].Opacity = 0.5f;
+        int frames = 0;
+        do renderer.At(timeline, ++frames * 0.1, g);
+        while (ScopeProbe.Selves.Distinct().Count() == 1 && frames < 10);
+        Assert.InRange(frames, 2, 4); // not at once, but within four frames
+    }
 }

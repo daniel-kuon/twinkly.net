@@ -23,7 +23,8 @@ public sealed class DesignedEffectInstance : Effect
 
     // Each use draws its own private duplicate of the design's layers: effects remember things while they render (compiled
     // formulas, phases, trails), which two uses, or the preview and the lights, must not share.
-    // The duplicate is rebuilt when the design's layers were edited, checked once per output frame. Editing anything else
+    // The duplicate is rebuilt when the design's layers were edited, checked once per output frame (or less often:
+    // ShowRenderer.DesignCheckEvery). Editing anything else
     // of the design (its name, a parameter's label, default or range) keeps it, so trails inside carry on.
     private string? _source;
     private long _checkedFrame;
@@ -49,7 +50,7 @@ public sealed class DesignedEffectInstance : Effect
             return;
         }
 
-        if (_source == null || !ReferenceEquals(owner, _owner) || owner.Frame != _checkedFrame)
+        if (_source == null || !ReferenceEquals(owner, _owner) || owner.Frame != _checkedFrame && owner.Frame % Math.Max(1, owner.DesignCheckEvery) == 0)
         {
             _checkedFrame = owner.Frame;
             string json = design.Layers is { } layers ? owner.Json(layers) : "[]";

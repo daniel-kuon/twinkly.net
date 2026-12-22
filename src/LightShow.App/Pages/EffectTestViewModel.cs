@@ -536,7 +536,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     // ----- the effect designer -----
 
     /// <summary>The designed effect whose layers are edited in place of a scene's; null while a scene is.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(Designer))] public partial DesignedEffect? EditedDesign { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Designer), nameof(PreviewTip))] public partial DesignedEffect? EditedDesign { get; private set; }
+    /// <summary>What Preview shows: said on its button.</summary>
+    public string PreviewTip => EditedDesign == null ? "Show the selected layer (or group) alone" : "Play the whole effect, with the defaults of its parameters";
     /// <summary>The name, description and parameters of <see cref="EditedDesign"/>.</summary>
     public DesignerViewModel? Designer { get; private set; }
 
@@ -559,7 +561,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private void SetDesign(DesignedEffect? design)
     {
         if (ReferenceEquals(design, EditedDesign)) return;
-        if (design != null) design.Layers ??= []; // a design built in code without a list: never the scene's layers in its place
+        if (design != null) _document.Quiet(() => design.Layers ??= []); // a design built in code without a list: never the scene's layers in its place
         _ctx.Design = design;
         Designer = design == null ? null : new DesignerViewModel(design, _show, (joins, change) => Operation(joins, () => Edit(change)), DesignChanged, _ctx.Palettes);
         EditedDesign = design;
@@ -599,17 +601,18 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private async Task RemoveDesign()
     {
-        if (EditedDesign is not { } design) return;
-        int uses = _show.AllEffects().OfType<DesignedEffectInstance>().Count(u => u.DefinitionId == design.Id);
-        if (uses > 0)
-        {
-            Status = $"'{design.Name}' is used by {uses} clip(s) or layer(s); remove those first.";
-            return;
-        }
+        if (EditedDesign is not { } design || Used()) return;
         await Stop();
-        if (EditedDesign != design) return; // closed or replaced by an undo meanwhile
+        if (EditedDesign != design || Used()) return; // closed, replaced by an undo or put to use meanwhile
         Operation(null, () => Edit(() => _show.Designs.Remove(design)));
         SetDesign(null);
+
+        bool Used()
+        {
+            int uses = _show.AllEffects().OfType<DesignedEffectInstance>().Count(u => u.DefinitionId == design.Id);
+            if (uses > 0) Status = $"'{design.Name}' is used by {uses} clip(s) or layer(s); remove those first.";
+            return uses > 0;
+        }
     }
 
     // ----- output -----

@@ -36,6 +36,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     private string _listedDesigns = ""; // what the list shows of the designs: read again only when that differs
     private Show? _listedShow;          // the show its designed effects' demos render against
     private EffectInfo? _currentInfo, _previewed;
+    private EffectInfo? _plain; // the effect picked last that is no designed effect: picked again when a picked design leaves the list
     private bool _refilling;      // the list is being filled again: its selection is not the user's
     private string? _armedDelete; // the preset a first press of Delete asked about
 
@@ -132,11 +133,12 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
             _currentInfo = now;
             _picked(now);
         }
-        // A picked designed effect that is no longer listed (removed, or the designer opened): pick a built-in effect.
-        if (_currentInfo is { } design && DesignedEffect.IdOf(design) is { } id && !Designs().Any(d => d.Id == id))
+        // A picked designed effect that is no longer listed (removed, or the designer opened): the effect picked before it
+        // is the picked one again. Without one the pick stays as it is, and nothing is selected in the list.
+        if (_currentInfo is { } design && DesignedEffect.IdOf(design) is { } id && !Designs().Any(d => d.Id == id) && _plain is { } before)
         {
-            _currentInfo = EffectRegistry.All[0];
-            _picked(_currentInfo);
+            _currentInfo = before;
+            _picked(before);
         }
         (_listedDesigns, _listedShow) = (DesignKey(), _show?.Invoke());
         _refilling = true; // selecting the picked effect again must not play it on the lights
@@ -157,6 +159,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
         if (HasFocus && !_refilling && value != null && value.Info != _previewed) Preview(value.Info); // also by the arrow keys; a click got there first
         if (value == null || value.Info == _currentInfo) return;
         _currentInfo = value.Info;
+        if (!value.IsDesign) _plain = value.Info;
         if (value.IsPreset) PresetName = value.Name; // saving again updates it
         _picked(value.Info);
     }
@@ -165,6 +168,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     public void Show(EffectInfo info)
     {
         _currentInfo = info;
+        if (DesignedEffect.IdOf(info) == null) _plain = info;
         Selected = Items.FirstOrDefault(i => i.Info == info) ?? Items.FirstOrDefault(i => i.IsDesign && i.Info.TypeName == info.TypeName);
     }
 
