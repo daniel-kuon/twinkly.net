@@ -298,7 +298,7 @@ public sealed partial class VerificationViewModel : ObservableObject
         // ponytail: "nothing found" includes "the camera position could not be worked out" (Verifier does not tell them apart).
         Status = Issues.Count == 0
             ? $"{known} LEDs seen: none looks misplaced."
-            : $"{known} LEDs seen: {Issues.Count} are not where the scan put them. They are marked Uncertain.";
+            : $"{known} LEDs seen: {Issues.Count} are not where the scan put them. They are marked uncertain.";
         if (Issues.Count > 0) Flag?.Invoke([.. Issues.Select(i => i.Index)]);
     }
 }
@@ -383,8 +383,10 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
 
-    public IReadOnlyList<string> Filters { get; } = ["All", "Needs a look", .. Enum.GetNames<LedStatus>()];
-    /// <summary>Which LEDs <see cref="Rows"/> lists: all, the uncertain and interpolated ones, or one status.</summary>
+    public IReadOnlyList<string> Filters { get; } = ["All", "Needs a look", .. Enum.GetValues<LedStatus>().Select(FilterText)];
+    /// <summary>The status as the filter lists it: the word the rows use, capitalised ("Not seen").</summary>
+    internal static string FilterText(LedStatus status) => char.ToUpperInvariant(StatusText(status)[0]) + StatusText(status)[1..];
+    /// <summary>Which LEDs <see cref="Rows"/> lists: all, the uncertain and not seen ones, or one status.</summary>
     [ObservableProperty] public partial string Filter { get; set; } = "Needs a look";
     [ObservableProperty] public partial IReadOnlyList<LedRow> Rows { get; private set; } = [];
     [ObservableProperty] public partial LedRow? SelectedRow { get; set; }
@@ -455,7 +457,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     private static string Label(Installation inst, Led led) =>
         $"{LedName(inst, led.Ref)} · {StatusText(led.Status)}, {led.Confidence * 100:0} % sure";
 
-    private static string StatusText(LedStatus status) => status switch
+    internal static string StatusText(LedStatus status) => status switch
     {
         LedStatus.Measured => "measured",
         LedStatus.Uncertain => "uncertain",
@@ -530,14 +532,14 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
         if (rows)
         {
             Colors = [.. leds.Select(l => LedColors.Of(l.Status))];
-            Summary = leds.Count == 0 ? "" : $"{leds.Count} LEDs: " + string.Join(", ", leds.GroupBy(l => l.Status).OrderBy(g => g.Key).Select(g => $"{g.Count()} {g.Key.ToString().ToLowerInvariant()}"));
+            Summary = leds.Count == 0 ? "" : $"{leds.Count} LEDs: " + string.Join(", ", leds.GroupBy(l => l.Status).OrderBy(g => g.Key).Select(g => $"{g.Count()} {StatusText(g.Key)}"));
             NeedsALook = leds.Count(l => l.Status is LedStatus.Uncertain or LedStatus.Interpolated);
             _syncingRows = true; // the list control clears its selection while its items are replaced
             Rows = [.. leds.Select((l, i) => (l, i)).Where(t => Filter switch
             {
                 "All" => true,
                 "Needs a look" => t.l.Status is LedStatus.Uncertain or LedStatus.Interpolated,
-                _ => t.l.Status.ToString() == Filter,
+                _ => FilterText(t.l.Status) == Filter,
             }).Select(t => new LedRow(t.i, Label(_inst!, t.l)))];
             SelectedRow = Rows.FirstOrDefault(r => r.Index == SelectedIndex);
             _syncingRows = false;

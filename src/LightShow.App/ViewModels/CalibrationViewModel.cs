@@ -105,7 +105,7 @@ public sealed partial class CalibrationViewModel : ObservableObject
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Status = $"The settings could not be saved. {e.Message}";
+            Status = NetText.OneLine($"The settings could not be saved. {e.Message}", 120, "…");
         }
     }
 
@@ -140,7 +140,7 @@ public sealed partial class CalibrationViewModel : ObservableObject
             if (mine != _starts) return;
             IsRunning = false;
             await _output.StopAsync();
-            Status = e.Message;
+            Status = NetText.OneLine(e.Message, 120, "…");
         }
         finally
         {

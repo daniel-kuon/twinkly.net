@@ -937,7 +937,7 @@ public sealed class SetupWizardTests : IDisposable
         await Next(w, SetupStep.Scan);
         string id = w.InstallationId!;
 
-        Assert.StartsWith("Leave this installation? Its 1 unsaved views", scan.ConfirmText);
+        Assert.StartsWith("Leave this installation? Its 1 unsaved view", scan.ConfirmText);
         Assert.Equal("b", scan.Selected?.Id); // still there, with what it has
         await w.NextCommand.ExecuteAsync(null);
         Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning)); // nothing is saved into "b" from here
@@ -953,7 +953,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Equal("b", scan.Selected?.Id);
         await w.NextCommand.ExecuteAsync(null);
         Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning));
-        Assert.StartsWith("Leave this installation? Its 1 unsaved views", scan.ConfirmText);
+        Assert.StartsWith("Leave this installation? Its 1 unsaved view", scan.ConfirmText);
         Assert.Equal(("b", true), (scan.Selected?.Id, scan.Unsaved)); // still nothing lost
         Assert.Equal(ScanState.Unscanned, State("b"));
 
@@ -1301,6 +1301,22 @@ public sealed class SetupWizardTests : IDisposable
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return (window, w);
+    }
+
+    [AvaloniaFact]
+    public async Task Enter_in_the_size_box_commits_it_and_the_default_button_goes_on()
+    {
+        OnNetwork(_bb, "10.0.0.2");
+        var (window, w) = Show(await Shown());
+        await Next(w, SetupStep.Installation);
+        Dispatcher.UIThread.RunJobs();
+        var box = window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "SizeBox");
+        box.Focus();
+        box.Text = "1.5";
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        await Until(() => w.Step == SetupStep.Speed && !w.IsSwitching, "Next to run after the box was committed");
+        Assert.Equal(1.5, w.TreeHeight); // committed first, then Next
     }
 
     [AvaloniaFact]

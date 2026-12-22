@@ -119,7 +119,7 @@
                     <Border Classes="warning" MaxWidth="360">
                       <StackPanel Spacing="8">
                         <TextBlock Text="Deletes the effect from the show. Not while clips or layers use it." />
-                        <Button Content="Delete the effect" Command="{Binding Effects.RemoveDesignCommand}" Foreground="OrangeRed" />
+                        <Button Content="Delete the effect" Command="{Binding Effects.RemoveDesignCommand}" IsEnabled="{Binding Effects.IsDesignUnused}" Classes="danger" />
                       </StackPanel>
                     </Border>
                   </Flyout>

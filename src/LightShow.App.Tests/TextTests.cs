@@ -84,6 +84,8 @@ public sealed class TextTests
             "Percent of the installation", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
         Assert.Equal("", string.Join(", ", gone.Where(texts.Contains)));
         Assert.Equal("", string.Join(", ", there.Where(t => !texts.Contains(t))));
+        Assert.Contains(Elements(), e => Literal(e.Element, "Content") == "Delete the effect" && e.Element.Attribute("IsEnabled")?.Value == "{Binding Effects.IsDesignUnused}"); // off while clips or layers use it
+        Assert.Empty(Elements().Where(e => e.Element.Attribute("Foreground")?.Value == "OrangeRed" && !e.File.EndsWith("App.axaml")).Select(Where)); // a class in App.axaml
         Assert.Contains(Elements(), e => e.File.EndsWith("SetupWizardView.axaml") && Literal(e.Element, "Content") == "Next" && e.Element.Attribute("IsDefault")?.Value == "True");
     }
 
@@ -92,12 +94,12 @@ public sealed class TextTests
     {
         var stop = new Regex(@"\b[Ss]tops?\b");
         var found = new List<string>();
-        foreach (string file in new[] { "ScanViewModel.cs", "StopCaptureService.cs" })
+        foreach (string file in new[] { "ScanViewModel.cs", "StopCaptureService.cs", "ProjectPackage.cs" })
             foreach (string line in File.ReadLines(Path.Combine(App, "Pages", file)))
                 foreach (Match m in Regex.Matches(line, "\"(?:[^\"\\\\]|\\\\.)*\"|//.*$"))
                 {
                     if (m.Value.StartsWith("//")) break; // a comment ends the line
-                    if (stop.IsMatch(Regex.Replace(m.Value, @"\{[^}]*\}", "").Replace("Stop capture", ""))) found.Add($"{file}: {m.Value}"); // not the code in a {hole}
+                    if (stop.IsMatch(Regex.Replace(m.Value, @"\{[^}]*\}", "").Replace("Stop capture", "").Replace(".stops", ""))) found.Add($"{file}: {m.Value}"); // not the code in a {hole}
                 }
         foreach (var e in Elements().Where(e => e.File.EndsWith("ScanView.axaml")))
             foreach (string name in (string[])["Text", "Content"])

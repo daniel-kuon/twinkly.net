@@ -116,7 +116,7 @@ public static class ProjectPackage
                     if (folder == Installations && StopsOf(name) is { } of)
                         stops[of] = Workspace.ReadStops(path) is { Stops: not null, Angles: not null, Chain: not null } s && s.Version <= SavedStops.CurrentVersion && s.Stops.Count == s.Angles.Count
                             ? s
-                            : throw new InvalidDataException($"The scan stops of installation '{of}' in the package are damaged or from a newer release.");
+                            : throw new InvalidDataException($"The views of installation '{of}' in the package are damaged or from a newer release.");
                     else if (folder == Installations) installations.Add((name[..^Json.Length], InstallationStore.Load(path), path));
                     else if (folder == Shows) shows.Add((name[..^ShowSuffix.Length], ShowStore.Load(path), path));
                     else if (Ends(name, AnalysisSuffix)) MusicAnalysisStore.Load(path);
@@ -127,7 +127,7 @@ public static class ProjectPackage
             }
             foreach (var (id, inst, _) in installations) Check(id, inst);
             if (stops.Keys.FirstOrDefault(id => !installations.Exists(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase))) is { } orphan)
-                throw new InvalidDataException($"The package contains scan stops for an installation '{orphan}' that is not in it. Nothing was imported.");
+                throw new InvalidDataException($"The package contains scan views for an installation '{orphan}' that is not in it. Nothing was imported.");
 
             // From here on the workspace changes. Only new files are made (nothing is overwritten), so removing them
             // again puts it back exactly. The device list is one file, saved last: if that fails, it is unchanged.

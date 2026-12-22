@@ -13,7 +13,7 @@
         <!-- Both steps -->
         <DockPanel>
           <c:Help DockPanel.Dock="Right" VerticalAlignment="Top"
-                  Text="The colours in the 3D view. **Green**: measured. **Orange**: uncertain. **Red**: interpolated (not seen). **Blue**: corrected by hand." />
+                  Text="The colours in the 3D view. **Green**: measured. **Orange**: uncertain. **Red**: not seen. **Blue**: corrected by hand." />
           <TextBlock Classes="hint" Text="{Binding Summary}" />
         </DockPanel>
         <StackPanel Orientation="Horizontal">

@@ -57,6 +57,21 @@ public sealed class CorrectionTests : IDisposable
     }
 
     [Fact]
+    public void The_filter_lists_the_status_words_the_rows_use()
+    {
+        var vm = Vm();
+        Assert.Equal(["All", "Needs a look", "Measured", "Uncertain", "Not seen", "By hand"], vm.Filters);
+        foreach (var status in Enum.GetValues<LedStatus>())
+        {
+            vm.Filter = CorrectionViewModel.FilterText(status);
+            Assert.All(vm.Rows, r => Assert.Contains($" · {CorrectionViewModel.StatusText(status)}, ", r.Text)); // the same word in the row
+            Assert.Equal(_ws.LoadInstallation("a").Leds.Count(l => l.Status == status), vm.Rows.Count);
+        }
+        Assert.Equal(["measured", "uncertain", "not seen", "by hand"], Enum.GetValues<LedStatus>().Select(CorrectionViewModel.StatusText));
+        Assert.Contains("1 not seen", vm.Summary);
+    }
+
+    [Fact]
     public void Led_rows_name_the_device_and_count_from_one()
     {
         var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree string", 50, ColorFormat.Rgb)]);
@@ -102,7 +117,7 @@ public sealed class CorrectionTests : IDisposable
         var vm = Vm();
         Assert.Equal([3, 5], vm.Rows.Select(r => r.Index));
         Assert.Contains("1 uncertain", vm.Summary);
-        Assert.Contains("1 interpolated", vm.Summary);
+        Assert.Contains("1 not seen", vm.Summary);
 
         vm.Filter = "All";
         Assert.Equal(Leds, vm.Rows.Count);

@@ -449,6 +449,7 @@ public sealed class DesignerTests : IDisposable
         _show.Timeline.SelectedEffect = design.ToInfo();
         _show.Timeline.AddClipCommand.Execute(null);
         await _show.EditDesignCommand.ExecuteAsync(design);
+        Assert.False(_show.Effects.IsDesignUnused); // the flyout's button is off while a clip uses it
         await _show.Effects.RemoveDesignCommand.ExecuteAsync(null);
         Assert.Same(design, Assert.Single(_doc.Show.Designs));
         Assert.Equal("'Effect' is used by 1 clip(s) or layer(s); remove those first.", _show.Status);
@@ -456,6 +457,7 @@ public sealed class DesignerTests : IDisposable
 
         // Unused, it goes in one step that undo takes back.
         _show.Timeline.RemoveClipsCommand.Execute(null);
+        Assert.True(_show.Effects.IsDesignUnused);
         await _show.Effects.RemoveDesignCommand.ExecuteAsync(null);
         Assert.Empty(_doc.Show.Designs);
         Assert.Equal(ShowMode.Timeline, _show.Mode);

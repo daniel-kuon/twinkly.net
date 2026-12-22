@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightShow.App.Pages;
 using LightShow.App.Platform;
+using LightShow.Core;
 using LightShow.Effects;
 
 namespace LightShow.App.ViewModels;
@@ -160,7 +161,7 @@ public sealed partial class MusicViewModel : ObservableObject
         }
         catch (Exception e)
         {
-            if (_loading == cts) Status = $"'{Path.GetFileName(path)}' could not be read: {e.Message}";
+            if (_loading == cts) Status = NetText.OneLine($"'{Path.GetFileName(path)}' could not be read: {e.Message}", 120, "…");
         }
         finally
         {
@@ -190,7 +191,7 @@ public sealed partial class MusicViewModel : ObservableObject
         }
         catch (Exception e)
         {
-            Status = $"The music cannot be played: {e.Message}";
+            Status = NetText.OneLine($"The music cannot be played: {e.Message}", 120, "…");
             return false;
         }
     }
@@ -209,7 +210,7 @@ public sealed partial class MusicViewModel : ObservableObject
             }
             IsPlaying = !IsPlaying;
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Status = NetText.OneLine(e.Message, 120, "…"); }
     }
 
     [RelayCommand]
@@ -222,7 +223,7 @@ public sealed partial class MusicViewModel : ObservableObject
             _lastPosition = Position = _player.PositionSeconds; // the beats skipped over do not count
             UpdateMeters();
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Status = NetText.OneLine(e.Message, 120, "…"); }
     }
 
     /// <summary>Takes the player's place as it is, after something else moved it (the timeline's playhead): the
@@ -283,6 +284,6 @@ public sealed partial class MusicViewModel : ObservableObject
             if (IsPlaying) PlayPause();
             await Calibration.StartAsync(inst);
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Status = NetText.OneLine(e.Message, 120, "…"); }
     }
 }

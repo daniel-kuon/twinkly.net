@@ -268,18 +268,23 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         else Ask(question, () => { Set(value); apply(); return Task.CompletedTask; });
     }
 
-    private string Kept => Demo ? "are lost" : "are kept and offered again when you come back";
+    private string Kept(int n) => $"{Are(n)} " + (Demo ? "lost" : "kept and offered again when you come back");
+
+    /// <summary>"1 view" or "3 views".</summary>
+    internal static string Views(int n) => n == 1 ? "1 view" : $"{n} views";
+    internal static string UnsavedViews(int n) => Views(n).Replace(" view", " unsaved view");
+    internal static string Are(int n) => n == 1 ? "is" : "are";
 
     partial void OnSelectedChanged(InstallationChoice? oldValue, InstallationChoice? newValue) =>
-        Changing(oldValue, newValue, v => Selected = v, $"Leave this installation? Its {_stops.Count} unsaved views {Kept}.", Load);
+        Changing(oldValue, newValue, v => Selected = v, $"Leave this installation? Its {UnsavedViews(_stops.Count)} {Kept(_stops.Count)}.", Load);
 
     // Stops of a walk around a tree are no use for a wall, and the other way round.
     partial void OnModeChanged(ScanMode oldValue, ScanMode newValue) =>
-        Changing(oldValue, newValue, v => Mode = v, $"Change what is scanned? The {_stops.Count} unsaved views are thrown away.", Forget);
+        Changing(oldValue, newValue, v => Mode = v, $"Change what is scanned? The {UnsavedViews(_stops.Count)} {Are(_stops.Count)} thrown away.", Forget);
 
     // Simulated stops and real ones are never mixed.
     partial void OnDemoChanged(bool oldValue, bool newValue) =>
-        Changing(oldValue, newValue, v => Demo = v, $"Switch demo mode? The {_stops.Count} unsaved views {(oldValue ? "are lost" : "are kept and offered again when demo mode is off")}.", Load);
+        Changing(oldValue, newValue, v => Demo = v, $"Switch demo mode? The {UnsavedViews(_stops.Count)} {Are(_stops.Count)} {(oldValue ? "lost" : "kept and offered again when demo mode is off")}.", Load);
 
     /// <summary>Shows the selected installation as it was saved, with the stops of its scan ready to be added to:
     /// the unsaved ones of last time if there are any, else the saved ones.</summary>
@@ -316,7 +321,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
                         else if (draft.Size > 0) WallWidth = draft.Size;
                         Take(draft);
                         Unsaved = true;
-                        notice = $"Restored {draft.Stops.Count} views that were captured but not saved. Compute the positions and save, add more views, or start over.";
+                        notice = $"Restored {Views(draft.Stops.Count)}, captured but not saved. Compute the positions and save, add more views, or start over.";
                     }
                     else
                     {
@@ -417,7 +422,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void StartOver()
     {
-        if (Unsaved) Ask($"Start over? The {_stops.Count} unsaved views are thrown away.", () => { Forget(); return Task.CompletedTask; });
+        if (Unsaved) Ask($"Start over? The {UnsavedViews(_stops.Count)} {Are(_stops.Count)} thrown away.", () => { Forget(); return Task.CompletedTask; });
         else Forget();
     }
 

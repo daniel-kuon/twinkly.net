@@ -63,7 +63,7 @@
               <Border Classes="warning" MaxWidth="360">
                 <StackPanel Spacing="8">
                   <TextBlock Text="Deletes every movie on these devices, also ones made in the Twinkly app. Those have no backup and cannot be restored." />
-                  <Button Content="Delete all movies on the devices" Command="{Binding ClearAllMoviesCommand}" Foreground="OrangeRed" />
+                  <Button Content="Delete all movies on the devices" Command="{Binding ClearAllMoviesCommand}" Classes="danger" />
                 </StackPanel>
               </Border>
             </Flyout>

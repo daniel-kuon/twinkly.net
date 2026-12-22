@@ -154,8 +154,8 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
         if (stops != _stops || _output == null) return; // that run is over already
         await StopAsync();
         ClearResults();
-        Notice = $"Sending to the device failed ({error.Message}). The test was stopped and nothing was saved. Press Start to try again." +
-                 (Notice is { } off ? " " + off : "");
+        Notice = NetText.OneLine($"Sending to the device failed ({error.Message}). The test was stopped and nothing was saved. Press Start to try again." +
+                 (Notice is { } off ? " " + off : ""), 120, "…");
     }
 
     private void ClearResults()

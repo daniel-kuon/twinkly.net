@@ -211,6 +211,10 @@
       <Setter Property="Foreground" Value="OrangeRed" />
       <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <!-- A button that deletes for good -->
+    <Style Selector="Button.danger">
+      <Setter Property="Foreground" Value="OrangeRed" />
+    </Style>
     <!-- Safety warnings: the only paragraphs that stay visible -->
     <Style Selector="Border.warning">
       <Setter Property="Background" Value="#33FFB000" />

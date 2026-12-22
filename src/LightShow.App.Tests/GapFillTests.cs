@@ -282,12 +282,12 @@ public sealed class GapFillTests : IDisposable
         var rig = Rig.Wall();
         var camera = rig.Camera();
         var (vm, ws) = Correct(rig, camera);
-        Assert.Contains("20 interpolated", vm.Summary);
+        Assert.Contains("20 not seen", vm.Summary);
 
         await vm.FillGapsCommand.ExecuteAsync(null);
 
         Assert.StartsWith("20 LEDs placed.", vm.Status);
-        Assert.DoesNotContain("interpolated", vm.Summary);
+        Assert.DoesNotContain("not seen", vm.Summary);
         Assert.True(vm.IsDirty);
         Assert.False(camera.IsRunning); // started for the pass, stopped after it
         Assert.True(rig.Device.IsOff);
@@ -295,7 +295,7 @@ public sealed class GapFillTests : IDisposable
         Assert.All(rig.Gaps, g => Assert.True(Vector3.Distance(ws.LoadInstallation("a").Leds[g].Position, rig.Truth[g]) <= rig.PixelSize));
 
         vm.UndoCommand.Execute(null);
-        Assert.Contains("20 interpolated", vm.Summary);
+        Assert.Contains("20 not seen", vm.Summary);
     }
 
     [Fact]

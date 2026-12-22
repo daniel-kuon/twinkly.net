@@ -131,6 +131,13 @@ public sealed class ScanWizardTests : IDisposable
         Assert.All(ws.LoadInstallation("wall").Leds, l => Assert.Equal(LedStatus.Measured, l.Status));
     }
 
+    [Theory, InlineData(1, "1 unsaved view", "is"), InlineData(0, "0 unsaved views", "are"), InlineData(3, "3 unsaved views", "are")]
+    public void Unsaved_views_are_counted_in_the_singular_and_the_plural(int n, string text, string verb)
+    {
+        Assert.Equal((text, verb), (ScanViewModel.UnsavedViews(n), ScanViewModel.Are(n)));
+        Assert.Equal(n == 1 ? "1 view" : $"{n} views", ScanViewModel.Views(n));
+    }
+
     [Fact]
     public void The_rescan_warning_stays_within_120_characters_with_any_number_of_manual_leds()
     {
@@ -293,7 +300,7 @@ public sealed class ScanWizardTests : IDisposable
         Assert.Single(reopened.Stops);
         Assert.True(reopened.Unsaved);
         Assert.Equal(1.5, reopened.TreeHeight, 3);
-        Assert.StartsWith("Restored 1 views", reopened.Status);
+        Assert.StartsWith("Restored 1 view,", reopened.Status);
 
         reopened.StartOverCommand.Execute(null);
         await reopened.ConfirmCommand.ExecuteAsync(null);
