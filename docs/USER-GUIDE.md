@@ -196,8 +196,9 @@ Every change here is saved at once.
 
 One page with three steps, picked with the buttons at the top: **1 Scan** (capture the lights with the camera),
 **2 Correct** (fix single LEDs, fill gaps), **3 Check** (slice check, automatic check). The steps share the
-installation from the top bar and its point cloud. Going to another step stops what the step before lit, and
-leaving Correct or Check saves the corrections.
+installation from the top bar and its point cloud. Going to another step stops what the step before lit.
+Correct and Check work on the same corrections: they are saved by **Save**, when you go back to step 1 and when
+you leave the screen.
 
 ### Step 1: Scan
 
@@ -290,7 +291,7 @@ interpolated (not seen, placed between neighbours), **blue** corrected by hand.
    - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
    - **Mark as correct** keeps the position and stops flagging it.
    Any of these makes it blue (manual).
-4. **Undo** takes back the last step. **Save** saves; leaving the step or the screen, or changing installation, saves too.
+4. **Undo** takes back the last step. **Save** saves; going back to step 1, leaving the screen or changing installation saves too.
 
 #### Filling gaps (the red LEDs)
 
@@ -676,7 +677,7 @@ without the app, in a loop, without music.
    (the status line says so).
 2. Pick the **Scene or timeline**.
 3. **From** / **To** in seconds. For a scene, To is how long it runs before it loops.
-4. **Frames per second** is the most you want: the movie uses the lowest of this, what each device plays, and what
+4. **Frames per second** (1 to 60) is the most you want: the movie uses the lowest of this, what each device plays, and what
    the frame-rate test measured for a full-change frame. Fewer frames per second = longer movie in the same room.
 5. **Movie name** (up to 32 characters).
 6. **Check room on the devices** says whether it fits. The app keeps a reserve on top of the movie's own frames
@@ -755,8 +756,8 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 - **AWW channel order is unconfirmed**: for amber/warm/cold strings the byte order (amber, warm, cold) and the color
   mapping are guesses. If colors look swapped on the AWW string, that is the place (`ColorEncoder.AwwOrder`).
 - **Android has not been run on a device.** Build and packaging work; camera, permissions, audio output naming and
-  the file picker are untested. On a narrow window the Show screen folds its side panels behind **Effects** and
-  **Properties** (basic); steps 2 and 3 of Scan keep their desktop columns and are cramped on a phone.
+  the file picker are untested. On a narrow window the Show screen folds the Effects and Properties panels away
+  behind two buttons (basic); steps 2 and 3 of Scan keep their desktop columns and are cramped on a phone.
 - **Music-bound parameters are silent in a scene**: playing a scene and Preview (and group previews) render
   without music.
 - A song cannot be played without a timeline (the former Music screen could).

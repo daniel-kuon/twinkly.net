@@ -30,7 +30,7 @@
         <Button Content="Cancel" Command="{Binding Bake.CancelCommand}" IsVisible="{Binding Bake.IsBusy}" Margin="8,0,0,0" />
       </WrapPanel>
       <ProgressBar IsIndeterminate="True" IsVisible="{Binding Bake.IsBusy}" MaxWidth="460" HorizontalAlignment="Left" MinWidth="240" />
-      <TextBlock Text="{Binding Bake.Status}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Bake.BackupStatus}" TextWrapping="Wrap" />
     </StackPanel>
   </ScrollViewer>
 </UserControl>

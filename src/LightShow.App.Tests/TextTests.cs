@@ -32,9 +32,20 @@ public sealed class TextTests
         Assert.Contains(views, e => e.File.EndsWith("MainView.axaml"));
         var long_ = from e in views
             where e.Element.Name.LocalName == "TextBlock" && Literal(e.Element, "Text") is { Length: > 120 }
-            where !e.Element.Ancestors().Any(a => a.Name.LocalName == "Border" && (a.Attribute("Classes")?.Value.Split(' ').Contains("warning") ?? false))
+            where !InWarning(e.Element)
             select Where(e);
         Assert.Empty(long_); // an explanation is a c:Help; only a safety warning (Border.warning) stays in view
+    }
+
+    private static bool InWarning(XElement element) =>
+        element.Ancestors().Any(a => a.Name.LocalName == "Border" && (a.Attribute("Classes")?.Value.Split(' ').Contains("warning") ?? false));
+
+    [Fact]
+    public void A_warning_is_short()
+    {
+        var warnings = Elements().Where(e => e.Element.Name.LocalName == "TextBlock" && InWarning(e.Element) && Literal(e.Element, "Text") != null).ToList();
+        Assert.True(warnings.Count >= 3, "The warnings were not found."); // flicker, delete all movies, scan flashes
+        Assert.Empty(warnings.Where(e => Literal(e.Element, "Text")!.Length > 120).Select(Where));
     }
 
     [Fact]

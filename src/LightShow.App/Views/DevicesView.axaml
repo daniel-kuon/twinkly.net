@@ -81,7 +81,7 @@
                   <c:Help Text="**Watch the lights.** Each row blinks a share of the LEDs white. Raise the frame-rate slider until LEDs show colors or the blinking breaks, then press **Issues start here**.&#10;**Fit &amp; save** stores the result with the device.&#10;**Start** lights the string." />
                 </StackPanel>
                 <Border Classes="warning">
-                  <TextBlock Text="The patterns flicker quickly and the last row flashes the whole string. Skip rows if anyone nearby is sensitive to flashing light." />
+                  <TextBlock Text="Patterns flicker fast and the last row flashes the whole string. Skip rows if anyone is sensitive to flashing light." />
                 </Border>
                 <TextBlock Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
                            Classes="error" />

@@ -67,8 +67,26 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     [ObservableProperty] public partial bool IsBusy { get; private set; }
     [ObservableProperty] public partial double Progress { get; private set; }
     [ObservableProperty] public partial string Status { get; private set; } = "";
+    /// <summary>What copying the devices' movies to the backup did: the Backup screen's line, apart from <see cref="Status"/>.</summary>
+    [ObservableProperty] public partial string BackupStatus { get; private set; } = "";
     /// <summary>What the devices said about their room for movies, from the last <see cref="CheckCommand"/> or bake.</summary>
     [ObservableProperty] public partial string Room { get; private set; } = "";
+
+    // What is typed is brought into what can be baked (the boxes take any number).
+    partial void OnFromChanged(double value)
+    {
+        if (!(value >= 0)) From = 0;
+    }
+
+    partial void OnToChanged(double value)
+    {
+        if (!(value >= 0)) To = 0;
+    }
+
+    partial void OnFpsChanged(double value)
+    {
+        if (!(value >= 1 && value <= 60)) Fps = Controls.NumberText.Clamp(value, 1, 60);
+    }
 
     public override void Entered() => Refresh();
 
@@ -154,7 +172,7 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
 
     /// <summary>Copies the devices' movies to the backup folder, as far as the devices give them out.</summary>
     [RelayCommand]
-    private Task BackUp() => Run(async ct => await Backup.RunAsync(await _service.ConnectAsync(Installation(), ct), ct));
+    private Task BackUp() => Run(async ct => await Backup.RunAsync(await _service.ConnectAsync(Installation(), ct), ct), text => BackupStatus = text);
 
     [RelayCommand]
     private void Cancel() => _running?.Cancel();
@@ -172,22 +190,24 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     }
 
     /// <summary>One device job at a time, with <see cref="IsBusy"/>, cancel and its outcome in <see cref="Status"/>.</summary>
-    private async Task Run(Func<CancellationToken, Task<string>> job)
+    /// <param name="say">Where the job's line goes instead, for a job of the Backup screen.</param>
+    private async Task Run(Func<CancellationToken, Task<string>> job, Action<string>? say = null)
     {
         if (IsBusy) return;
+        say ??= text => Status = text;
         using var cts = _running = new CancellationTokenSource();
         IsBusy = true;
         Progress = 0;
-        Status = "Connecting…";
+        say("Connecting…");
         try
         {
             // Held to the end of the job, also if the screen is left meanwhile: another screen that wants the lights
             // is told that Bake has them.
             using var lease = await _service.AcquireAsync(cts.Token);
-            Status = await job(cts.Token);
+            say(await job(cts.Token));
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { Status = "Cancelled. A device that already got its movie keeps it."; }
-        catch (Exception e) { Status = e.Message; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { say("Cancelled. A device that already got its movie keeps it."); }
+        catch (Exception e) { say(e.Message); }
         finally
         {
             _running = null;

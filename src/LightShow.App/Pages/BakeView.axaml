@@ -24,7 +24,7 @@
             <c:Help Text="Where the stretch starts on the timeline. A scene always starts at **0**." />
           </StackPanel>
           <StackPanel Orientation="Horizontal">
-            <NumericUpDown Value="{Binding From}" Minimum="0" Increment="1" FormatString="0.##" MinWidth="130" />
+            <TextBox Name="From" Classes="num" Width="90" Text="{Binding From, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Text="s" />
           </StackPanel>
         </StackPanel>
@@ -34,16 +34,16 @@
             <c:Help Text="Where the stretch ends. For a scene: how long it plays before the movie starts over." />
           </StackPanel>
           <StackPanel Orientation="Horizontal">
-            <NumericUpDown Value="{Binding To}" Minimum="0" Increment="1" FormatString="0.##" MinWidth="130" />
+            <TextBox Name="To" Classes="num" Width="90" Text="{Binding To, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Text="s" />
           </StackPanel>
         </StackPanel>
         <StackPanel Margin="0,0,12,8">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="Frames per second" />
-            <c:Help Text="At most; the devices may allow fewer." />
+            <c:Help Text="At most (1 to 60); the devices may allow fewer." />
           </StackPanel>
-          <NumericUpDown Value="{Binding Fps}" Minimum="1" Maximum="60" Increment="1" FormatString="0" MinWidth="130" />
+          <TextBox Name="Fps" Classes="num" Width="90" HorizontalAlignment="Left" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
         </StackPanel>
         <StackPanel Margin="0,0,12,8">
           <TextBlock Text="Movie name" />
@@ -60,7 +60,7 @@
             <Flyout>
               <Border Classes="warning" MaxWidth="360">
                 <StackPanel Spacing="8">
-                  <TextBlock Text="Deletes every movie on these devices, also ones made in the Twinkly app. Those are not backed up and cannot be brought back." />
+                  <TextBlock Text="Deletes every movie on these devices, also ones made in the Twinkly app. Those have no backup and cannot be restored." />
                   <Button Content="Delete all movies on the devices" Command="{Binding ClearAllMoviesCommand}" Foreground="OrangeRed" />
                 </StackPanel>
               </Border>

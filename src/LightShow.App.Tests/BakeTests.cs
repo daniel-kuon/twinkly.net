@@ -1,7 +1,9 @@
 using System.IO.Compression;
 using System.Text;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LightShow.App.Pages;
 using LightShow.App.Platform;
@@ -345,14 +347,16 @@ public sealed class BakeTests : IDisposable
     {
         var vm = ViewModel(Installation("a"));
 
+        string bakeSaid = vm.Status;
         await vm.BackUpCommand.ExecuteAsync(null);
 
-        Assert.Contains("'Lights a': 0 saved, 0 already in the backup, 1 not downloadable.", vm.Status);
-        Assert.Contains("movies made in other apps are not backed up", vm.Status);
+        Assert.Contains("'Lights a': 0 saved, 0 already in the backup, 1 not downloadable.", vm.BackupStatus);
+        Assert.Contains("movies made in other apps are not backed up", vm.BackupStatus);
+        Assert.Equal(bakeSaid, vm.Status); // the Bake screen's line is its own
         Assert.Empty(vm.Backup.Entries);
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task The_backup_page_lists_the_backup_and_copies_from_the_devices()
     {
         var bake = ViewModel(Installation("a"));
@@ -376,8 +380,17 @@ public sealed class BakeTests : IDisposable
 
         await page.Bake.BackUpCommand.ExecuteAsync(null);
 
-        Assert.Contains("'Lights a': 0 saved, 0 already in the backup, 1 not downloadable.", page.Bake.Status);
-        Assert.Contains("movies made in other apps are not backed up", page.Bake.Status);
+        Assert.Contains("'Lights a': 0 saved, 0 already in the backup, 1 not downloadable.", page.Bake.BackupStatus);
+        Assert.Contains("movies made in other apps are not backed up", page.Bake.BackupStatus);
+
+        // The page shows the backup's own line, not what the Bake screen says about the show.
+        var window = new Window { Width = 900, Height = 700, Content = new BackupView { DataContext = page } };
+        window.Show();
+        var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
+        Assert.Contains(page.Bake.BackupStatus, texts);
+        await page.Bake.CheckCommand.ExecuteAsync(null);
+        Assert.NotEqual("", page.Bake.Status);
+        Assert.DoesNotContain(page.Bake.Status, window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
     }
 
     [AvaloniaFact]
@@ -388,10 +401,43 @@ public sealed class BakeTests : IDisposable
         var window = new Window { Width = 900, Height = 700, Content = new BakeView { DataContext = vm } };
         window.Show();
 
-        var numbers = window.GetVisualDescendants().OfType<NumericUpDown>().ToList();
-        Assert.Equal([0m, 7.5m, 20m], numbers.Select(n => n.Value));
-        numbers[2].Value = 12;
-        Assert.Equal(12, vm.Fps);
+        Assert.Empty(window.GetVisualDescendants().OfType<NumericUpDown>());
+        TextBox Box(string name) => window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == name);
+        void Type(string name, string text)
+        {
+            var box = Box(name);
+            box.Focus();
+            box.Text = text;
+            window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            Type("To", "8,25"); // shown again in the user's format
+            Assert.Equal(["0", "8,25", "20"], new[] { "From", "To", "Fps" }.Select(n => Box(n).Text));
+            Type("From", "2,5");
+            Assert.Equal(2.5, vm.From);
+            Type("From", "1.5"); // a point is a decimal point, not a thousands separator
+            Assert.Equal(1.5, vm.From);
+            Type("Fps", "12");
+            Assert.Equal(12, vm.Fps);
+
+            // What cannot be: brought back into what can.
+            Type("From", "-3");
+            Assert.Equal((0d, "0"), (vm.From, Box("From").Text));
+            Type("To", "-1");
+            Assert.Equal(0, vm.To);
+            Type("Fps", "99");
+            Assert.Equal((60d, "60"), (vm.Fps, Box("Fps").Text));
+            Type("Fps", "0");
+            Assert.Equal(1, vm.Fps);
+            Type("Fps", "abc"); // no number: the value stays
+            Assert.Equal(1, vm.Fps);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = before; }
         Assert.Equal(["s", "s"], window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("unit")).Select(t => t.Text));
         Assert.Empty(window.GetVisualDescendants().OfType<CheckBox>()); // packages are in Settings, the backup has its own screen
     }
