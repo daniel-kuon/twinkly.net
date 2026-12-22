@@ -229,6 +229,21 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Empty(_ws.InstallationIds());
     }
 
+
+    [AvaloniaFact]
+    public async Task A_device_list_from_a_newer_release_stops_Next_on_installation_with_a_warning()
+    {
+        OneOldTwoNew();
+        var w = await Shown();
+        await Next(w, SetupStep.Installation);
+        File.WriteAllText(_ws.DevicesPath, "{\"Version\":99,\"Devices\":[]}");
+
+        await w.NextCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Not saved: ", w.Warning);
+        Assert.Contains("version 99", w.Warning);
+        Assert.Equal(SetupStep.Installation, w.Step);
+    }
     [AvaloniaFact]
     public async Task Next_on_installation_creates_one_installation_and_shares_it()
     {

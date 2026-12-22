@@ -1111,4 +1111,46 @@ public sealed class ShowTests : IDisposable
         await _show.LeaveAsync();
         window.Close();
     }
+
+    [AvaloniaFact]
+    public async Task A_part_that_fails_to_open_after_a_switch_says_so()
+    {
+        var show = _show;
+        show.Entered();
+        await Until(() => !show.IsSwitching, "the screen to be entered");
+        bool armed = false;
+        show.Effects.PropertyChanged += (_, _) => { if (armed && !show.IsSwitching) throw new InvalidOperationException("the part\nbroke " + new string('x', 200)); };
+        await Task.Yield();
+
+        armed = true;
+        show.EditedScene = show.Effects.Scenes[0];
+        await Until(() => show.Notice != null || !show.IsSwitching && show.Mode == ShowMode.Scene, "the part to be entered");
+        armed = false;
+
+        Assert.NotNull(show.Notice);
+        Assert.StartsWith($"'{show.Title}' could not be opened: the part broke", show.Notice);
+        Assert.InRange(show.Notice.Length, 1, 120);
+        Assert.DoesNotContain('\n', show.Notice);
+    }
+
+    private sealed class ThrowingPicker : IFilePicker
+    {
+        public Task<string?> PickMusicAsync() => throw new InvalidDataException("'song\n.mp3' is larger than 512 MB. " + new string('x', 300));
+        public Task<Stream?> OpenPackageAsync() => Task.FromResult<Stream?>(null);
+        public Task<Stream?> SavePackageAsync(string suggestedName) => Task.FromResult<Stream?>(null);
+    }
+
+    [Fact]
+    public async Task A_music_file_that_cannot_be_opened_says_so_in_one_short_line()
+    {
+        var doc = new ShowDocument(_ws, _time, a => a());
+        var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
+        var timeline = new TimelineViewModel(_ws, _settings, _engine, music, _player, new ThrowingPicker(), _time, a => a(), doc);
+
+        await timeline.OpenMusicCommand.ExecuteAsync(null);
+
+        Assert.InRange(timeline.Status.Length, 1, 120);
+        Assert.DoesNotContain('\n', timeline.Status);
+        Assert.EndsWith("…", timeline.Status);
+    }
 }

@@ -80,8 +80,8 @@ public static class ProjectPackage
                 bool belongs = parts.Length == 2 && IsPlainFileName(parts[1]) && parts[0] switch
                 {
                     Installations => IsInstallationFile(parts[1]),
-                    Shows => Ends(parts[1], ShowSuffix) && Workspace.IsFileName(parts[1][..^ShowSuffix.Length]),
-                    Music => Ends(parts[1], AnalysisSuffix) || IsMusic(parts[1]),
+                    Shows => Ends(parts[1], ShowSuffix) && IsPackageName(parts[1][..^ShowSuffix.Length]),
+                    Music => (Ends(parts[1], AnalysisSuffix) || IsMusic(parts[1])) && parts[1] == NetText.OneLine(parts[1], 128),
                     _ => false,
                 };
                 if (!belongs)
@@ -143,7 +143,7 @@ public static class ProjectPackage
                     // An analysis is named by the hash of its song: one that is there is as good.
                     if (File.Exists(target) && !analysis && !SameContent(target, path))
                         target = Path.Combine(ws.MusicFolder, Unique(Path.GetFileNameWithoutExtension(name),
-                            n => File.Exists(Path.Combine(ws.MusicFolder, n + Path.GetExtension(name)))) + Path.GetExtension(name));
+                            n => File.Exists(Path.Combine(ws.MusicFolder, n + Path.GetExtension(name))), 128 - Path.GetExtension(name).Length) + Path.GetExtension(name));
                     if (!File.Exists(target))
                     {
                         written.Add(target);
@@ -164,8 +164,8 @@ public static class ProjectPackage
                         report.Add($"Installation '{inst.Name}' is already here.");
                         continue;
                     }
-                    string newId = File.Exists(target) ? Unique(id, n => File.Exists(Path.Combine(ws.InstallationsFolder, n + Json))) : id;
-                    if (newId != id) inst.Name = Unique(inst.Name, n => InstallationChoice.Load(ws).Any(c => c.Name == n));
+                    string newId = File.Exists(target) ? Unique(id, n => File.Exists(Path.Combine(ws.InstallationsFolder, n + Json)), MaxName) : id;
+                    if (newId != id) inst.Name = Unique(inst.Name, n => InstallationChoice.Load(ws).Any(c => c.Name == n), 60);
                     written.Add(Path.Combine(ws.InstallationsFolder, newId + Json));
                     ws.SaveInstallation(newId, inst);
                     if (stops.TryGetValue(id, out var scan))
@@ -200,7 +200,7 @@ public static class ProjectPackage
                         t.MusicPath = musicPaths.GetValueOrDefault(FileNameOf(t.MusicPath!));
                         musicMissing |= t.MusicPath == null;
                     }
-                    string newName = File.Exists(target) ? Unique(name, n => File.Exists(Path.Combine(ws.ShowsFolder, n + ShowSuffix))) : name;
+                    string newName = File.Exists(target) ? Unique(name, n => File.Exists(Path.Combine(ws.ShowsFolder, n + ShowSuffix)), MaxName) : name;
                     written.Add(Path.Combine(ws.ShowsFolder, newName + ShowSuffix));
                     ws.SaveShow(newName, show);
                     report.Add(newName == name ? $"Show '{name}'." : $"Show '{name}' as '{newName}' (another show of that name is here already).");
@@ -225,7 +225,7 @@ public static class ProjectPackage
         }
     }
 
-    private const int MaxDeviceLeds = 10_000, MaxLeds = 100_000;
+    private const int MaxDeviceLeds = 10_000, MaxLeds = 100_000, MaxName = 64;
 
     /// <summary>An installation of a package is somebody else's word: what the app would choke on (huge LED counts,
     /// LEDs of devices it does not have, positions that are no numbers) or carry on (text that is no short line, an
@@ -246,6 +246,9 @@ public static class ProjectPackage
             if (inst.Devices == null || inst.Leds == null) return "a list is missing"; // the store refuses these already
             if (inst.Devices.Contains(null!)) return "a device is empty";
             if (inst.Leds.Contains(null!)) return "an LED is empty";
+            foreach (var (group, members) in inst.DeviceGroups)
+                if (!IsShortLine(group) || members == null || members.Exists(m => inst.Devices.TrueForAll(d => d.Id != m)))
+                    return "a device group has a name that is no short line, or members that are not devices of it";
             var sizes = new Dictionary<string, int>();
             long all = 0;
             foreach (var d in inst.Devices)
@@ -273,12 +276,16 @@ public static class ProjectPackage
         }
     }
 
+    /// <summary>A show or installation name from a package: a file name the workspace takes, and also one short line (Linux
+    /// and Android allow line breaks and 250 characters in a file name; names reach the reports and the pickers).</summary>
+    private static bool IsPackageName(string name) => Workspace.IsFileName(name) && name == NetText.OneLine(name, MaxName);
+
     /// <summary>"&lt;id&gt;.json" or "&lt;id&gt;.stops.json" with an id the workspace takes.</summary>
     private static bool IsInstallationFile(string name)
     {
         if (!Ends(name, Json)) return false;
         string id = StopsOf(name) ?? name[..^Json.Length];
-        return Workspace.IsFileName(id) && !id.EndsWith(StopsSuffix, StringComparison.OrdinalIgnoreCase) && !id.EndsWith(DraftSuffix, StringComparison.OrdinalIgnoreCase);
+        return IsPackageName(id) && !id.EndsWith(StopsSuffix, StringComparison.OrdinalIgnoreCase) && !id.EndsWith(DraftSuffix, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The installation id if this file name is one's stops ("&lt;id&gt;.stops.json"), else null.</summary>
@@ -344,10 +351,15 @@ public static class ProjectPackage
     /// <summary>The file name of a path written on any platform.</summary>
     private static string FileNameOf(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
 
-    private static string Unique(string name, Func<string, bool> taken)
+    /// <summary>"name (2)", "name (3)", … the first one not <paramref name="taken"/>; the name is cut so that the whole
+    /// stays within <paramref name="max"/> characters.</summary>
+    private static string Unique(string name, Func<string, bool> taken, int max)
     {
         for (int n = 2; ; n++)
-            if (!taken($"{name} ({n})")) return $"{name} ({n})";
+        {
+            string suffix = $" ({n})", candidate = NetText.OneLine(name, max - suffix.Length) + suffix;
+            if (!taken(candidate)) return candidate;
+        }
     }
 
     private static bool SameContent(string a, string b) =>

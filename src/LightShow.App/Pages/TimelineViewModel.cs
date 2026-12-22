@@ -663,7 +663,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             if (_picker != null && await _picker.PickMusicAsync() is { } path) await LoadMusicAsync(path);
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e) { Status = NetText.OneLine(e.Message, 120, "…"); }
     }
 
     /// <summary>Makes the file the selected timeline's music: analysed (or read from the analysis kept), shown, and

@@ -143,9 +143,6 @@ public sealed class Workspace
         }
 
         if (s == null) throw new InvalidDataException($"'{SettingsPath}' does not contain settings.");
-        if (s.Version > AppSettings.CurrentVersion)
-            throw new InvalidDataException(
-                $"'{SettingsPath}' is settings version {s.Version}; this program reads up to version {AppSettings.CurrentVersion}. Update the program to open it.");
         s.AudioLatencyMs ??= new(); // an explicit JSON null
         return s;
     }

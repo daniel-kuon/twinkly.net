@@ -695,6 +695,8 @@ public sealed class BakeTests : IDisposable
         return stream;
     }
 
+    private const string Long70 = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+
     [Theory]
     [InlineData("../evil.json")]
     [InlineData("installations/../../evil.json")]
@@ -708,6 +710,14 @@ public sealed class BakeTests : IDisposable
     [InlineData("backup/index.json")]
     [InlineData("music/evil.exe")]
     [InlineData("music/song.mp3.lnk")]
+    [InlineData("installations/" + Long70 + ".json")] // names that are no short line: Linux and Android allow them as file names
+    [InlineData("installations/" + Long70 + ".stops.json")]
+    [InlineData("installations/a\u0085b.json")]
+    [InlineData("shows/" + Long70 + ".show.json")]
+    [InlineData("shows/a\u0085b.show.json")]
+    [InlineData("shows/a\nb.show.json")]
+    [InlineData("music/" + Long70 + Long70 + ".mp3")]
+    [InlineData("music/a\u0085b.mp3")]
     public void A_package_with_a_file_that_would_land_elsewhere_is_refused_whole(string name)
     {
         var inst = Installation("a");
@@ -917,6 +927,10 @@ public sealed class BakeTests : IDisposable
             case "address with a space": device["Address"] = "a b"; break;
             case "id with a line break": device["Id"] = "a\nb"; break;
             case "an empty driver": device["Driver"] = ""; break;
+            case "null group list": json["DeviceGroups"] = new System.Text.Json.Nodes.JsonObject { ["g"] = null }; break;
+            case "group of an unknown device": json["DeviceGroups"] = new System.Text.Json.Nodes.JsonObject { ["g"] = new System.Text.Json.Nodes.JsonArray("zz") }; break;
+            case "group name with a line break": json["DeviceGroups"] = new System.Text.Json.Nodes.JsonObject { ["g\nh"] = new System.Text.Json.Nodes.JsonArray("a") }; break;
+            case "group name of 65 characters": json["DeviceGroups"] = new System.Text.Json.Nodes.JsonObject { [new string('g', 65)] = new System.Text.Json.Nodes.JsonArray("a") }; break;
             case "position 1e39": led["Position"]!["X"] = 1e39; break;
             default: throw new ArgumentException(row);
         }
@@ -938,6 +952,10 @@ public sealed class BakeTests : IDisposable
     [InlineData("id with a line break")]
     [InlineData("an empty driver")]
     [InlineData("position 1e39")]
+    [InlineData("null group list")]
+    [InlineData("group of an unknown device")]
+    [InlineData("group name with a line break")]
+    [InlineData("group name of 65 characters")]
     public void A_package_with_bad_installation_data_imports_nothing(string row)
     {
         var other = Workspace.Open(Path.Combine(_root, "other"));
@@ -971,5 +989,27 @@ public sealed class BakeTests : IDisposable
         }
         Assert.All(report, line => Assert.DoesNotContain('\n', line));
         Assert.Equal(Leds, imported.Leds.Count); // the rest came as it was
+    }
+
+    [Fact]
+    public void A_name_made_unique_stays_within_the_cap()
+    {
+        string name = new('n', 60), longShow = new('s', 64);
+        var inst = Installation("a");
+        inst.Name = name;
+        _ws.SaveInstallation("x", inst);
+        _ws.SaveShow(longShow, new Show { Scenes = [RedScene] });
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        var taken = Installation("b"); // another installation of that id and name, and another show of that name, are there already
+        taken.Name = name;
+        other.SaveInstallation("x", taken);
+        other.SaveShow(longShow, new Show { Timelines = [new Timeline { Name = "Song 2", Length = 7 }] });
+
+        ProjectPackage.Import(other, Export());
+
+        Assert.Equal(2, other.InstallationIds().Count);
+        Assert.All(other.InstallationIds(), id => Assert.InRange(other.LoadInstallation(id).Name.Length, 1, 60));
+        Assert.Equal(2, other.ShowNames().Count);
+        Assert.All(other.ShowNames(), n => Assert.InRange(n.Length, 1, 64));
     }
 }

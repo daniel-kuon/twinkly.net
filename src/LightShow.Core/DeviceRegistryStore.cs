@@ -31,9 +31,6 @@ public static class DeviceRegistryStore
         }
 
         if (r == null) throw new InvalidDataException($"'{path}' does not contain a device registry.");
-        if (r.Version > DeviceRegistry.CurrentVersion)
-            throw new InvalidDataException(
-                $"'{path}' is device registry version {r.Version}; this program reads up to version {DeviceRegistry.CurrentVersion}. Update the program to open it.");
         return r;
     }
 }
