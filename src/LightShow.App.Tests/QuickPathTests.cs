@@ -47,7 +47,7 @@ public sealed class QuickPathTests : IDisposable
     {
         var ws = Workspace.Open(_root);
         ws.SaveInstallation("a", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", Leds, ColorFormat.Rgb)]));
-        var shell = App.CreateShell(ws, new AppSettings());
+        var shell = TestShell.Create(ws, new AppSettings());
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 700, Content = new Views.MainView { DataContext = shell } }; // wide: the Show screen has its side panels open
         window.Show();
 

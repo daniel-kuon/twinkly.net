@@ -49,10 +49,6 @@ public partial class App : Application
         return shell;
     }
 
-    /// <summary>A shell over this workspace with these settings, without platform services (tests).</summary>
-    public static ShellViewModel CreateShell(Workspace workspace, AppSettings settings) =>
-        ConfigureServices(workspace, settings).BuildServiceProvider().GetRequiredService<ShellViewModel>();
-
     // Short timeout: the controllers are on the local network, and a wrong address should fail while the user watches.
     private static readonly HttpClient DeviceHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
 
@@ -78,7 +74,12 @@ public partial class App : Application
             }))
             .AddSingleton<OutputEngine>()
             .AddSingleton<ShowDocument>()
-            .AddSingleton<PageViewModel, DevicesViewModel>()
+            // The wizard drives the Devices and the Scan screen's own view models; it comes first in the navigation.
+            .AddSingleton<DevicesViewModel>()
+            .AddSingleton<PageViewModel>(s => new SetupWizardViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<DevicesViewModel>(),
+                s.GetRequiredService<ScanPageViewModel>(), s.GetService<ICameraSource>() != null,
+                title => s.GetRequiredService<ShellViewModel>().NavigateCommand.Execute(title)))
+            .AddSingleton<PageViewModel>(s => s.GetRequiredService<DevicesViewModel>())
             .AddSingleton<PageViewModel>(s => new InstallationsViewModel(workspace, s.GetRequiredService<AppSettings>(),
                 () =>
                 {

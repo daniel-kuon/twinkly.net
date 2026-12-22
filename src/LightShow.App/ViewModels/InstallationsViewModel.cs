@@ -107,11 +107,7 @@ public sealed partial class InstallationItemViewModel : ObservableObject
     public IReadOnlyList<DeviceChoice> Devices { get; }
     public ObservableCollection<DeviceGroupViewModel> Groups { get; } = [];
 
-    public ScanState ScanState =>
-        // An LED the scan placed has a confidence above zero; a hand-placed one is Manual.
-        !Installation.Leds.Any(l => l.Confidence > 0 || l.Status == LedStatus.Manual) ? ScanState.Unscanned
-        : Installation.NeedsRescan ? ScanState.NeedsRescan
-        : ScanState.Scanned;
+    public ScanState ScanState => InstallationsViewModel.StateOf(Installation);
 
     public string ScanStateText => ScanState switch
     {
@@ -316,6 +312,13 @@ public sealed partial class InstallationsViewModel : PageViewModel
         Items.Add(item);
         Selected = item;
     }
+
+    /// <summary>Whether the installation has a scan, and whether that scan still fits its devices.</summary>
+    internal static ScanState StateOf(Installation installation) =>
+        // An LED the scan placed has a confidence above zero; a hand-placed one is Manual.
+        !installation.Leds.Any(l => l.Confidence > 0 || l.Status == LedStatus.Manual) ? ScanState.Unscanned
+        : installation.NeedsRescan ? ScanState.NeedsRescan
+        : ScanState.Scanned;
 
     /// <summary>The errors a file operation fails with for reasons outside the program (disk, rights, damaged file).</summary>
     internal static bool IsFileError(Exception e) => e is IOException or UnauthorizedAccessException or InvalidDataException;

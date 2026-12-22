@@ -20,7 +20,8 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>How long the next screen waits for the one before to stop; then it is entered anyway, with a notice.</summary>
     public TimeSpan LeaveWait { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <param name="pages">The screens in navigation order (from the service container); the first one shows at the start.</param>
+    /// <param name="pages">The screens in navigation order (from the service container). The first one shows at the
+    /// start; the wizard ("New lights") is passed over unless this is the first start.</param>
     /// <param name="document">The open show: its question (<see cref="ShowDocument.ConfirmText"/>) is shown above
     /// every screen, and unsaved changes of the last session are offered again.</param>
     /// <param name="settings">Where the installation picked in the top bar is kept for every screen
@@ -54,7 +55,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 OnPropertyChanged(nameof(CanChangeShow));
                 OnPropertyChanged(nameof(CanPickInstallation));
             };
-        CurrentPage = Pages[0];
+        // The wizard heads the navigation, but the app opens on it only when there is nothing yet to work with.
+        CurrentPage = Pages.FirstOrDefault(p => p is not SetupWizardViewModel { IsFirstStart: false }) ?? Pages[0];
     }
 
     public IReadOnlyList<PageViewModel> Pages { get; }
@@ -73,12 +75,13 @@ public sealed partial class ShellViewModel : ObservableObject
     /// picker can be moved in steps, see <see cref="OnCurrentPageChanged"/>.</summary>
     [ObservableProperty] public partial ObservableCollection<InstallationChoice>? Installations { get; private set; }
 
-    /// <summary>False while the current screen is changing its part (a step of the Scan screen or a part of the Show
-    /// screen is still stopping) or bakes: the installation is not to be changed under it.</summary>
+    /// <summary>False while the current screen is changing its part (a step of the Scan screen or of the wizard, or a
+    /// part of the Show screen is still stopping) or bakes: the installation is not to be changed under it.</summary>
     public bool CanPickInstallation =>
         !IsSwitching(CurrentPage) && CurrentPage is not (BakeViewModel { IsBusy: true } or BackupPageViewModel { Bake.IsBusy: true });
 
-    private static bool IsSwitching(object? page) => page is ScanPageViewModel { IsSwitching: true } or ShowViewModel { IsSwitching: true };
+    private static bool IsSwitching(object? page) =>
+        page is ScanPageViewModel { IsSwitching: true } or ShowViewModel { IsSwitching: true } or SetupWizardViewModel { IsSwitching: true };
 
     /// <summary>The Show screen, for what the top bar has of it: the show's file and undo.</summary>
     public ShowViewModel? ShowPage { get; }

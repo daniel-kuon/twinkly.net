@@ -71,15 +71,15 @@ public sealed partial class DeviceItemViewModel : ObservableObject
 
     /// <summary>The controller's firmware version (at most 20 characters, one line), once it was connected and if its driver knows it.</summary>
     [ObservableProperty] public partial string? Firmware { get; private set; }
-    /// <summary>One line when the driver does not know this firmware: frames or movies may not arrive.</summary>
+    /// <summary>One line (at most 120 characters) when the driver does not know this firmware: frames or movies may not arrive.</summary>
     [ObservableProperty] public partial string? FirmwareNote { get; private set; }
 
     /// <summary>The device answered: shows that and what it says about itself. The firmware string comes from the
     /// network, so only a short piece of it is shown, on one line.</summary>
     internal void Connected(ILightDevice device)
     {
-        Firmware = device.Firmware is { } f ? string.Concat(f.Take(20).Select(c => char.IsControl(c) ? ' ' : c)) : null;
-        FirmwareNote = device.FirmwareNote;
+        Firmware = device.Firmware is { } f ? NetText.OneLine(f, 20) : null;
+        FirmwareNote = device.FirmwareNote is { } n ? NetText.OneLine(n, 120) : null;
         Status = "Connected";
     }
 

@@ -181,6 +181,10 @@
       <Setter Property="MaxWidth" Value="420" />
       <Setter Property="HorizontalAlignment" Value="Left" />
     </Style>
+    <!-- A remark that something may go wrong (with .hint) -->
+    <Style Selector="TextBlock.warn">
+      <Setter Property="Foreground" Value="Orange" />
+    </Style>
     <!-- A section of a panel and the text of its heading -->
     <Style Selector="Expander">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -219,6 +223,11 @@
     </Style>
     <Style Selector="Border.warning TextBlock">
       <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <!-- A question with its answers beside it, above or below what it is about -->
+    <Style Selector="Border.question">
+      <Setter Property="Background" Value="#40FFA000" />
+      <Setter Property="Padding" Value="8" />
     </Style>
     <!-- Formulas -->
     <Style Selector="TextBox.mono">

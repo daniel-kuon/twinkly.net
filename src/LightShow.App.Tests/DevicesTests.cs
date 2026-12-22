@@ -477,6 +477,19 @@ public sealed class DevicesTests : IDisposable
         Assert.Null(vm.Items[0].FirmwareNote);
     }
 
+    [Fact]
+    public async Task What_does_not_print_in_a_firmware_string_or_note_is_blanked_and_the_note_is_clipped()
+    {
+        // A right-to-left override, a zero-width space and a line separator; a tree that must not be cut in half.
+        _net["10.0.0.3"] = new NotedDevice(new VirtualDevice("cc", 10), "1\u202E2\u200B3" + new string('x', 14) + "\U0001F384", new string('n', 119) + "\U0001F384\u2028y");
+        Register(new DeviceInfo("cc", "virtual", "10.0.0.3", "Odd", 10, ColorFormat.Rgb));
+        var vm = Vm();
+        await vm.Items[0].ConnectCommand.ExecuteAsync(null);
+
+        Assert.Equal("1 2 3" + new string('x', 14), vm.Items[0].Firmware);
+        Assert.Equal(new string('n', 119), vm.Items[0].FirmwareNote);
+    }
+
     [AvaloniaFact]
     public async Task The_device_detail_shows_the_firmware_its_note_and_test_colors()
     {
@@ -494,7 +507,7 @@ public sealed class DevicesTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         Assert.Contains(Shown(), t => t.Text == "fw 3.1.0");
-        Assert.Contains(Shown(), t => t.Text == vm.Items[0].FirmwareNote && t.Classes.Contains("hint"));
+        Assert.Contains(Shown(), t => t.Text == vm.Items[0].FirmwareNote && t.Classes.Contains("hint") && t.Classes.Contains("warn"));
         var button = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Button>(), b => b.Content as string == "Test colors");
         Assert.Same(vm.Items[0].TestColorsCommand, button.Command);
     }
@@ -718,7 +731,7 @@ public sealed class DevicesTests : IDisposable
     public void The_devices_screen_renders_in_the_shell()
     {
         Register(Tree with { Timing = new FrameCostModel(10, 0.2, 30, 0) });
-        var shell = App.CreateShell(_ws, new AppSettings());
+        var shell = TestShell.Create(_ws, new AppSettings());
         var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new MainView { DataContext = shell } };
         window.Show();
         var vm = (DevicesViewModel)shell.CurrentPage;

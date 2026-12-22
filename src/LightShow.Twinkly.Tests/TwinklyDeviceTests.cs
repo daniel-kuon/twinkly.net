@@ -199,6 +199,10 @@ public class TwinklyDeviceTests
         await device.ConnectAsync(TestContext.Current.CancellationToken);
         Assert.Equal("Firmware 9 9 is new to LightShow: frames or movies may not arrive.", device.FirmwareNote);
 
+        fake.Firmware = "8\\u202e8\\u2028" + new string('x', 16) + "\\ud83c\\udf84"; // turns the reading direction, a line separator, a pair at the cut
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+        Assert.Equal($"Firmware 8 8 {new string('x', 16)} is new to LightShow: frames or movies may not arrive.", device.FirmwareNote);
+
         fake.Firmware = "2.11.0"; // updated or downgraded meanwhile
         await device.ConnectAsync(TestContext.Current.CancellationToken);
         Assert.Equal("2.11.0", device.Firmware);

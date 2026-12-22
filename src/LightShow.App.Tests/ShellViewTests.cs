@@ -36,7 +36,7 @@ public sealed class ShellViewTests : IDisposable
         var window = new Window
         {
             Width = width, Height = 700,
-            Content = new MainView { DataContext = App.CreateShell(Workspace.Open(_root), new AppSettings()) },
+            Content = new MainView { DataContext = TestShell.Create(Workspace.Open(_root), new AppSettings()) },
         };
         window.Show();
         return (window, window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Nav"));
@@ -47,7 +47,7 @@ public sealed class ShellViewTests : IDisposable
     {
         var (_, nav) = Show(1200);
         Assert.Equal(Dock.Left, DockPanel.GetDock(nav));
-        Assert.Equal(7, nav.ItemCount);
+        Assert.Equal(8, nav.ItemCount);
         Assert.Equal(Orientation.Vertical, nav.GetVisualDescendants().OfType<StackPanel>().First().Orientation);
         Assert.Equal(["Setup", "Output"], GroupHeaders(nav).Where(t => t.IsEffectivelyVisible).Select(t => t.Text));
     }
@@ -58,7 +58,7 @@ public sealed class ShellViewTests : IDisposable
         var (_, nav) = Show(400);
         Assert.Equal(Dock.Bottom, DockPanel.GetDock(nav));
         Assert.Equal(Orientation.Horizontal, nav.GetVisualDescendants().OfType<StackPanel>().First().Orientation);
-        Assert.Equal(7, GroupHeaders(nav).Count);
+        Assert.Equal(8, GroupHeaders(nav).Count);
         Assert.DoesNotContain(GroupHeaders(nav), t => t.IsEffectivelyVisible); // tabs have no room for them
     }
 
@@ -67,11 +67,11 @@ public sealed class ShellViewTests : IDisposable
     {
         var (window, nav) = Show(1200);
         var shell = (ShellViewModel)((MainView)window.Content!).DataContext!;
-        nav.SelectedIndex = 6;
+        nav.SelectedIndex = 7;
         Dispatcher.UIThread.RunJobs();
         Assert.IsType<SettingsViewModel>(shell.CurrentPage);
         Assert.Single(window.GetVisualDescendants().OfType<SettingsView>());
-        nav.SelectedIndex = 5;
+        nav.SelectedIndex = 6;
         Dispatcher.UIThread.RunJobs();
         Assert.IsType<BackupPageViewModel>(shell.CurrentPage);
         Assert.Single(window.GetVisualDescendants().OfType<BackupView>());
@@ -91,7 +91,7 @@ public sealed class ShellViewTests : IDisposable
         var workspace = Workspace.Open(_root);
         workspace.SaveInstallation("tree", new LightShow.Core.Installation { Name = "Christmas tree" });
         workspace.SaveShow("Xmas", new LightShow.Effects.Show());
-        var shell = App.CreateShell(workspace, new AppSettings());
+        var shell = TestShell.Create(workspace, new AppSettings());
         var window = new Window { Width = 1100, Height = 760, Content = new MainView { DataContext = shell } };
         window.Show();
         foreach (var (title, file) in ((string, string)[])[("Bake", "nav-bake.png"), ("Backup", "backup.png"), ("Settings", "settings.png"), ("Devices", "devices.png"), ("Installations", "installations.png")])

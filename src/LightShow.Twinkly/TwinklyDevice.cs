@@ -84,7 +84,7 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         Firmware = firmware.Version;
         // The version comes from the network: 20 characters of it, on one line.
         FirmwareNote = TwinklyProtocol.IsKnown(firmware.Version) ? null
-            : $"Firmware {string.Concat(firmware.Version.Take(20).Select(c => char.IsControl(c) ? ' ' : c))} is new to LightShow: frames or movies may not arrive.";
+            : $"Firmware {NetText.OneLine(firmware.Version, 20)} is new to LightShow: frames or movies may not arrive.";
         _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
         _udp.Connect(_address, TwinklyUdp.Port);
         _mode = null; // a reconnect must set the mode again

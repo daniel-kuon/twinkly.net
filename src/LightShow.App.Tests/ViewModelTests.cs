@@ -8,15 +8,18 @@ public sealed class ViewModelTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-vm-" + Guid.NewGuid().ToString("N"));
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
-    private ShellViewModel Shell() => App.CreateShell(Workspace.Open(_root), new AppSettings());
+    private ShellViewModel Shell() => TestShell.Create(Workspace.Open(_root), new AppSettings());
 
     [Fact]
-    public void Shell_lists_the_screens_in_groups_and_starts_on_devices()
+    public void Shell_lists_the_screens_in_groups_and_starts_on_the_wizard_the_first_time()
     {
         var shell = Shell();
-        Assert.Equal(["Devices", "Installations", "Scan", "Show", "Bake", "Backup", "Settings"], shell.Pages.Select(p => p.Title));
-        Assert.Equal(["Setup", null, null, null, "Output", null, null], shell.Pages.Select(p => p.GroupHeader));
-        Assert.Equal("Devices", shell.CurrentPage.Title);
+        Assert.Equal(["New lights", "Devices", "Installations", "Scan", "Show", "Bake", "Backup", "Settings"], shell.Pages.Select(p => p.Title));
+        Assert.Equal(["Setup", null, null, null, null, "Output", null, null], shell.Pages.Select(p => p.GroupHeader));
+        Assert.Equal("New lights", shell.CurrentPage.Title); // nothing is set up yet
+
+        Workspace.Open(_root).SaveInstallation("tree", new LightShow.Core.Installation { Name = "Tree" });
+        Assert.Equal("Devices", Shell().CurrentPage.Title);
     }
 
     [Fact]
@@ -37,7 +40,7 @@ public sealed class ViewModelTests : IDisposable
     {
         var shell = Shell();
         shell.NavigateCommand.Execute("Nope");
-        Assert.Equal("Devices", shell.CurrentPage.Title);
+        Assert.Equal("New lights", shell.CurrentPage.Title);
     }
 
     [Fact]

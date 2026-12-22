@@ -98,6 +98,9 @@
       <ContentControl.DataTemplates>
         <!-- Order matters: the first template whose type fits is used, so the PageViewModel placeholder (which fits
              every screen) must stay last. -->
+        <DataTemplate x:DataType="pages:SetupWizardViewModel">
+          <pages:SetupWizardView />
+        </DataTemplate>
         <DataTemplate x:DataType="vm:DevicesViewModel">
           <views:DevicesView />
         </DataTemplate>

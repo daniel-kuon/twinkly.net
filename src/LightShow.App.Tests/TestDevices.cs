@@ -1,8 +1,20 @@
 using System.Runtime.CompilerServices;
 using LightShow.App.ViewModels;
 using LightShow.Core;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LightShow.App.Tests;
+
+/// <summary>The app's shell as <see cref="App.ConfigureServices"/> builds it, without a network: the search finds
+/// nothing and no address answers. (A first start opens the wizard, which searches.)</summary>
+internal static class TestShell
+{
+    public static ShellViewModel Create(Workspace workspace, AppSettings settings) =>
+        App.ConfigureServices(workspace, settings)
+            .AddSingleton<IDeviceDiscovery>(new ListDiscovery([]))
+            .AddSingleton<DeviceFactory>((_, _) => new FlakyDevice(new VirtualDevice("nobody", 1)) { FailConnects = int.MaxValue })
+            .BuildServiceProvider().GetRequiredService<ShellViewModel>();
+}
 
 /// <summary>A network search that finds exactly the given devices.</summary>
 internal sealed class ListDiscovery(List<DiscoveredDevice> found) : IDeviceDiscovery

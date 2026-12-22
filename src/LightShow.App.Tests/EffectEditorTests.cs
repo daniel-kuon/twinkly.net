@@ -804,7 +804,7 @@ public sealed class EffectEditorTests : IDisposable
     public void The_editor_renders_and_showing_it_changes_no_stored_value()
     {
         _settings.DisplayUnit = CoordinateUnit.Percent; // sliders up to 100
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var vm = shell.ShowPage!.Effects;
         vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "sphere");
         vm.AddLayerCommand.Execute(null);
@@ -830,7 +830,7 @@ public sealed class EffectEditorTests : IDisposable
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_editor_shows_balls_keys_with_easing_and_a_formula()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var vm = shell.ShowPage!.Effects;
         vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "balls");
         vm.AddLayerCommand.Execute(null);

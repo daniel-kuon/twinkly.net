@@ -608,7 +608,7 @@ public sealed class TimelineTests : IDisposable
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public async Task The_scene_and_timeline_parts_edit_one_show_without_saving_in_between()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var show = shell.Pages.OfType<ShowViewModel>().Single();
         var (effects, timeline) = (show.Effects, show.Timeline);
 
@@ -674,7 +674,7 @@ public sealed class TimelineTests : IDisposable
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_screen_renders_and_a_clip_is_dragged_and_resized_in_the_lanes()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
@@ -987,7 +987,7 @@ public sealed class TimelineTests : IDisposable
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void The_right_button_draws_the_loop_selection_and_an_effect_is_dragged_from_the_list_onto_a_track()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
@@ -1347,7 +1347,7 @@ public sealed class TimelineTests : IDisposable
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void In_the_lanes_the_tilt_wheel_moves_the_playhead_and_the_main_wheel_still_scrolls_and_zooms()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();

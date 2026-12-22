@@ -230,7 +230,7 @@ public sealed class ScanPageTests : IDisposable
     [AvaloniaFact]
     public void The_installations_scan_button_opens_the_scan_step()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
         shell.NavigateCommand.Execute("Scan");
         page.Step = ScanStep.Correct;
@@ -248,7 +248,7 @@ public sealed class ScanPageTests : IDisposable
     [AvaloniaFact]
     public void The_top_bar_follows_the_step()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
@@ -469,7 +469,7 @@ public sealed class ScanPageTests : IDisposable
         _ws.DeleteInstallation("b");
         _ws.SaveInstallation("tree", tree);
 
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
         window.Show();
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();

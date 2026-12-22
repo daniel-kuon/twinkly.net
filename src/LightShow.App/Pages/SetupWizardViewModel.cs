@@ -1,0 +1,588 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using Avalonia.Data.Converters;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LightShow.App.Controls;
+using LightShow.App.ViewModels;
+using LightShow.Core;
+
+namespace LightShow.App.Pages;
+
+/// <summary>The steps of the "New lights" page.</summary>
+public enum SetupStep { Lights, Installation, Speed, Scan, Fix, Check, Done }
+
+/// <summary>A device of the device list with a tick: "set this one up".</summary>
+public sealed partial class SetupDevice(DeviceItemViewModel item, bool use) : ObservableObject
+{
+    public DeviceItemViewModel Item => item;
+    [ObservableProperty] public partial bool Use { get; set; } = use;
+}
+
+/// <summary>The "New lights" page: walks new lights from the network to a checked scan, step by step. It owns no
+/// device, scan or correction logic: it drives the Devices screen's and the Scan screen's own view models (only one
+/// page is entered at a time) and writes the installation the way the Installations screen does. Nothing lights
+/// before a button that says so is pressed; the step that is left stops what it lit before the next can be used.</summary>
+public sealed partial class SetupWizardViewModel : PageViewModel
+{
+    private const string SlowToStop = "The last step is slow to stop. If lights are still on, wait a moment.";
+
+    private readonly Workspace _workspace;
+    private readonly AppSettings _settings;
+    private readonly Action<string>? _navigate;
+    private readonly Dictionary<string, bool> _ticks = []; // by device id: the ticks the user set, and all of them once Next left Lights
+    private HashSet<string>? _members;                     // the devices that hang in an installation; read when first asked after entering
+    private Task _leaving = Task.CompletedTask;
+    private bool _isCurrent;   // the page is the one showing
+    private bool _switching;   // the step that was left is still stopping
+    private bool _busy;        // Next is checking or writing
+    private bool _searched;    // this run has searched the network
+    private bool _scanEntered; // the Scan screen's view model is entered (for one of the steps Scan, Fix, Check)
+    private bool _nameEdited, _settingName;
+    private string? _createdId, _createdName;      // the installation this run created
+    private (ScanMode Mode, double Size)? _shape;  // what step 2 chose, until the Scan step has taken it
+    private int _needALook;                        // for the Fix hint
+    private bool _checkTree = true;                // for the Check hint
+
+    /// <param name="hasCamera">A camera service is registered (cameras are not listed up front: that can hang).</param>
+    /// <param name="navigate">Shows the screen with this title.</param>
+    public SetupWizardViewModel(Workspace workspace, AppSettings settings, DevicesViewModel devices, ScanPageViewModel scanPage,
+        bool hasCamera, Action<string>? navigate = null) : base("New lights", "Setup")
+    {
+        (_workspace, _settings, _navigate, Devices, ScanPage, HasCamera) = (workspace, settings, navigate, devices, scanPage, hasCamera);
+        try { IsFirstStart = devices.Items.Count == 0 && devices.Notice == null && workspace.InstallationIds().Count == 0; }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { /* not readable is not "nothing there" */ }
+
+        devices.Items.CollectionChanged += ItemsChanged;
+        devices.DiscoverCommand.PropertyChanged += (_, _) => Refresh();
+        scanPage.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanPageViewModel.IsSwitching)) Refresh(); };
+        scanPage.Scan.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanViewModel.IsBusy)) Refresh(); };
+    }
+
+    /// <summary>How long a step waits for the one before to stop; then it is entered anyway (as the shell's).</summary>
+    public TimeSpan LeaveWait { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>No device and no installation when the app started: it opens on this page.</summary>
+    public bool IsFirstStart { get; }
+    public DevicesViewModel Devices { get; }
+    public ScanPageViewModel ScanPage { get; }
+    public bool HasCamera { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLights), nameof(IsInstallation), nameof(IsSpeed), nameof(IsScan), nameof(IsFixOrCheck), nameof(IsDone), nameof(Hint))]
+    public partial SetupStep Step { get; private set; }
+    public IReadOnlyList<SetupStep> Steps { get; } = Enum.GetValues<SetupStep>();
+    public static FuncValueConverter<SetupStep, string> StepLabel { get; } = new(s => $"{(int)s + 1} {s}");
+
+    public bool IsLights => Step == SetupStep.Lights;
+    public bool IsInstallation => Step == SetupStep.Installation;
+    public bool IsSpeed => Step == SetupStep.Speed;
+    public bool IsScan => Step == SetupStep.Scan;
+    public bool IsFixOrCheck => Step is SetupStep.Fix or SetupStep.Check;
+    public bool IsDone => Step == SetupStep.Done;
+
+    /// <summary>The step that was left is still stopping what it did, or Next is at work: nothing can be done meanwhile.</summary>
+    public bool IsSwitching => _switching || _busy || ScanPage.IsSwitching;
+    /// <summary>Back and Next can be pressed: nothing is switching, capturing or searching.</summary>
+    public bool CanGo => !IsSwitching && !ScanPage.Scan.IsBusy && !Devices.DiscoverCommand.IsRunning;
+    /// <summary>The step that shows can be used: nothing is switching and no question is open.</summary>
+    public bool CanUse => !IsSwitching && ConfirmText == null;
+
+    /// <summary>One line: what to do on this step.</summary>
+    public string Hint => Step switch
+    {
+        SetupStep.Lights => "Tick the lights to set up. Test colors shows which string is which.",
+        SetupStep.Installation => "Where do these lights hang? Name it and pick its shape.",
+        SetupStep.Speed => "Optional: test how fast each controller shows frames. Next skips it.",
+        SetupStep.Scan => "Capture the lights with the camera, then save.",
+        SetupStep.Fix => _needALook == 0 ? "Nothing to fix: every LED was found."
+            : $"{_needALook} LEDs need a look. Fix automatically, then check the rest in the list.",
+        SetupStep.Check => _checkTree ? "Stand where you did not scan from, then Capture and check."
+            : "Switch the slice on and move it: the lit band should stay clean.",
+        _ => "Ready. Pick what to do next.",
+    };
+
+    /// <summary>What keeps Next from going on, or what the user should know about the choice (one line, at most 120 characters).</summary>
+    [ObservableProperty] public partial string? Warning { get; private set; }
+
+    // ----- step 1: lights -----
+
+    /// <summary>Every device of the device list, in its order.</summary>
+    public ObservableCollection<SetupDevice> Lights { get; } = [];
+    /// <summary>The ticked devices, in the order of the device list (the chain order of a new installation).</summary>
+    public IEnumerable<DeviceItemViewModel> Ticked => Lights.Where(l => l.Use).Select(l => l.Item);
+
+    // ----- step 2: installation -----
+
+    [ObservableProperty] public partial bool IsNew { get; set; } = true;
+    [ObservableProperty] public partial string Name { get; set; } = "";
+    public ObservableCollection<InstallationChoice> Existing { get; } = [];
+    [ObservableProperty] public partial InstallationChoice? ExistingChoice { get; set; }
+
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ModeIndex), nameof(IsTree), nameof(Size), nameof(SizeLabel))]
+    public partial ScanMode Mode { get; set; } = ScanMode.Tree3D;
+    /// <summary>For the choice box: 0 tree, 1 wall (as <see cref="ScanViewModel.ModeIndex"/>).</summary>
+    public int ModeIndex { get => (int)Mode; set => Mode = (ScanMode)Math.Clamp(value, 0, 1); }
+    public bool IsTree => Mode == ScanMode.Tree3D;
+    /// <summary>Height of the lit part of the tree in meters, 0.1 to 50.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Size))] public partial double TreeHeight { get; set; } = 2.0;
+    /// <summary>Width of the lit area of the wall in meters, 0.1 to 50.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Size))] public partial double WallWidth { get; set; } = 1.0;
+    /// <summary>The size of the shape that is picked, for the one box that shows it.</summary>
+    public double Size
+    {
+        get => IsTree ? TreeHeight : WallWidth;
+        set { if (IsTree) TreeHeight = value; else WallWidth = value; }
+    }
+    public string SizeLabel => IsTree ? "Tree height" : "Wall width";
+
+    partial void OnTreeHeightChanged(double value)
+    {
+        if (NumberText.Clamp(value, 0.1, 50) is var inRange && inRange != value) TreeHeight = inRange; // comes back here
+    }
+
+    partial void OnWallWidthChanged(double value)
+    {
+        if (NumberText.Clamp(value, 0.1, 50) is var inRange && inRange != value) WallWidth = inRange;
+    }
+
+    /// <summary>The installation the wizard works on, once Next of step 2 wrote it.</summary>
+    public string? InstallationId { get; private set; }
+
+    // ----- done, cancel -----
+
+    /// <summary>What was set up, a line each.</summary>
+    [ObservableProperty] public partial string Summary { get; private set; } = "";
+    /// <summary>The question Cancel asks about the installation this run created, or null.</summary>
+    [ObservableProperty] public partial string? ConfirmText { get; private set; }
+
+    /// <summary>One line of at most <paramref name="max"/> characters, ending in "…" when it was cut: for names and
+    /// messages that come from the network or the system.</summary>
+    internal static string Clip(string text, int max) => NetText.OneLine(text, max, "…");
+
+    private bool Warn(string text)
+    {
+        Warning = Clip(text, 120);
+        return false;
+    }
+
+    private void Refresh()
+    {
+        OnPropertyChanged(nameof(IsSwitching)); // the shell listens for this one
+        OnPropertyChanged(nameof(CanGo));
+        OnPropertyChanged(nameof(CanUse));
+        NextCommand.NotifyCanExecuteChanged();
+        BackCommand.NotifyCanExecuteChanged();
+        CancelCommand.NotifyCanExecuteChanged();
+        ScanLaterCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnStepChanged(SetupStep value) => Refresh();
+    partial void OnConfirmTextChanged(string? value) => Refresh();
+    partial void OnIsNewChanged(bool value) => ChoiceChanged();
+    partial void OnExistingChoiceChanged(InstallationChoice? value) => ChoiceChanged();
+
+    partial void OnNameChanged(string value)
+    {
+        if (!_settingName) _nameEdited = true; // from here on the name is the user's
+    }
+
+    private void SetName(string name)
+    {
+        _settingName = true;
+        Name = name;
+        _settingName = false;
+    }
+
+    // ----- the device rows -----
+
+    private void ItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems != null)
+            for (int i = 0; i < e.NewItems.Count; i++)
+                Lights.Insert(Math.Min(e.NewStartingIndex + i, Lights.Count), Row((DeviceItemViewModel)e.NewItems[i]!));
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems != null)
+            foreach (var row in Lights.Where(l => e.OldItems.Contains(l.Item)).ToList()) Lights.Remove(row);
+        else
+        {
+            Lights.Clear();
+            foreach (var item in Devices.Items) Lights.Add(Row(item));
+        }
+        OnPropertyChanged(nameof(Ticked));
+    }
+
+    /// <summary>A row with the tick it had; a device without one is ticked if it hangs in no installation.</summary>
+    private SetupDevice Row(DeviceItemViewModel item)
+    {
+        string id = item.Info.Id;
+        var row = new SetupDevice(item, _ticks.TryGetValue(id, out bool use) ? use : !Members().Contains(id));
+        row.PropertyChanged += (_, _) =>
+        {
+            _ticks[id] = row.Use;
+            OnPropertyChanged(nameof(Ticked));
+        };
+        return row;
+    }
+
+    private HashSet<string> Members()
+    {
+        if (_members != null) return _members;
+        _members = [];
+        try
+        {
+            foreach (string id in _workspace.InstallationIds())
+                if (Read(id) is { } inst) _members.UnionWith(inst.Devices.Select(d => d.Id));
+        }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { /* the folder cannot be read: every device counts as new */ }
+        return _members;
+    }
+
+    /// <summary>The installation as it is saved, or null if it is not there or cannot be read.</summary>
+    private Installation? Read(string id)
+    {
+        try { return _workspace.LoadInstallation(id); }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { return null; }
+    }
+
+    /// <summary>The installation becomes the one every screen works on.</summary>
+    private void Share(string? id)
+    {
+        try { _settings.LastInstallationId = id; } // saved on change
+        catch (Exception) { /* not saved: it still holds until the app closes (as the shell) */ }
+    }
+
+    // ----- switching -----
+    // ponytail: the shape of ScanPageViewModel.SwitchAsync, copied (that code was just reviewed and is not touched).
+    // A third copy is the moment to share one helper with the shell and the Scan screen.
+
+    private static bool IsScanPart(SetupStep step) => step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check;
+
+    /// <summary>Stops what the step does; when the task is done its lights are off.</summary>
+    /// <param name="to">The step that follows, or null when the wizard itself is left.</param>
+    private async Task Leave(SetupStep from, SetupStep? to)
+    {
+        if (IsScanPart(from))
+        {
+            if (to is { } next && IsScanPart(next)) return; // the Scan screen's own step change stops what its part did
+            _scanEntered = false;
+            await ScanPage.LeaveAsync();
+            return;
+        }
+
+        // Ends a search, a color test and the frame-rate test; on the other steps there is nothing to end.
+        Devices.DiscoverCancelCommand.Execute(null);
+        await Task.WhenAll(Devices.LeaveAsync(), Devices.DiscoverCommand.ExecutionTask ?? Task.CompletedTask);
+    }
+
+    private static async Task Quiet(Task leave)
+    {
+        try { await leave; }
+        catch (Exception) { /* as the shell: a step that fails to stop must not keep the next from showing */ }
+    }
+
+    /// <summary>What the current step does has ended (its lights are off) when this returns, or <see cref="LeaveWait"/>
+    /// is over: a step that hangs while stopping does not lock the wizard; what it still holds, it holds through the
+    /// hardware lease. False if the step was left again meanwhile: that change goes on from here.</summary>
+    private async Task<bool> LeaveStepAsync(SetupStep? to)
+    {
+        var all = _leaving = Task.WhenAll(_leaving, Quiet(Leave(Step, to))); // also a step that was left before and is not done yet
+        _switching = true;
+        Refresh();
+        try { await all.WaitAsync(LeaveWait); }
+        catch (TimeoutException) { Warning = SlowToStop; }
+        if (_leaving != all) return false;
+        _leaving = Task.CompletedTask;
+        _switching = false;
+        Refresh();
+        return true;
+    }
+
+    private async Task GoAsync(SetupStep to)
+    {
+        if (await LeaveStepAsync(to)) Show(to);
+    }
+
+    /// <summary>The step shows; it is entered now if the page is showing, else when it is shown again.</summary>
+    private void Show(SetupStep step)
+    {
+        Step = step;
+        if (_isCurrent) Enter();
+    }
+
+    /// <summary>The step that shows reads what it works on. Lights nothing.</summary>
+    private void Enter()
+    {
+        _members = null;
+        Devices.Entered(); // the device list as it is now (the Devices screen may have changed it); the rows keep their ticks
+        switch (Step)
+        {
+            case SetupStep.Lights:
+                if (_searched) break;
+                _searched = true;
+                _ = Devices.DiscoverCommand.ExecuteAsync(null); // lights nothing; what goes wrong is in Devices.Notice
+                break;
+            case SetupStep.Installation:
+                try { InstallationChoice.Reload(Existing, _workspace); }
+                catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { Existing.Clear(); }
+                if (ExistingChoice is { } choice && !Existing.Contains(choice)) ExistingChoice = null;
+                if (!_nameEdited && Ticked.FirstOrDefault() is { } first) SetName(Clip(first.Name, 40));
+                if (ScannedWarning() is { } warning) Warning = warning; // else what is there stays (a step that was slow to stop)
+                break;
+            case SetupStep.Scan or SetupStep.Fix or SetupStep.Check:
+                var inst = InstallationId is { } id ? Read(id) : null;
+                _needALook = inst?.Leds.Count(l => l.Status is LedStatus.Uncertain or LedStatus.Interpolated) ?? 0;
+                _checkTree = inst?.Mode != ScanMode.Wall2D;
+                ScanPage.Step = Step switch { SetupStep.Scan => ScanStep.Scan, SetupStep.Fix => ScanStep.Correct, _ => ScanStep.Check };
+                if (_scanEntered) break;
+                _scanEntered = true;
+                if (InstallationId != null) Share(InstallationId); // another screen may have picked another one meanwhile
+                ScanPage.Entered();
+                // The shape of step 2 reaches the scan once; after that the Scan step's own values hold.
+                if (_shape is { } shape && ScanPage.Scan.Selected?.Id == InstallationId)
+                {
+                    ScanPage.Scan.Mode = shape.Mode;
+                    if (shape.Mode == ScanMode.Tree3D) ScanPage.Scan.TreeHeight = shape.Size;
+                    else ScanPage.Scan.WallWidth = shape.Size;
+                    _shape = null;
+                }
+                break;
+            case SetupStep.Done:
+                Summary = Summarize();
+                break;
+        }
+        OnPropertyChanged(nameof(Hint));
+    }
+
+    public override void Entered()
+    {
+        _isCurrent = true;
+        // Not while a change of step is under way (it enters the step it ends on), nor while Cancel's question is open
+        // (Cancel has stopped the step; "Back" enters it again).
+        if (!_switching && ConfirmText == null) Enter();
+    }
+
+    /// <summary>Leaving the page stops the step that shows: the lights are off when the task is done. The wizard keeps
+    /// its place; coming back continues there.</summary>
+    public override Task LeaveAsync()
+    {
+        _isCurrent = false;
+        return Task.WhenAll(_leaving, Quiet(Leave(Step, null)));
+    }
+
+    // ----- Back, Next -----
+
+    private bool CanNext => CanGo && ConfirmText == null && !IsDone;
+    private bool CanBack => CanGo && ConfirmText == null && Step is not (SetupStep.Lights or SetupStep.Done);
+    private bool CanCancel => !IsSwitching && ConfirmText == null && !IsDone;
+    private bool CanScanLater => !IsSwitching && ConfirmText == null;
+
+    [RelayCommand(CanExecute = nameof(CanNext))]
+    private async Task NextAsync()
+    {
+        if (IsDone) return;
+        Warning = null;
+        _busy = true;
+        Refresh();
+        try
+        {
+            if (IsLights)
+            {
+                if (await CheckLightsAsync()) Show(SetupStep.Installation); // the step is left already
+                return;
+            }
+            if (IsInstallation && !SaveInstallation()) return;
+            await GoAsync(Step + 1);
+        }
+        finally
+        {
+            _busy = false;
+            Refresh();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanBack))]
+    private async Task BackAsync()
+    {
+        if (Step is SetupStep.Lights or SetupStep.Done) return;
+        Warning = null;
+        await GoAsync(Step - 1);
+    }
+
+    /// <summary>Every ticked device answers and has LEDs. A color test is ended first: device calls must not overlap.</summary>
+    private async Task<bool> CheckLightsAsync()
+    {
+        var ticked = Ticked.ToList();
+        if (ticked.Count == 0) return Warn("Tick at least one device.");
+        if (!await LeaveStepAsync(SetupStep.Installation)) return false;
+        foreach (var item in ticked)
+        {
+            await item.ConnectCommand.ExecuteAsync(null); // never throws: what went wrong is the item's status
+            string name = Clip(item.Name, 40);
+            if (!item.IsConnected) return Warn($"'{name}' did not answer. Is it on and on this Wi-Fi?");
+            if (item.Info.PixelCount <= 0) return Warn($"'{name}' reports 0 LEDs. Set its LED count in the Twinkly app, then search again.");
+        }
+        foreach (var row in Lights) _ticks[row.Item.Info.Id] = row.Use; // from here on they are this run's, whatever installation they end up in
+        return true;
+    }
+
+    /// <summary>Writes the installation: a new one (the same file every time Next is pressed) or the ticked devices at
+    /// the end of an existing one, through <see cref="InstallationItemViewModel"/> so that it changes exactly as on the
+    /// Installations screen (kept positions, new LEDs unscanned, needs a rescan).</summary>
+    private bool SaveInstallation()
+    {
+        if (!IsNew && ExistingChoice == null) return Warn("Pick an installation.");
+        try
+        {
+            string id;
+            Installation inst;
+            string name = Name.Trim() is { Length: > 0 } typed ? typed : "New installation";
+            if (IsNew)
+            {
+                id = _createdId ?? Guid.NewGuid().ToString("N");
+                if ((_createdId != null ? Read(id) : null) is { } made) inst = made;
+                else _workspace.SaveInstallation(id, inst = new Installation { Name = name }); // empty first, then ticked like any other
+                (_createdId, _createdName) = (id, name);
+            }
+            else
+            {
+                id = ExistingChoice!.Id;
+                if (_createdId is { } created && created != id)
+                {
+                    // The one this run made is not wanted after all. A scan that was saved into it meanwhile is not thrown away.
+                    if (Read(created) is { } old && InstallationsViewModel.StateOf(old) == ScanState.Unscanned) _workspace.DeleteInstallation(created);
+                    (_createdId, _createdName) = (null, null);
+                }
+                inst = _workspace.LoadInstallation(id);
+            }
+
+            var ids = Ticked.Select(t => t.Info.Id).ToHashSet();
+            var item = new InstallationItemViewModel(_workspace, id, inst, _workspace.LoadRegistry());
+            // ponytail: every tick saves the file, as on the Installations screen (a handful of devices); if that ever
+            // shows, give InstallationItemViewModel a way to set all ticks at once.
+            foreach (var choice in item.Devices) choice.IsOn = ids.Contains(choice.Device.Id) || (!IsNew && choice.IsOn);
+            if (IsNew) inst.Name = name;
+            // A scanned installation keeps its mode until the new scan is saved.
+            if (InstallationsViewModel.StateOf(inst) == ScanState.Unscanned)
+            {
+                inst.Mode = Mode;
+                if (IsTree) inst.Height = (float)TreeHeight;
+            }
+            _workspace.SaveInstallation(id, inst); // everything, also what a tick could not save
+
+            InstallationId = id;
+            Share(id);
+            _shape = (Mode, Size);
+            return true;
+        }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { return Warn("Not saved: " + e.Message); }
+    }
+
+    /// <summary>The "is scanned" warning while an existing, scanned installation is chosen that a ticked device is not
+    /// yet a member of; else null.</summary>
+    private string? ScannedWarning() =>
+        !IsNew && ExistingChoice is { } choice && Read(choice.Id) is { } inst
+        && InstallationsViewModel.StateOf(inst) == ScanState.Scanned && Ticked.Any(t => inst.Devices.All(d => d.Id != t.Info.Id))
+            ? Clip($"'{Clip(inst.Name, 40)}' is scanned: adding lights means scanning all of it again.", 120)
+            : null;
+
+    /// <summary>Another choice on step 2: what was said about the one before no longer holds.</summary>
+    private void ChoiceChanged()
+    {
+        if (IsInstallation) Warning = ScannedWarning();
+    }
+
+    // ----- Scan later, Done -----
+
+    /// <summary>Ends the wizard without a scan (there may be no camera here).</summary>
+    [RelayCommand(CanExecute = nameof(CanScanLater))]
+    private Task ScanLaterAsync() => GoAsync(SetupStep.Done);
+
+    private string Summarize()
+    {
+        if (InstallationId is not { } id || Read(id) is not { } inst) return "";
+        int Count(LedStatus status) => inst.Leds.Count(l => l.Status == status);
+        int tested = inst.Devices.Count(d => Devices.Items.Any(i => i.Info.Id == d.Id && i.Info.Timing != null));
+        return string.Join('\n',
+            $"'{Clip(inst.Name, 40)}': {inst.Devices.Count} devices, {inst.Leds.Count} LEDs.",
+            InstallationsViewModel.StateOf(inst) != ScanState.Scanned ? "Not scanned yet."
+                : $"{Count(LedStatus.Measured)} measured, {Count(LedStatus.Uncertain)} uncertain, {Count(LedStatus.Interpolated)} not seen, {Count(LedStatus.Manual)} by hand.",
+            $"Speed tested: {tested} of {inst.Devices.Count} devices.");
+    }
+
+    [RelayCommand]
+    private void OpenShow() => _navigate?.Invoke("Show");
+
+    [RelayCommand]
+    private void OpenScan()
+    {
+        ScanPage.Step = ScanStep.Scan;
+        _navigate?.Invoke("Scan");
+    }
+
+    /// <summary>Set up more lights: from step 1, with nothing of the run before.</summary>
+    [RelayCommand]
+    private async Task RestartAsync()
+    {
+        if (!await LeaveStepAsync(null)) return;
+        Reset();
+        if (_isCurrent) Enter();
+    }
+
+    // ----- Cancel -----
+
+    /// <summary>Stops the step, then ends the wizard. If this run created an installation it asks first whether to
+    /// keep it. Devices, timings and an existing installation's scan are never undone.</summary>
+    [RelayCommand(CanExecute = nameof(CanCancel))]
+    private async Task CancelAsync()
+    {
+        if (!await LeaveStepAsync(null)) return;
+        if (_createdId == null) End();
+        else ConfirmText = $"Keep '{Clip(_createdName ?? "", 40)}' to finish later, or delete it?";
+    }
+
+    [RelayCommand]
+    private void Keep() => End();
+
+    /// <summary>Deletes the installation this run created, with its stops.</summary>
+    [RelayCommand]
+    private void Delete()
+    {
+        if (_createdId is { } id)
+            try
+            {
+                _workspace.DeleteInstallation(id);
+                if (_settings.LastInstallationId == id) Share(null);
+            }
+            catch (Exception e) when (InstallationsViewModel.IsFileError(e))
+            {
+                Warn("Not saved: " + e.Message); // the question stays: Keep still ends the wizard
+                return;
+            }
+        End();
+    }
+
+    /// <summary>"Back" of the question: the wizard goes on where it was.</summary>
+    [RelayCommand]
+    private void Dismiss()
+    {
+        if (ConfirmText == null) return;
+        ConfirmText = null;
+        if (_isCurrent) Enter(); // Cancel had stopped the step
+    }
+
+    private void End()
+    {
+        Reset();
+        _navigate?.Invoke("Devices");
+    }
+
+    /// <summary>Back to step 1, forgetting what this run chose and made. Nothing is deleted here.</summary>
+    private void Reset()
+    {
+        Step = SetupStep.Lights;
+        (InstallationId, _createdId, _createdName, _searched, _shape, _nameEdited) = (null, null, null, false, null, false);
+        _ticks.Clear();
+        (ConfirmText, Warning, Summary, IsNew, ExistingChoice) = (null, null, "", true, null);
+        SetName("");
+    }
+}

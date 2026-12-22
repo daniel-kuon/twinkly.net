@@ -43,7 +43,7 @@
                   <TextBox Text="{Binding Address, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
                   <TextBlock Text="{Binding Status}" />
                   <TextBlock Text="{Binding Firmware, StringFormat='fw {0}'}" IsVisible="{Binding Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                  <TextBlock Classes="hint" Foreground="Orange" Text="{Binding FirmwareNote}"
+                  <TextBlock Classes="hint warn" Text="{Binding FirmwareNote}"
                              IsVisible="{Binding FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
                   <StackPanel Orientation="Horizontal">
                     <ToggleSwitch Content="Uniform frames (strobe, flashes)" IsChecked="{Binding FramesOnly}"

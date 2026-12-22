@@ -38,7 +38,7 @@ public sealed class TopBarTests : IDisposable
 
     private (Window Window, ShellViewModel Shell) Show()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         return (window, shell);
@@ -60,7 +60,7 @@ public sealed class TopBarTests : IDisposable
     [AvaloniaFact]
     public void The_installation_picked_in_the_top_bar_is_the_one_every_screen_uses()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         shell.NavigateCommand.Execute("Scan");
         shell.InstallationPage!.Selected = shell.InstallationPage.Installations.Single(i => i.Id == "b");
         Assert.Equal("b", _settings.LastInstallationId);

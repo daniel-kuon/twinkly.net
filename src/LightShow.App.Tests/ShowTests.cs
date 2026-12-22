@@ -378,7 +378,7 @@ public sealed class ShowTests : IDisposable
     [AvaloniaFact]
     public void When_the_shared_installation_is_gone_both_parts_and_the_picker_take_the_one_that_is_there()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         shell.NavigateCommand.Execute("Show");
@@ -402,7 +402,7 @@ public sealed class ShowTests : IDisposable
     [AvaloniaFact]
     public void The_show_screen_renders_with_the_transport_right_above_the_lanes()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         shell.NavigateCommand.Execute("Show");
@@ -760,7 +760,7 @@ public sealed class ShowTests : IDisposable
     [AvaloniaFact]
     public void Ctrl_Z_and_Ctrl_Y_work_with_the_focus_on_the_top_bar()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         shell.NavigateCommand.Execute("Show");
@@ -955,7 +955,7 @@ public sealed class ShowTests : IDisposable
     [AvaloniaFact]
     public void The_top_bar_has_undo_on_the_show_page_only()
     {
-        var shell = App.CreateShell(_ws, _settings);
+        var shell = TestShell.Create(_ws, _settings);
         var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
         window.Show();
         var bar = Named<StackPanel>(window, "UndoBar");
