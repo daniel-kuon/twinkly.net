@@ -30,7 +30,8 @@
             <TextBlock Classes="h" Text="Effects" Margin="0" />
           </DockPanel>
 
-          <StackPanel Name="GroupsArea" DockPanel.Dock="Bottom" Spacing="6">
+          <!-- Not in the designer: it belongs to the timeline, which is out of sight there. -->
+          <StackPanel Name="GroupsArea" DockPanel.Dock="Bottom" Spacing="6" IsEnabled="{Binding !IsDesignMode}">
             <DockPanel>
               <c:Help DockPanel.Dock="Right" Text="A group is a piece of timeline to reuse. Its **copies** all follow it." />
               <TextBlock Classes="h" Text="Groups" Margin="0,8,0,0" />
@@ -70,10 +71,21 @@
               <Button Content="Add scene" Command="{Binding AddSceneCommand}" Margin="0,0,6,6" />
               <Button Content="Remove" Command="{Binding Effects.RemoveSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
               <Button Content="Place at playhead" Command="{Binding PlaceSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
+              <Button Content="Save as effect" Command="{Binding SaveSceneAsEffectCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6"
+                      ToolTip.Tip="Make an effect of your own from this scene's layers and open it in the designer" />
             </WrapPanel>
           </StackPanel>
 
-          <Button DockPanel.Dock="Bottom" Content="Add as layer" Command="{Binding Effects.AddLayerCommand}" IsVisible="{Binding IsSceneMode}"
+          <!-- Designed effects (My effects in the list): made, opened and, from a preset, saved here. -->
+          <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+            <Button Content="New effect" Command="{Binding NewDesignCommand}" Margin="0,0,6,0"
+                    ToolTip.Tip="Design an effect of your own: layers plus parameters its uses can set" />
+            <Button Content="Edit" Command="{Binding EditSelectedDesignCommand}" IsVisible="{Binding Library.Selected.IsDesign, FallbackValue=False}" Margin="0,0,6,0"
+                    ToolTip.Tip="Open the selected effect in the designer. Every use follows." />
+            <Button Content="Save as effect" Command="{Binding SavePresetAsEffectCommand}" IsVisible="{Binding Library.Selected.IsPreset, FallbackValue=False}"
+                    ToolTip.Tip="Make an effect of your own from the selected preset and open it in the designer" />
+          </WrapPanel>
+          <Button DockPanel.Dock="Bottom" Content="Add as layer" Command="{Binding Effects.AddLayerCommand}" IsVisible="{Binding IsEffectsMode}"
                   Classes="accent" Margin="0,6,0,0" />
           <!-- A view of its own for each part's list: the one that goes ends its click preview. -->
           <ContentControl Content="{Binding Library}">
@@ -98,6 +110,15 @@
               <TextBlock Text="{Binding Timeline.EditingTitle}" VerticalAlignment="Center" FontWeight="SemiBold" />
             </DockPanel>
           </Border>
+          <Border Classes="banner design" IsVisible="{Binding IsDesignMode}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Done" Command="{Binding CloseDesignCommand}" Classes="accent" Margin="6,0,0,0" ToolTip.Tip="Back to the timeline" />
+              <Button DockPanel.Dock="Right" Content="Remove" Command="{Binding Effects.RemoveDesignCommand}" ToolTip.Tip="Remove this effect from the show. Not while clips or layers use it." />
+              <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+                <Run Text="Designing '" /><Run Text="{Binding Effects.Designer.Name}" /><Run Text="': every use follows." />
+              </TextBlock>
+            </DockPanel>
+          </Border>
           <Border Classes="banner scene" IsVisible="{Binding IsSceneMode}">
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="Back to the timeline" Command="{Binding EnterTimelineCommand}" />
@@ -108,7 +129,7 @@
           </Border>
         </StackPanel>
 
-        <WrapPanel Name="TimelineBar" Grid.Row="2" Margin="0,6,0,0">
+        <WrapPanel Name="TimelineBar" Grid.Row="2" Margin="0,6,0,0" IsVisible="{Binding !IsDesignMode}">
           <ComboBox ItemsSource="{Binding Timeline.Timelines}" SelectedItem="{Binding Timeline.SelectedTimeline}" MinWidth="120" Margin="0,0,4,6"
                     ToolTip.Tip="The timeline that is edited and played">
             <ComboBox.ItemTemplate>
@@ -129,7 +150,7 @@
           <Button Content="− Track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,0,6" ToolTip.Tip="Remove the selected track with its clips" />
         </WrapPanel>
 
-        <DockPanel Name="MusicStrip" Grid.Row="3" Margin="0,0,0,6">
+        <DockPanel Name="MusicStrip" Grid.Row="3" Margin="0,0,0,6" IsVisible="{Binding !IsDesignMode}">
           <TextBlock DockPanel.Dock="Left" Text="{Binding Timeline.MusicName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                      Width="150" VerticalAlignment="Center" Margin="0,0,8,0" />
           <Button DockPanel.Dock="Right" Content="Music…" Margin="8,0,0,0" ToolTip.Tip="The timeline's music, its volume and the delay of the speakers">
@@ -178,8 +199,12 @@
           <ToggleButton Classes="panel" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
         </WrapPanel>
 
-        <ScrollViewer Name="LanesHost" Grid.Row="5" MaxHeight="300" MinHeight="120" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer Name="LanesHost" Grid.Row="5" MaxHeight="300" MinHeight="120" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsDesignMode}">
           <c:TimelineLanes Timeline="{Binding Timeline}" />
+        </ScrollViewer>
+        <!-- The designer: the effect's name and parameters in place of the lanes. Its layers are in the panel on the right. -->
+        <ScrollViewer Name="DesignerHost" Grid.Row="5" MaxHeight="360" MinHeight="120" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsDesignMode}">
+          <p:DesignerView DataContext="{Binding Effects.Designer}" />
         </ScrollViewer>
       </Grid>
 
@@ -189,11 +214,11 @@
         <ToggleButton DockPanel.Dock="Top" Classes="panel" Content="Close" IsChecked="{Binding RightOpen}" HorizontalAlignment="Right" Margin="0,0,12,6" />
         <ScrollViewer>
           <StackPanel Margin="0,0,12,0">
-            <StackPanel IsVisible="{Binding IsSceneMode}">
+            <StackPanel IsVisible="{Binding IsEffectsMode}">
               <StackPanel Spacing="6" DataContext="{Binding Effects}" x:DataType="p:EffectTestViewModel">
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Classes="h" Text="Layers (bottom first)" Margin="0" />
-                  <c:Help Text="The scene's layers, drawn from the **bottom** up. **Preview** shows the selected layer alone; **▶** plays the whole scene." />
+                  <c:Help Text="The layers of the scene or of the effect you design, drawn from the **bottom** up. **Preview** shows the selected layer alone (in the designer: the whole effect); **▶** plays all of them." />
                 </StackPanel>
                 <ListBox ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}" MaxHeight="160">
                   <ListBox.ItemTemplate>
@@ -219,6 +244,7 @@
                   <TextBox Text="{Binding PreviewSeconds, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="56" />
                   <TextBlock Classes="unit" Text="s" />
                 </StackPanel>
+                <StackPanel IsVisible="{Binding EditedDesign, Converter={x:Static ObjectConverters.IsNull}}">
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !!Groups.Count}">
                   <CheckBox Content="Preview a group" IsChecked="{Binding PreviewGroup}" />
                   <ComboBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" MinWidth="120">
@@ -228,6 +254,7 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
+                </StackPanel>
                 </StackPanel>
                 <ContentControl Content="{Binding SelectedLayer}">
                   <ContentControl.ContentTemplate>

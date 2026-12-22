@@ -36,6 +36,16 @@ public class DesignScopeTests
     }
 
     [Fact]
+    public void A_name_that_differs_only_in_case_gets_a_hint()
+    {
+        Assert.Equal("Unknown variable 'Speed' (names are case-sensitive: did you mean 'speed'?) at position 4.", ExpressionCompiler.Check("1 + Speed", scope)!.Message);
+        Assert.Equal("Unknown variable 'Tint.R' (names are case-sensitive: did you mean 'tint.r'?) at position 0.", ExpressionCompiler.Check("Tint.R", scope)!.Message);
+        Assert.Equal("Unknown variable 'T' (names are case-sensitive: did you mean 't'?) at position 0.", ExpressionCompiler.Check("T", null)!.Message);
+        Assert.Equal("Unknown variable 'PI' (names are case-sensitive: did you mean 'pi'?) at position 0.", ExpressionCompiler.Check("PI", null)!.Message);
+        Assert.Equal(0, ExpressionCompiler.Check("Speed", scope)!.Position);
+    }
+
+    [Fact]
     public void Check_reports_missing_and_over_long_input_at_position_0()
     {
         Assert.Equal(0, ExpressionCompiler.Check(null, scope)!.Position);

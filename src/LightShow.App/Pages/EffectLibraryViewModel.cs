@@ -13,10 +13,15 @@ public sealed record EffectLibraryItem(EffectInfo Info, string? FamilyHeader)
     public string Name => Info.DisplayName;
     public string Description => Info.Description;
     public bool IsPreset => PresetLibrary.IsPreset(Info);
+    /// <summary>The <see cref="DesignedEffect.Id"/> if this is one of the show's designed effects, else null.</summary>
+    public string? DesignId => DesignedEffect.IdOf(Info);
+    public bool IsDesign => DesignId != null;
+    /// <summary>The show a designed effect's demo renders against; null for the others.</summary>
+    public Show? Show { get; init; }
 }
 
-/// <summary>The effect list of the Show screen: the saved presets, then every built-in effect by
-/// family, with its description and a live demo, narrowed by a search text.</summary>
+/// <summary>The effect list of the Show screen: the show's designed effects ("My effects"), the saved presets, then
+/// every built-in effect by family, with its description and a live demo, narrowed by a search text.</summary>
 public sealed partial class EffectLibraryViewModel : ObservableObject
 {
     /// <summary>What a dragged list entry carries to the timeline lanes.</summary>
@@ -26,6 +31,10 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     private readonly PresetLibrary? _presets;
     private readonly Func<Effect?>? _current;
     private readonly Action<EffectInfo?>? _preview;
+    private readonly Func<IEnumerable<DesignedEffect>>? _designs;
+    private readonly Func<Show>? _show;
+    private string _listedDesigns = ""; // what the list shows of the designs: read again only when that differs
+    private Show? _listedShow;          // the show its designed effects' demos render against
     private EffectInfo? _currentInfo, _previewed;
     private bool _refilling;      // the list is being filled again: its selection is not the user's
     private string? _armedDelete; // the preset a first press of Delete asked about
@@ -36,10 +45,13 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     /// <param name="current">The effect <see cref="SavePresetCommand"/> saves (the selected layer or clip), or null when none is.</param>
     /// <param name="preview">Called with the effect to play on the lights (clicked or selected while the list has the
     /// focus), and with null when that ends (the focus left the list).</param>
+    /// <param name="designs">The designed effects to list first; null lists none.</param>
+    /// <param name="show">The show the demos of designed effects render against.</param>
     public EffectLibraryViewModel(Action<EffectInfo> picked, Action<EffectInfo> activated, PresetLibrary? presets = null, Func<Effect?>? current = null,
-        Action<EffectInfo?>? preview = null)
+        Action<EffectInfo?>? preview = null, Func<IEnumerable<DesignedEffect>>? designs = null, Func<Show>? show = null)
     {
-        (_picked, _activated, _presets, _current, _preview) = (picked, activated, presets, current, preview);
+        (_picked, _activated, _presets, _current, _preview, _designs, _show) = (picked, activated, presets, current, preview, designs, show);
+        (_listedDesigns, _listedShow) = (DesignKey(), show?.Invoke());
         Items = [.. Matching("")];
         if (presets != null)
         {
@@ -88,12 +100,24 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     private IEnumerable<EffectLibraryItem> Matching(string search)
     {
         string? family = null;
-        foreach (var info in (_presets?.All ?? []).Concat(EffectRegistry.All))
+        var show = _show?.Invoke();
+        foreach (var info in Designs().Select(d => d.ToInfo()).Concat(_presets?.All ?? []).Concat(EffectRegistry.All))
         {
             if (!new[] { info.DisplayName, info.Family, info.Description }.Any(text => text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
-            yield return new EffectLibraryItem(info, info.Family == family ? null : info.Family);
+            yield return new EffectLibraryItem(info, info.Family == family ? null : info.Family) { Show = DesignedEffect.IdOf(info) == null ? null : show };
             family = info.Family;
         }
+    }
+
+    private IEnumerable<DesignedEffect> Designs() => (_designs?.Invoke() ?? []).Where(d => d != null);
+
+    private string DesignKey() => string.Join("\n", Designs().Select(d => $"{d.Id}\t{d.Name}\t{d.Description}"));
+
+    /// <summary>Lists the designed effects again if one was added, removed, renamed or described anew. A design that is
+    /// selected stays selected.</summary>
+    public void Reload()
+    {
+        if (DesignKey() != _listedDesigns || !ReferenceEquals(_show?.Invoke(), _listedShow)) Refilter();
     }
 
     partial void OnSearchChanged(string value) => Refilter();
@@ -108,12 +132,21 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
             _currentInfo = now;
             _picked(now);
         }
+        // A picked designed effect that is no longer listed (removed, or the designer opened): pick a built-in effect.
+        if (_currentInfo is { } design && DesignedEffect.IdOf(design) is { } id && !Designs().Any(d => d.Id == id))
+        {
+            _currentInfo = EffectRegistry.All[0];
+            _picked(_currentInfo);
+        }
+        (_listedDesigns, _listedShow) = (DesignKey(), _show?.Invoke());
         _refilling = true; // selecting the picked effect again must not play it on the lights
         try
         {
             Items.Clear(); // the list drops its selection; the effect picked last stays picked
             foreach (var item in Matching(Search ?? "")) Items.Add(item);
-            Selected = Items.FirstOrDefault(i => i.Info == _currentInfo);
+            // A designed effect's entry is made anew each time: it is found by its type name.
+            Selected = Items.FirstOrDefault(i => i.Info == _currentInfo)
+                       ?? Items.FirstOrDefault(i => i.IsDesign && i.Info.TypeName == _currentInfo?.TypeName);
         }
         finally { _refilling = false; }
     }
@@ -132,7 +165,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
     public void Show(EffectInfo info)
     {
         _currentInfo = info;
-        Selected = Items.FirstOrDefault(i => i.Info == info);
+        Selected = Items.FirstOrDefault(i => i.Info == info) ?? Items.FirstOrDefault(i => i.IsDesign && i.Info.TypeName == info.TypeName);
     }
 
     /// <summary>The entry was double-clicked.</summary>

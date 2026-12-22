@@ -32,6 +32,9 @@ public enum Dim
 public sealed class EditorContext(AppSettings settings, Action<Action> edit)
 {
     public Show Show { get; set; } = new();
+    /// <summary>The designed effect whose layers are edited (the designer); null for the layers of a scene or a clip. Its
+    /// parameters are names the formulas of those layers may read.</summary>
+    public DesignedEffect? Design { get; set; }
     public Installation? Installation { get; set; }
     /// <summary>Null without an installation or while it has no size (not scanned): then nothing can be converted and
     /// numbers are shown in the unit they are stored in.</summary>
@@ -176,15 +179,19 @@ public sealed partial class ParamViewModel : ObservableObject
     private readonly Func<double, float> _fromDisplay;
     private readonly bool _loading = true;
     private float? _exact; // the constant to store instead of the rounded number shown, while SetAt sets it
+    private readonly Func<ParamScope?>? _scope;
 
     /// <param name="range">Slider range in the displayed unit; null guesses one from the value.</param>
     /// <param name="label">The name to show, if it is not <paramref name="name"/>.</param>
     /// <param name="fallback">The stored value to start a constant from when <paramref name="value"/> is a formula that
     /// gives no number (it is broken); only asked for then.</param>
+    /// <param name="scope">The parameters of the designed effect the value belongs to, which a formula may read by name;
+    /// null outside one.</param>
     public ParamViewModel(string name, ParamValue? value, Action<ParamValue> store, Func<float, double>? toDisplay = null,
         Func<double, float>? fromDisplay = null, (double Min, double Max)? range = null, string unit = "", string? label = null,
-        Func<float>? fallback = null)
+        Func<float>? fallback = null, Func<ParamScope?>? scope = null)
     {
+        _scope = scope;
         Name = name;
         Label = label ?? name;
         Unit = unit;
@@ -208,9 +215,9 @@ public sealed partial class ParamViewModel : ObservableObject
             case ExpressionParam e:
                 Kind = ParamKind.Formula;
                 Formula = e.Expression;
-                FormulaError = e.Error;
-                // What the formula gives at the start in silence, so switching to a constant or to keys starts from there.
-                float start = e.Error == null && ExpressionCompiler.TryCompile(e.Expression, out var fn, out _) && fn!(default) is var v && float.IsFinite(v)
+                FormulaError = e.ErrorIn(_scope?.Invoke());
+                // What the formula gives at the start in silence (a design's parameters at 0), so switching to a constant or to keys starts from there.
+                float start = ExpressionCompiler.TryCompile(e.Expression, _scope?.Invoke(), out var fn, out _) && fn!(default) is var v && float.IsFinite(v)
                     ? v : fallback?.Invoke() ?? 0f;
                 Value = _toDisplay(start);
                 break;
@@ -371,7 +378,7 @@ public sealed partial class ParamViewModel : ObservableObject
         if (MusicMin < Floor) MusicMin = Floor;
         if (MusicMax < Floor) MusicMax = Floor;
         var formula = Kind == ParamKind.Formula ? new ExpressionParam(Formula ?? "") : null;
-        FormulaError = formula?.Error;
+        FormulaError = formula?.ErrorIn(_scope?.Invoke());
         ParamValue param = Kind switch
         {
             ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value), k.Easing))]),
@@ -688,7 +695,10 @@ public sealed partial class LayerViewModel : ObservableObject
         if (effect is Balls balls) StoredUnit = balls.Unit;
         if (effect is PlaneSweep sweep) Axis = sweep.Axis;
         if (effect is ExpressionEffect expression)
+        {
+            expression.UseScope(ctx.Design?.Scope); // in the designer: the errors are those among the design's parameters
             (Mode, Base, Channel1, Channel2, Channel3) = (expression.Mode, expression.Base ?? "", expression.Channel1, expression.Channel2, expression.Channel3);
+        }
         foreach (var mask in Flatten(layer.Mask)) Masks.Add(new MaskItemViewModel(mask, ctx, MasksChanged));
         _loading = false;
         BuildParams();
@@ -975,7 +985,8 @@ public sealed partial class LayerViewModel : ObservableObject
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())
                 ?.Params.GetValueOrDefault(effect is Effects.Balls ? "1." + label : name) is ConstantParam c ? c.Value : 0f;
             return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), Store,
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default)
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default,
+                () => _ctx.Design?.Scope)
             {
                 Span = _ctx.ClipSeconds,
                 FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",

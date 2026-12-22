@@ -259,7 +259,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddClip();
-        }, workspace.Presets, () => SelectedClip?.Clip.Content, info => _ = PreviewEffect(info));
+        }, workspace.Presets, () => SelectedClip?.Clip.Content, info => _ = PreviewEffect(info), () => _show.Designs, () => _show);
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += () =>
         {
@@ -550,6 +550,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         {
             ShowName = _document.Name;
             RebuildScenes();
+            Library.Reload(); // the scene part may have made, renamed or removed a designed effect
             Validate();
         }
     }
@@ -600,6 +601,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         EditingGroup = null;
         SelectedTimeline = null; // so that choosing the first one below always counts as a change
         SelectedTimeline = Timelines[0];
+        Library.Reload();
         Validate();
     }
 
@@ -1317,6 +1319,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             _restoring = false;
         }
         RebuildScenes();
+        Library.Reload(); // a designed effect may have come back or gone
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
         Rebuild();

@@ -240,9 +240,18 @@ public static class ExpressionCompiler
                 if (typeof(ExprVars).GetField(name) is { } field) return Expression.Field(Vars, field);
                 return scope?.SlotOf(name) is >= 0 and var slot
                     ? Expression.Call(SlotMethod, Expression.Property(Vars, SlotsProperty), Expression.Constant(slot))
-                    : throw Error($"Unknown variable '{name}'", start);
+                    : throw Error($"Unknown variable '{name}'{CaseHint(name)}", start);
             }
             throw Error(c == '\0' ? "Unexpected end of expression" : $"Unexpected '{c}'");
+        }
+
+        /// <summary>Names are case-sensitive: says so if <paramref name="name"/> is a known name written in another case.</summary>
+        private string CaseHint(string name)
+        {
+            var known = typeof(ExprVars).GetFields().Where(f => f.FieldType == typeof(float)).Select(f => f.Name).Append("pi").Concat(scope?.Slots ?? []);
+            return known.FirstOrDefault(k => k.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } meant
+                ? $" (names are case-sensitive: did you mean '{meant}'?)"
+                : "";
         }
 
         private MethodInfo Function(string name, int argCount, int at)

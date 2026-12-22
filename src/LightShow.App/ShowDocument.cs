@@ -295,7 +295,7 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
         CanUndo = CanRedo = false;
     }
 
-    /// <summary>Takes back the last change (up to <see cref="UndoSteps"/>): the show's scenes, timelines, groups and
+    /// <summary>Takes back the last change (up to <see cref="UndoSteps"/>): the show's scenes, timelines, groups, designed effects and
     /// palettes are as they were before it, in the same <see cref="Show"/> object (it is what the screens and the
     /// engine hold) but as new objects. The screen that asked shows them again.</summary>
     /// <param name="edit">Runs the replacement while no frame is rendered.</param>
@@ -315,6 +315,7 @@ public sealed partial class ShowDocument(Workspace workspace, TimeProvider? time
         {
             Replace(Show.Palettes, state.Palettes);
             Replace(Show.Groups, state.Groups);
+            Replace(Show.Designs, state.Designs);
             Replace(Show.Scenes, state.Scenes);
             Replace(Show.Timelines, state.Timelines);
         });

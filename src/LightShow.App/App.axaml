@@ -154,7 +154,7 @@
         <Setter Property="IsVisible" Value="True" />
       </Style>
     </ContainerQuery>
-    <!-- The line that says what is edited in place of the timeline: a group, or (scene) a scene -->
+    <!-- The line that says what is edited in place of the timeline: a group, (scene) a scene or (design) a designed effect -->
     <Style Selector="Border.banner">
       <Setter Property="Background" Value="#553377" />
       <Setter Property="Padding" Value="8" />
@@ -163,6 +163,9 @@
     </Style>
     <Style Selector="Border.banner.scene">
       <Setter Property="Background" Value="#335577" />
+    </Style>
+    <Style Selector="Border.banner.design">
+      <Setter Property="Background" Value="#2F6650" />
     </Style>
     <!-- Level meters: a name and a bar per row -->
     <Style Selector="Grid.meters TextBlock">

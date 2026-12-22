@@ -345,4 +345,14 @@ public sealed class ShowDocumentTests : IDisposable
         Assert.Equal(ShowDocument.UndoSteps, undone);
         Assert.Equal(50, undone);
     }
+
+    [Fact]
+    public void Undo_brings_back_the_designed_effects()
+    {
+        _doc.Operation(null, () => _doc.Show.Designs.Add(new() { Name = "A" }));
+        Assert.True(_doc.Undo(a => a()));
+        Assert.Empty(_doc.Show.Designs);
+        Assert.True(_doc.Redo(a => a()));
+        Assert.Equal("A", Assert.Single(_doc.Show.Designs).Name);
+    }
 }

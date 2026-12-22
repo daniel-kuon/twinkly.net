@@ -21,6 +21,7 @@ public class EffectDemoView : Control
     public const double FramesPerSecond = 15;
 
     public static readonly StyledProperty<EffectInfo?> InfoProperty = AvaloniaProperty.Register<EffectDemoView, EffectInfo?>(nameof(Info));
+    public static readonly StyledProperty<Show?> ShowProperty = AvaloniaProperty.Register<EffectDemoView, Show?>(nameof(Show));
 
     private static readonly IBrush Back = new ImmutableSolidColorBrush(Color.FromRgb(16, 18, 24));
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -34,11 +35,14 @@ public class EffectDemoView : Control
 
     static EffectDemoView()
     {
-        AffectsRender<EffectDemoView>(InfoProperty);
+        AffectsRender<EffectDemoView>(InfoProperty, ShowProperty);
         InfoProperty.Changed.AddClassHandler<EffectDemoView>((demo, _) => demo._scene = null);
+        ShowProperty.Changed.AddClassHandler<EffectDemoView>((demo, _) => demo._scene = null);
     }
 
     public EffectInfo? Info { get => GetValue(InfoProperty); set => SetValue(InfoProperty, value); }
+    /// <summary>The show the effect is rendered against: a designed effect draws the layers its show has for it. Null: an empty show.</summary>
+    public Show? Show { get => GetValue(ShowProperty); set => SetValue(ShowProperty, value); }
 
     /// <summary>The sheet the demos play on: bent into half a circle, 2 m high, so that position, height and the angle
     /// around the vertical axis all change across the picture. LEDs are numbered row by row from the bottom left.</summary>
@@ -81,7 +85,7 @@ public class EffectDemoView : Control
         {
             _scene = DemoScene(info);
             // Live: a demo that was out of view carries on at the new time instead of replaying what it missed.
-            _renderer = new ShowRenderer(new Show(), Geometry) { LiveMode = true, MusicAt = MusicAt };
+            _renderer = new ShowRenderer(Show ?? new Show(), Geometry) { LiveMode = true, MusicAt = MusicAt };
         }
         _renderer!.RenderScene(_scene, t, MusicAt(t), _frame);
         return _frame;

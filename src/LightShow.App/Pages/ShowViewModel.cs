@@ -9,12 +9,13 @@ using LightShow.Effects;
 
 namespace LightShow.App.Pages;
 
-/// <summary>What the Show screen edits: the timeline, or one scene.</summary>
-public enum ShowMode { Timeline, Scene }
+/// <summary>What the Show screen edits: the timeline, one scene, or one designed effect (the effect designer).</summary>
+public enum ShowMode { Timeline, Scene, Design }
 
 /// <summary>The Show screen: the scene editor (<see cref="Effects"/>) and the timeline editor (<see cref="Timeline"/>)
 /// on one page, with the music beside them. One of the two is the active part: it has the 3D view, the effect list
-/// and the lights. Switching parts stops what the other one lit before the new one is entered, so the two never
+/// and the lights. The scene editor is also the effect designer: there it edits the layers of a designed effect in
+/// place of a scene's. Switching parts stops what the other one lit before the new one is entered, so the two never
 /// drive the lights at once. This class edits nothing itself: every change to the show goes through a command of a
 /// part.</summary>
 public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
@@ -41,6 +42,10 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     [ObservableProperty] public partial ShowMode Mode { get; private set; }
     public bool IsSceneMode => Mode == ShowMode.Scene;
     public bool IsTimelineMode => Mode == ShowMode.Timeline;
+    /// <summary>The effect designer shows: the layers and parameters of <see cref="EffectTestViewModel.EditedDesign"/>.</summary>
+    public bool IsDesignMode => Mode == ShowMode.Design;
+    /// <summary>The scene editor is the active part: it edits a scene or a designed effect.</summary>
+    public bool IsEffectsMode => Mode != ShowMode.Timeline;
     /// <summary>The part that was left is still switching its lights off: the screen is not usable meanwhile.</summary>
     [ObservableProperty] public partial bool IsSwitching { get; private set; }
     private bool IsReady => !IsSwitching;
@@ -66,7 +71,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     /// <summary>What the parts find wrong with the show, both of them; null if nothing.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
 
-    private PageViewModel Active => IsSceneMode ? Effects : Timeline;
+    private PageViewModel Active => IsEffectsMode ? Effects : Timeline;
 
     private void PartChanged(PageViewModel part, string? name)
     {
@@ -97,6 +102,10 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
                 break;
             case nameof(EffectTestViewModel.SelectedScene):
                 if (part == Effects) OnPropertyChanged(nameof(EditedScene));
+                break;
+            case nameof(EffectTestViewModel.EditedDesign):
+                // The design went away under the designer (removed, or an undo took it back): nothing is left to edit there.
+                if (part == Effects && Effects.EditedDesign == null && IsDesignMode) _ = SwitchTo(ShowMode.Timeline);
                 break;
         }
     }
@@ -136,7 +145,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         foreach (string name in (string[])
                  [
-                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles),
+                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(IsDesignMode), nameof(IsEffectsMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles),
                      nameof(IsFlat), nameof(DisplayUnit), nameof(MoveHandleCommand), nameof(IsPlaying), nameof(PlayGlyph),
                  ])
             OnPropertyChanged(name);
@@ -162,15 +171,22 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     private Task EnterTimeline() => SwitchTo(ShowMode.Timeline);
 
     /// <summary>Makes the other part the active one. What the part that is left lit is off before the new one is
-    /// entered (the order matters, as in <see cref="ShellViewModel"/>).</summary>
+    /// entered (the order matters, as in <see cref="ShellViewModel"/>). Between a scene and the designer the part
+    /// stays: it only stops what it lit. Any way out of the designer closes the design.</summary>
     private async Task SwitchTo(ShowMode mode)
     {
         if (Mode == mode) return;
-        PageViewModel left = mode == ShowMode.Scene ? Timeline : Effects, entered = mode == ShowMode.Scene ? Effects : Timeline;
+        bool samePart = IsEffectsMode && mode != ShowMode.Timeline;
+        PageViewModel left = mode == ShowMode.Timeline ? Effects : Timeline, entered = mode == ShowMode.Timeline ? Timeline : Effects;
         Mode = mode;             // the view changes at once
-        if (!_isCurrent) return; // Entered() enters the active part later
+        var closed = mode == ShowMode.Design ? Task.CompletedTask : Effects.EditDesign(null); // also stops what the designer lit
+        if (samePart || !_isCurrent) // Entered() enters the active part later
+        {
+            await Task.WhenAll(closed, samePart ? Effects.LeaveAsync() : Task.CompletedTask);
+            return;
+        }
         IsSwitching = true;
-        try { await left.LeaveAsync(); }
+        try { await Task.WhenAll(left.LeaveAsync(), closed); }
         catch (Exception) { /* as the shell: a part that fails to stop must not keep the other from showing */ }
         finally { IsSwitching = false; }
         if (!_isCurrent) return;
@@ -189,7 +205,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         _enter = false;
         // Both parts work on the installation every screen shares; the active one also starts what it needs to show.
-        if (IsSceneMode)
+        if (IsEffectsMode)
         {
             Effects.Entered();
             Timeline.Refresh();
@@ -233,13 +249,13 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
 
     // ----- the 3D view and the effect list: the active part's -----
 
-    public EffectLibraryViewModel Library => IsSceneMode ? Effects.Library : Timeline.Library;
-    public IReadOnlyList<Vector3>? Positions => IsSceneMode ? Effects.Positions : Timeline.Positions;
-    public IReadOnlyList<Rgb>? Colors => IsSceneMode ? Effects.Colors : Timeline.Colors;
-    public IReadOnlyList<ViewHandle>? Handles => IsSceneMode ? Effects.Handles : Timeline.Handles;
-    public bool IsFlat => IsSceneMode ? Effects.IsFlat : Timeline.IsFlat;
+    public EffectLibraryViewModel Library => IsEffectsMode ? Effects.Library : Timeline.Library;
+    public IReadOnlyList<Vector3>? Positions => IsEffectsMode ? Effects.Positions : Timeline.Positions;
+    public IReadOnlyList<Rgb>? Colors => IsEffectsMode ? Effects.Colors : Timeline.Colors;
+    public IReadOnlyList<ViewHandle>? Handles => IsEffectsMode ? Effects.Handles : Timeline.Handles;
+    public bool IsFlat => IsEffectsMode ? Effects.IsFlat : Timeline.IsFlat;
     public CoordinateUnit DisplayUnit => Timeline.DisplayUnit;
-    public IRelayCommand<HandleDrag> MoveHandleCommand => IsSceneMode ? Effects.MoveHandleCommand : Timeline.MoveHandleCommand;
+    public IRelayCommand<HandleDrag> MoveHandleCommand => IsEffectsMode ? Effects.MoveHandleCommand : Timeline.MoveHandleCommand;
 
     // ----- where to play: one setting for both parts -----
 
@@ -266,10 +282,10 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
 
     // ----- transport -----
 
-    public bool IsPlaying => IsSceneMode ? Effects.IsPlaying : Timeline.IsPlaying;
+    public bool IsPlaying => IsEffectsMode ? Effects.IsPlaying : Timeline.IsPlaying;
     public string PlayGlyph => IsPlaying ? "❚❚" : "▶";
 
-    /// <summary>The timeline: plays from the playhead or pauses. A scene: plays it until the next press.</summary>
+    /// <summary>The timeline: plays from the playhead or pauses. A scene or a designed effect: plays it until the next press.</summary>
     [RelayCommand(CanExecute = nameof(IsReady))]
     private async Task PlayPause()
     {
@@ -319,6 +335,54 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         Timeline.PlaceSceneCommand.Execute(null);
     }
 
+    // ----- designed effects -----
+
+    /// <summary>Opens <paramref name="design"/> in the effect designer. What plays stops; the designer lights nothing by itself.</summary>
+    [RelayCommand]
+    private Task EditDesign(DesignedEffect design)
+    {
+        if (IsSwitching || design == null) return Task.CompletedTask;
+        var stopped = Effects.EditDesign(design); // first: the designer shows it as soon as the mode changes
+        return Task.WhenAll(stopped, SwitchTo(ShowMode.Design));
+    }
+
+    /// <summary>Done: back from the designer to the timeline.</summary>
+    [RelayCommand]
+    private Task CloseDesign() => SwitchTo(ShowMode.Timeline);
+
+    /// <summary>A new, empty designed effect, opened in the designer.</summary>
+    [RelayCommand]
+    private Task NewDesign() => CreateDesign("Effect", []);
+
+    /// <summary>A designed effect from copies of the layers of the scene that is edited.</summary>
+    [RelayCommand]
+    private Task SaveSceneAsEffect() =>
+        IsSceneMode && Effects.SelectedScene is { } scene ? CreateDesign(scene.Name, scene.Scene.Layers) : Task.CompletedTask;
+
+    /// <summary>A designed effect of one layer: the preset that is selected in the effect list.</summary>
+    [RelayCommand]
+    private Task SavePresetAsEffect() =>
+        Library.Selected is { IsPreset: true } preset ? CreateDesign(preset.Name, [new Layer { Content = preset.Info.Create() }]) : Task.CompletedTask;
+
+    /// <summary>Opens the designed effect that is selected in the effect list.</summary>
+    [RelayCommand]
+    private Task EditSelectedDesign() =>
+        Effects.FindDesign(Library.Selected?.DesignId) is { } design ? EditDesign(design) : Task.CompletedTask;
+
+    private Task CreateDesign(string? name, IEnumerable<Layer> layers)
+    {
+        if (IsSwitching) return Task.CompletedTask;
+        try
+        {
+            return EditDesign(Effects.CreateDesign(string.IsNullOrWhiteSpace(name) ? "Effect" : name.Trim(), layers));
+        }
+        catch (ArgumentException e)
+        {
+            Status = e.Message; // e.g. a scene with a group copy in it
+            return Task.CompletedTask;
+        }
+    }
+
     // ----- undo: one history, the active part takes the step and the other reads the show again -----
 
     /// <summary>Not while a part is still stopping: the step would change the show under it.</summary>
@@ -334,7 +398,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     private void Step(IRelayCommand ofScene, IRelayCommand ofTimeline)
     {
         if (IsSwitching) return; // also by Ctrl+Z
-        if (IsSceneMode)
+        if (IsEffectsMode)
         {
             ofScene.Execute(null);
             Timeline.SyncShow(); // what came back are new objects: no edit may land on the ones it still showed

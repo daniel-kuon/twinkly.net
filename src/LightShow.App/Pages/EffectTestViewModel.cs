@@ -77,7 +77,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
         {
             SelectedEffect = info;
             AddLayer();
-        }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info));
+        }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info),
+            () => EditedDesign == null ? _show.Designs : [], () => _show); // the designer lists no designed effects: one cannot hold another
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += () =>
         {
@@ -114,8 +115,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     public ObservableCollection<SceneViewModel> Scenes { get; } = [];
     [ObservableProperty] public partial SceneViewModel? SelectedScene { get; set; }
 
-    /// <summary>The selected scene's layers, bottom first.</summary>
+    /// <summary>The layers that are edited, bottom first: the selected scene's, or those of <see cref="EditedDesign"/>.</summary>
     public ObservableCollection<LayerViewModel> Layers { get; } = [];
+    private List<Layer>? EditedLayers => EditedDesign?.Layers ?? SelectedScene?.Scene.Layers;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(Params))] public partial LayerViewModel? SelectedLayer { get; set; }
     /// <summary>The selected layer's effect parameters.</summary>
     public IReadOnlyList<ParamViewModel> Params => SelectedLayer?.Params ?? [];
@@ -289,6 +291,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
         else
         {
             ShowName = _document.Name;
+            FollowDesign();
+            Library.Reload();
             Validate();
         }
     }
@@ -382,6 +386,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         string? selectedGroup = SelectedGroup?.Id; // by id: what undo brings back are new objects
         bool previewGroup = PreviewGroup;
         _show = _ctx.Show = show;
+        FollowDesign();
         ShowName = _document.Name;
         if (show.Scenes.Count == 0) show.Scenes.Add(new Scene { Name = "Scene 1" });
         Scenes.Clear();
@@ -391,6 +396,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         SelectedGroup = Groups.FirstOrDefault(g => g.Id == selectedGroup) ?? Groups.FirstOrDefault();
         PreviewGroup = previewGroup && SelectedGroup?.Id == selectedGroup; // a list that was emptied on the way may have cleared it
         SelectedScene = Scenes.FirstOrDefault(s => s.Scene == selectedScene) ?? Scenes[Math.Clamp(sceneAt, 0, Scenes.Count - 1)];
+        Library.Reload();
         Validate();
     }
 
@@ -419,7 +425,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     partial void OnSelectedSceneChanged(SceneViewModel? value)
     {
         RebuildLayers();
-        if (value != null && _playingScene && IsPlaying && !_connecting) _active.Play(value.Scene);
+        if (value != null && EditedDesign == null && _playingScene && IsPlaying && !_connecting) _active.Play(value.Scene);
     }
 
     /// <summary>What the show refers to that is not there: devices and device groups the installation does not have
@@ -467,7 +473,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         // What an editor sets while it is built (a shell's softness is kept above zero) is no undo step and no edit.
         _document.Quiet(() =>
         {
-            foreach (var layer in SelectedScene?.Scene.Layers ?? []) Layers.Add(new LayerViewModel(layer, _ctx));
+            foreach (var layer in EditedLayers ?? []) Layers.Add(new LayerViewModel(layer, _ctx));
         });
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Clamp(keep, 0, Layers.Count - 1)];
     }
@@ -475,18 +481,23 @@ public sealed partial class EffectTestViewModel : PageViewModel
     partial void OnSelectedLayerChanged(LayerViewModel? value)
     {
         UpdateHandles();
-        if (value != null && _looping && IsPlaying && !_connecting) StartPreview(); // the preview follows the selection
+        if (value != null && EditedDesign == null && _looping && IsPlaying && !_connecting) StartPreview(); // the preview follows the selection
     }
 
-    /// <summary>Adds <see cref="SelectedEffect"/> on top of the selected scene.</summary>
+    /// <summary>Adds <see cref="SelectedEffect"/> on top of the layers that are edited.</summary>
     [RelayCommand]
     private void AddLayer()
     {
-        if (SelectedScene is not { } scene || SelectedEffect is not { } info) return;
+        if (EditedLayers is not { } layers || SelectedEffect is not { } info) return;
         var layer = new Layer { Content = info.Create() };
+        if (EditedDesign != null && layer.Content is GroupInstanceEffect or DesignedEffectInstance)
+        {
+            Status = "A designed effect cannot contain group copies or other designed effects.";
+            return;
+        }
         Operation(null, () =>
         {
-            Edit(() => scene.Scene.Layers.Add(layer));
+            Edit(() => layers.Add(layer));
             Layers.Add(new LayerViewModel(layer, _ctx));
         });
         SelectedLayer = Layers[^1];
@@ -496,9 +507,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private void RemoveLayer()
     {
-        if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
+        if (EditedLayers is not { } layers || SelectedLayer is not { } layer) return;
         int at = Layers.IndexOf(layer);
-        Operation(null, () => Edit(() => scene.Scene.Layers.Remove(layer.Layer)));
+        Operation(null, () => Edit(() => layers.Remove(layer.Layer)));
         Layers.RemoveAt(at);
         SelectedLayer = Layers.Count == 0 ? null : Layers[Math.Min(at, Layers.Count - 1)];
         Validate();
@@ -508,11 +519,11 @@ public sealed partial class EffectTestViewModel : PageViewModel
     [RelayCommand]
     private void MoveLayer(string direction)
     {
-        if (SelectedScene is not { } scene || SelectedLayer is not { } layer) return;
+        if (EditedLayers is not { } layers || SelectedLayer is not { } layer) return;
         int at = Layers.IndexOf(layer), to = at + int.Parse(direction, System.Globalization.CultureInfo.InvariantCulture);
         if (to < 0 || to >= Layers.Count) return;
         // Layers are drawn by priority, then by place in the list: both are swapped, so the two always change places.
-        var (layers, other) = (scene.Scene.Layers, Layers[to]);
+        var other = Layers[to];
         Operation(null, () =>
         {
             Edit(() => (layers[at], layers[to]) = (layers[to], layers[at]));
@@ -520,6 +531,85 @@ public sealed partial class EffectTestViewModel : PageViewModel
         });
         Layers.Move(at, to);
         SelectedLayer = layer;
+    }
+
+    // ----- the effect designer -----
+
+    /// <summary>The designed effect whose layers are edited in place of a scene's; null while a scene is.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Designer))] public partial DesignedEffect? EditedDesign { get; private set; }
+    /// <summary>The name, description and parameters of <see cref="EditedDesign"/>.</summary>
+    public DesignerViewModel? Designer { get; private set; }
+
+    /// <summary>A scene of one layer: a use of <paramref name="d"/> with no values of its own, so its defaults show.</summary>
+    public static Scene DesignScene(DesignedEffect d) => new() { Layers = [new Layer { Content = new DesignedEffectInstance { DefinitionId = d.Id } }] };
+
+    /// <summary>The design of the open show with that id, or null.</summary>
+    public DesignedEffect? FindDesign(string? id) => _show.Designs.Find(d => d?.Id == id);
+
+    /// <summary>Edits the layers and parameters of <paramref name="design"/> (null: a scene's layers again). What plays
+    /// stops first; nothing is lit by this.</summary>
+    /// <returns>Done when the lights are off. The editors show the design at once.</returns>
+    public Task EditDesign(DesignedEffect? design)
+    {
+        var stopped = Stop();
+        SetDesign(design);
+        return stopped;
+    }
+
+    private void SetDesign(DesignedEffect? design)
+    {
+        if (ReferenceEquals(design, EditedDesign)) return;
+        if (design != null) design.Layers ??= []; // a design built in code without a list: never the scene's layers in its place
+        _ctx.Design = design;
+        Designer = design == null ? null : new DesignerViewModel(design, _show, (joins, change) => Operation(joins, () => Edit(change)), DesignChanged, _ctx.Palettes);
+        EditedDesign = design;
+        RebuildLayers();
+        Library.Reload();
+        Validate();
+    }
+
+    /// <param name="names">The parameters' names or types changed: the layer editors show their formulas (and what is wrong with them) again.</param>
+    private void DesignChanged(bool names)
+    {
+        if (names) RebuildLayers();
+        else Library.Reload();
+    }
+
+    /// <summary>After undo or another show: the designer goes on with the design of the same id among the new objects,
+    /// or closes if there is none.</summary>
+    private void FollowDesign()
+    {
+        if (EditedDesign is not { } design) return;
+        var now = FindDesign(design.Id);
+        if (now == null) _ = Stop(); // not awaited: nothing plays at once, the lights follow
+        SetDesign(now);
+    }
+
+    /// <summary>Adds a designed effect made of copies of <paramref name="layers"/>, named <paramref name="name"/> or the
+    /// next free "name (2)". One undo step.</summary>
+    /// <exception cref="ArgumentException">A layer is a group copy or a designed effect.</exception>
+    public DesignedEffect CreateDesign(string name, IEnumerable<Layer> layers)
+    {
+        var design = DesignedEffect.FromLayers(_show.UniqueDesignName(name), layers);
+        Operation(null, () => Edit(() => _show.Designs.Add(design)));
+        return design;
+    }
+
+    /// <summary>Removes <see cref="EditedDesign"/> from the show and closes the designer; refused while clips or layers use it.</summary>
+    [RelayCommand]
+    private async Task RemoveDesign()
+    {
+        if (EditedDesign is not { } design) return;
+        int uses = _show.AllEffects().OfType<DesignedEffectInstance>().Count(u => u.DefinitionId == design.Id);
+        if (uses > 0)
+        {
+            Status = $"'{design.Name}' is used by {uses} clip(s) or layer(s); remove those first.";
+            return;
+        }
+        await Stop();
+        if (EditedDesign != design) return; // closed or replaced by an undo meanwhile
+        Operation(null, () => Edit(() => _show.Designs.Remove(design)));
+        SetDesign(null);
     }
 
     // ----- output -----
@@ -579,7 +669,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         }
     }
 
-    /// <summary>Plays the selected scene until Stop.</summary>
+    /// <summary>Plays the selected scene, or the designed effect that is edited (with its parameters' defaults), until Stop.</summary>
     [RelayCommand]
     private async Task Play()
     {
@@ -588,14 +678,14 @@ public sealed partial class EffectTestViewModel : PageViewModel
         _playingScene = true;
         _looping = false; // Play shows the scene: a preview that was running ends
         _active.StopPreview();
-        _active.Play((SelectedScene ?? scene).Scene);
+        _active.Play(EditedDesign is { } design ? DesignScene(design) : (SelectedScene ?? scene).Scene);
     }
 
     /// <summary>Shows the selected layer (or group) alone, once or looping, in place of the scene if one plays.</summary>
     [RelayCommand]
     private async Task Preview()
     {
-        if (PreviewGroup ? SelectedGroup == null : SelectedLayer == null)
+        if (EditedDesign == null && (PreviewGroup ? SelectedGroup == null : SelectedLayer == null))
         {
             Status = "Select a layer or a group to preview.";
             return;
@@ -632,7 +722,9 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private void StartPreview()
     {
         _looping = Loop;
-        if (PreviewGroup && SelectedGroup is { } group) _active.Preview(group, Loop);
+        // A layer of a designed effect needs the design's values: the whole design is shown, through a use with the defaults.
+        if (EditedDesign is { } design) _active.Preview(DesignScene(design), Math.Max(PreviewSeconds, 0.1), Loop);
+        else if (PreviewGroup && SelectedGroup is { } group) _active.Preview(group, Loop);
         else if (SelectedLayer is { } layer && SelectedScene is { } scene)
         {
             // A modifier changes what is below it, so it is previewed on top of the layers under it.
