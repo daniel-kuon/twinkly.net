@@ -11,14 +11,17 @@ in the navigation are groups:
 | **Setup** | **New lights** | A wizard from new lights to a checked scan. |
 | | **Devices** | The controllers, their addresses, the frame-rate test. |
 | | **Installations** | Which devices hang together (the tree, the wall), device groups. |
-| – | **Scan** | Three steps on one page: **1 Scan**, **2 Correct**, **3 Check**. |
+| – | **Scan** | Three steps on one page: **1 Scan**, **2 Fix**, **3 Check**. |
 | – | **Show** | Effects, scenes, the timeline with its music, and the properties of what is selected. |
 | **Output** | **Bake** | Stores a stretch of the open show on the controllers as a movie. |
 | | **Backup** | The movies baked so far, and copying movies from the devices. |
 | – | **Settings** | Units, the workspace folder, packages (export and import). |
 
-Earlier versions had separate Correct, Effects, Timeline and Music screens. Correct is now a step of **Scan**;
+Earlier versions had separate Correct, Effects, Timeline and Music screens. Fix (once called Correct) is now a step of **Scan**;
 Effects, Timeline and Music are one screen, **Show**.
+
+On a phone the steps of Scan, Fix and Check scroll as one page: the side column first, then the camera picture and
+the 3D view below it. On Show, the side panels fold away on a small window (see Show).
 
 ### The top bar
 
@@ -30,7 +33,9 @@ Above every screen:
   Save or Open did, or why it failed, is shown beside them.
 - **Undo** / **Redo** (on Show): see Show, "The show file, autosave and undo".
 - **Lights on** / **Lights off** at the right: on while a show, a preview or a check plays on the real lights.
-  Scan patterns, Identify, Test colors and the frame-rate test light LEDs on their own and do not show here.
+  While they are on, **Turn off** beside it stops what plays and switches the lights off. Scan patterns, Identify,
+  Test colors and the frame-rate test light LEDs on their own and do not show here. If the app crashed or was
+  killed, **Turn off** is not there: use `--off <ip>` (section 1).
 
 ### Help markers
 
@@ -41,8 +46,9 @@ Only safety warnings stay in view, in an amber box (flashing patterns, deleting 
 ### Rules that hold everywhere
 
 - Starting the app never lights anything. Lights come on only when you press something that says so (Identify,
-  Test colors, Capture stop, Fix automatically, ▶, Preview, a click in the effect list, "On the real lights",
-  Start calibration, Bake).
+  Test colors, Capture this view, Fix automatically, ▶, Preview, a click in the effect list, "On the real lights",
+  Start calibration, Bake). **On the real lights** is one checkbox (on Show, Fix and Check): it also plays on the
+  lights, not only in the view.
 - Leaving a screen stops what that screen lit and switches the lights off; so does going to another step of Scan,
   and going from a scene to the timeline (or back) on Show. Closing the window does the same (it can take a few
   seconds). Killing the process does not: use `--off`.
@@ -121,15 +127,15 @@ shows the path.
 | --- | --- |
 | `devices.json` | The device list: name, address, LED count, color format, output mode, frame timing. |
 | `installations/<id>.json` | One installation: its devices, groups, LED positions and status, camera calibration. |
-| `installations/<id>.stops.json` | The camera stops of its saved scan (so a stop can be added later). |
-| `installations/<id>.stops.draft.json` | Stops captured but not saved yet. |
+| `installations/<id>.stops.json` | The camera views of its saved scan (so a view can be added later). |
+| `installations/<id>.stops.draft.json` | Views captured but not saved yet. |
 | `shows/<name>.show.json` | A show: scenes, timelines, groups, palettes. |
 | `presets.json` | Your effect presets, for every show. |
 | `music/` | Music analysis (by content hash); on Android also copies of the picked music files. |
 | `cache/decoded/` | WAV copies of m4a/aac/mp4 songs (`<hash>.wav` and a note beside each). Safe to delete. |
 | `backup/` | Backup of every movie baked to a device. |
 | `settings.json` | Display unit, audio latency per output, last installation. |
-| `scan-debug/<time>/` | Pictures and `stats.json` of a stop, when **Save debug frames** is ticked. |
+| `scan-debug/<time>/` | Pictures and `stats.json` of a view, when **Save debug frames** is ticked. |
 
 A `devices.json` that cannot be read is moved aside as `devices.json.bad`, never overwritten. A `presets.json` that
 cannot be read is left as it is: the effect list says so and no preset can be saved until it is fixed or removed.
@@ -161,14 +167,14 @@ did not go on.
 3. **Speed** (optional): per ticked device its frame timing and **Test…**, the frame-rate test (see Devices) in
    place of the list. **Next** without testing skips it.
 4. **Scan**: step 1 of the Scan screen (section 4), set to the shape and size of step 2. The button that ends a
-   capture is called **Stop** here; while a capture runs the wizard's Cancel waits for it. **Next** saves a result
-   that is computed and not saved yet; without a saved scan it stays. **Scan later** ends the wizard without a
-   scan: the installation is kept.
-5. **Fix**: says how many LEDs need a look. **Fix automatically** does what needs no looking, in one press: with a
+   capture is **Stop capture**, as there; while a capture runs the wizard's Cancel waits for it. **Next** saves a
+   result that is computed and not saved yet; without a saved scan it stays. **Scan later** (bottom bar, left of
+   **Back**) ends the wizard without a scan: the installation is kept.
+5. **Fix**: **Fix automatically** does what needs no looking, in one press: with a
    camera it looks for the LEDs the scan did not see (Fill gaps, see Scan step 2), then puts uncertain or unseen
    LEDs that lie far from their string neighbours on the line between them (they stay red: guesses), then saves.
-   The line below says what it did, or why the camera pass could not run. **Stop** beside it ends the camera pass
-   and switches the lights off; the rest is then left undone. Below is the Correct step as on the Scan screen, for
+   The line below says what it did, or why the camera pass could not run. **Stop fixing** beside it ends the camera pass
+   and switches the lights off; the rest is then left undone. Below is the Fix step as on the Scan screen, for
    single LEDs; **Undo** there takes the last step back (the strays are one step).
 6. **Check** (optional): the Check step as on the Scan screen (tree: **Capture and check** from a new spot; wall:
    the slice).
@@ -184,14 +190,14 @@ What is saved when:
 - Devices: when they are found or added, as on the Devices screen.
 - The installation: on **Next** of step 2.
 - Frame timing: on the test's **Fit & save**.
-- The scan: on its **Save**, or on **Next** of step 4. Captured stops that are not saved are kept as on the Scan
+- The scan: on its **Save**, or on **Next** of step 4. Captured views that are not saved are kept as on the Scan
   screen and offered again.
-- Corrections: on **Fix automatically**, on leaving step 5 or 6, and on the Correct step's own **Save**.
+- Corrections: on **Fix automatically**, on leaving step 5 or 6, and on the Fix step's own **Save**.
 
 **Cancel** (bottom left) stops the step, ends the wizard and goes to Devices; the next visit starts at step 1.
 
-- If this visit made a new installation, it asks: **Keep** (it stays, not scanned or as far as it got, to finish
-  later), **Delete** (the installation and its stops are removed) or **Back** (go on with the wizard).
+- If this visit made a new installation, it asks: **Keep it** (it stays, not scanned or as far as it got, to finish
+  later), **Delete it** (the installation and its views are removed) or **Continue setup** (go on with the wizard).
 - Never undone by Cancel: the devices in the device list, frame timings, and the scan or corrections of an
   installation that was there before.
 
@@ -200,7 +206,7 @@ Leaving and coming back:
 - Going to another screen in the navigation switches the lights off and keeps the wizard's place and entries
   until the app closes. Coming back continues on the same step.
 - After a restart the wizard starts at step 1. If an installation has devices but no scan, had its devices
-  changed, or has captured stops that were not saved, step 1 shows **Unfinished** with a list and **Continue**.
+  changed, or has captured views that were not saved, step 1 shows **Unfinished** with a list and **Continue**.
   Continue ticks that installation's devices and goes straight to step 4 with it; nothing is written to the
   installation and its shape is not changed. Cancel then keeps it without asking. Nothing is picked beforehand: pick one first.
   **Not now** hides the picked one until the app is started again (for one that is meant to stay unscanned).
@@ -208,8 +214,8 @@ Leaving and coming back:
 
 Without a camera (a desktop without a webcam):
 
-- Step 4 says "No camera here" when the app has no camera support at all; a camera that is merely not found shows
-  in the scan's own status after **Start camera**. Either way press **Scan later**.
+- Step 4 says "No camera here: press Scan later and scan on a phone." when the app has no camera support at all; a
+  camera that is merely not found shows in the scan's own status after **Start camera**. Either way press **Scan later**.
 - Then move the installation to a phone: on the desktop, Settings → Packages → **Export…**; on the phone,
   **Import…** with **Add the package's devices** ticked, then **New lights** → **Continue** and scan there.
   Export it on the phone and import it on the desktop: it arrives beside the unscanned one as "name (2)"
@@ -222,7 +228,7 @@ What lights the string in the wizard, and nothing else does:
 | --- | --- |
 | Lights | **Test colors**: red, green, blue, white, then off. |
 | Speed | **Start** in the frame-rate test (it blinks and flashes; read its amber box). **Close (lights off)** ends it. |
-| Scan | **Capture stop** (flashing patterns). |
+| Scan | **Capture this view** (flashing patterns). |
 | Fix | **Fix automatically** with a camera, **Fill gaps**, **Find camera**, **On the real lights**. |
 | Check | **Capture and check**, the slice switch. |
 
@@ -233,7 +239,7 @@ screen and closing the app stop what was lit and switch it off. The wizard never
 
 The list of known controllers. **Set up new lights…** opens the wizard above.
 
-- **Search the network** (about 3 s): new controllers are added; a known one that got a new address is updated and
+- **Search the network** (about 3 s; **Stop search** ends it): new controllers are added; a known one that got a new address is updated and
   keeps its name and settings.
 - **IP address** + **Add**: for networks where the search finds nothing.
 - Select a device to rename it, change its address, or:
@@ -289,16 +295,16 @@ An installation is a named set of devices that hang together (the tree, the wall
 - **Scan** opens the Scan screen (step 1) on the selected installation.
 - The line under the name says **Not scanned**, **Scanned, N uncertain**, or **Devices changed, needs a rescan**.
   The last one appears when devices were ticked or unticked (or a device's LED count changed): LEDs of devices that
-  stayed keep their positions, new ones have none, and the saved stops no longer fit. Scan again from the start.
+  stayed keep their positions, new ones have none, and the saved views no longer fit. Scan again from the start.
 
 Every change here is saved at once.
 
 ## 4. Scan
 
 One page with three steps, picked with the buttons at the top: **1 Scan** (capture the lights with the camera),
-**2 Correct** (fix single LEDs, fill gaps), **3 Check** (slice check, automatic check). The steps share the
+**2 Fix** (fix single LEDs, fill gaps), **3 Check** (slice check, automatic check). The steps share the
 installation from the top bar and its point cloud. Going to another step stops what the step before lit.
-Correct and Check work on the same corrections: they are saved by **Save**, when you go back to step 1 and when
+Fix and Check work on the same corrections: they are saved by **Save**, when you go back to step 1 and when
 you leave the screen.
 
 ### Step 1: Scan
@@ -308,10 +314,13 @@ out which light is which LED. All devices of the installation are scanned togeth
 
 #### Before the first capture
 
+The left column goes top to bottom in the order you use it.
+
 1. Pick the installation in the top bar, and **What is scanned**:
-   - **Wall (2D, one picture)**: one camera position, flat positions. Enter the **Wall width** (of the lit area).
-   - **Tree (3D, walk around it)**: several stops around the tree. Enter the **Tree height** (of the lit part).
-   The result is scaled to that size, so measure it roughly right.
+   - **Wall (2D, one picture)**: one view, flat positions. Enter the **Wall width** (of the lit area).
+   - **Tree (3D, walk around it)**: several views around the tree. Enter the **Tree height** (of the lit part).
+   The result is scaled to that size, so measure it roughly right. A **view** is one place the camera took a
+   picture from.
 2. Make the room dark. Switch off other lights, screens and anything that blinks; cover windows and mirrors behind
    the lights if you can.
 3. Pick the **Camera** and press **Start camera**.
@@ -319,59 +328,63 @@ out which light is which LED. All devices of the installation are scanned togeth
    are small separate dots. Left = darker. Too bright: the room is visible and neighbouring LEDs melt together.
    Too dark: dim LEDs vanish. This is the biggest lever (in a lit room automatic exposure found 152 of 400 LEDs,
    exposure -8 found 327). On Linux the slider is disabled; on Android it is exposure compensation, not a fixed value.
-5. Defaults that usually stay: **Hold per pattern** 400 ms, **take pictures as soon as the lights change** on,
-   **Pattern brightness** 0.5.
+5. The line below the slider says what to do next. Then **Capture this view**.
+6. **More settings** (folded; open it with its heading) holds what usually stays as it is: **Hold per pattern**
+   400 ms, **Shorter: take pictures as soon as the lights change** on, **Pattern brightness** 0.5, **Demo
+   (simulated lights and camera)** and **Save debug frames**. Each has a **?**.
 
 **Demo (simulated lights and camera)** runs the whole flow without hardware and does not touch the real devices.
 
 #### Capture
 
-- **Capturing flashes the lights in fast patterns** (the amber box beside the button says so). **Capture stop**
-  takes one stop: it runs the patterns twice (two passes, the second at double brightness) and
-  merges them, because each pass loses different LEDs. The lights are off afterwards. **Cancel** stops and switches off.
-- The bottom lines show what to do next, how many LEDs are identified, and the result of the last stop. The right
+- **Capturing flashes the lights in fast patterns** (the amber box above the button says so). **Capture this view**
+  takes one view: it runs the patterns twice (two passes, the second at double brightness) and
+  merges them, because each pass loses different LEDs. The lights are off afterwards. **Stop capture** (shown only
+  while a capture runs) stops it and switches the lights off.
+- Below the button: the list of views ("View 1: 440 LEDs"), the ring, **Remove last view** and **Start over**, then
+  **Compute positions** and **Save**. **Save** is the highlighted button while there are unsaved views. The right
   view shows the computed positions (and the camera positions of a tree scan).
-- Hold the camera still during a stop: lean it on something or use a tripod. A phone held by hand works, but a
+- Hold the camera still during a view: lean it on something or use a tripod. A phone held by hand works, but a
   moving camera is the usual reason for a retake.
 
-Wall: stand straight in front, everything in the picture, **Capture stop**, check, **Save**. Capturing again
-replaces the stop.
+Wall: stand straight in front, everything in the picture, **Capture this view**, check, **Save**. Capturing again
+replaces the view.
 
 Tree:
 
-1. Stop 1: 2–3 m away, the whole tree in the picture, camera upright.
-2. Walk an eighth of the way around, same distance, same way of holding the camera, **Capture stop**. Repeat, about
-   8 stops. Positions appear from the second stop on.
-3. The ring shows which sides have a stop. When it is closed the guidance says so; add stops facing LEDs that are
+1. View 1: 2–3 m away, the whole tree in the picture, camera upright.
+2. Walk an eighth of the way around, same distance, same way of holding the camera, **Capture this view**. Repeat,
+   about 8 views. Positions appear from the second view on.
+3. The ring shows which sides have a view. When it is closed the guidance says so; add views facing LEDs that are
    still orange or red if you want.
 4. **Save**.
 
-After a stop:
+After a view:
 
 | Message | What to do |
 | --- | --- |
-| "The camera moved during this stop, so it was not used" | Hold still, capture again from the same spot. |
-| "Stop N could not be placed" / "does not fit the others" | **Remove last stop**, take it again nearer to an earlier stop. |
-| "This picture is W x H, the earlier stops are …" | The phone was turned. Hold it as before, or **Start over**. |
+| "The camera moved during this view, so it was not used" | Hold still, capture again from the same spot. |
+| "View N could not be placed" / "does not fit the others" | **Remove last view**, take it again nearer to an earlier view. |
+| "This picture is W x H, the earlier views are …" | The phone was turned. Hold it as before, or **Start over**. |
 | "No LED could be identified" | Camera does not see the lights, or the picture is too bright: see Troubleshooting. |
 | "Left out N LEDs seen away from their neighbours" | Reflections were dropped. Normal. |
-| "The camera did not show N pattern changes" | Camera or controller lag: untick "as soon as the lights change" and raise the hold (try 700 ms). |
+| "The camera did not show N pattern changes" | Camera or controller lag: untick "as soon as the lights change" (under **More settings**) and raise the hold (try 700 ms). |
 
-#### Saving, drafts, adding a stop later
+#### Saving, drafts, adding a view later
 
-- Nothing changes in the installation before **Save**. **Unsaved stops** is shown until then.
-- Captured stops are written to a draft file at once. If the app closes or you leave the installation, they are
-  restored next time ("Restored N stops…"): press **Compute positions**, then **Save**, or go on capturing.
-- **Compute positions** solves again, e.g. after changing height or width. **Start over** forgets the stops.
-- To improve a tree scan later: pick the installation and go to step 1 (its saved stops load by themselves),
-  **Capture stop** from the side that needs it, **Save**.
+- Nothing changes in the installation before **Save**. **Unsaved views** is shown until then.
+- Captured views are written to a draft file at once. If the app closes or you leave the installation, they are
+  restored next time ("Restored N views…"): press **Compute positions**, then **Save**, or go on capturing.
+- **Compute positions** solves again, e.g. after changing height or width. **Start over** forgets the views.
+- To improve a tree scan later: pick the installation and go to step 1 (its saved views load by themselves),
+  **Capture this view** from the side that needs it, **Save**.
 - Saving a scan computes all positions again. Corrections made by hand on step 2 are lost; the step
-  warns in orange when the installation has any.
+  warns in orange when the installation has any ("N LEDs were placed by hand").
 
 Colors in the view: green = measured, orange = uncertain, red = not seen (placed between its neighbours on
 the string).
 
-### Step 2: Correct
+### Step 2: Fix
 
 Fix what the scan got wrong. The 3D view: drag orbits, right or middle drag (two fingers) pans, wheel (pinch) zooms,
 tap selects, double tap re-frames.
@@ -381,9 +394,10 @@ the wall and a drag does not turn it. The view fits the whole wall when it is op
 resized; wheel zooms and right or middle drag pans as usual. Dragging the selected LED moves it on the wall.
 
 Status colors (the **?** beside the summary lists them): **green** measured, **orange** uncertain, **red**
-interpolated (not seen, placed between neighbours), **blue** corrected by hand.
+not seen (placed between neighbours), **blue** by hand. The filter and the rows use the same words: Measured,
+Uncertain, Not seen, By hand. A row reads like "Tree string, LED 41 · uncertain, 30 % sure".
 
-1. The **LEDs** list starts filtered to **Needs a look** (uncertain and interpolated).
+1. The **LEDs** list starts filtered to **Needs a look** (uncertain and not seen).
 2. Switch **On the real lights** on: the selected LED blinks on the string, so you can compare where it really is
    with where the view shows it.
 3. Fix the selected LED:
@@ -391,7 +405,7 @@ interpolated (not seen, placed between neighbours), **blue** corrected by hand.
    - **X− X+ Y− Y+ Z− Z+** move it one **Step** along an axis (Y is up).
    - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
    - **Mark as correct** keeps the position and stops flagging it.
-   Any of these makes it blue (manual).
+   Any of these makes it blue (by hand).
    **Put strays between neighbours** (under the list) does the interpolation for every uncertain or unseen LED that
    lies far from its string neighbours, in one undo step. Those stay red: check them.
 4. **Undo** takes back the last step. **Save** saves; going back to step 1, leaving the screen or changing installation saves too.
@@ -400,7 +414,7 @@ interpolated (not seen, placed between neighbours), **blue** corrected by hand.
 
 Red means the scan never identified that LED: it was hidden, too dim, blurred into a neighbour, or its code was
 misread and thrown out. Its position is only a guess between its neighbours. **Fill gaps** (under **LEDs the scan
-did not see**) looks for each of them again, one at a time:
+did not see**) looks for each of them again, one at a time (**Stop filling** ends it):
 
 1. Leave the camera where it sees the lights (a wall: where it stood for the scan is best) and keep it still.
 2. Press **Fill gaps**. A few measured LEDs are flashed first to work out where the camera stands, then every red
@@ -428,7 +442,7 @@ below). A pass takes about half a second per LED.
 - The lights are switched off when a pass ends. If they do not answer, that is tried once more; if it fails again
   the status ends with "The lights may still be on": switch them off with Devices → Identify or `--off`.
 - Everything one pass places is one **Undo** step and is saved like any correction.
-- Saving a later scan on step 1 (also one with just a stop added) computes all positions from the stops again:
+- Saving a later scan on step 1 (also one with just a view added) computes all positions from the views again:
   gaps filled before are open again. Fill gaps last.
 
 #### Click to place
@@ -439,7 +453,7 @@ For what Fill gaps leaves:
    out; then its picture appears beside the 3D view and the selected LED blinks.
 2. Select a red LED (the first one is selected for you) and click it in the picture. Tick **Freeze the picture
    with the LED lit** if the blinking makes it hard to hit.
-3. **Wall**: the click is its place; it turns blue (manual) and the next red LED is selected.
+3. **Wall**: the click is its place; it turns blue (by hand) and the next red LED is selected.
    **Tree**: the first click is only noted. Move the camera to another side, **Find camera** again, select the LED
    and click it again: it is placed where the two lines of sight cross. Or press **Place roughly at the
    neighbours' distance** after one click: orange (uncertain).
@@ -447,7 +461,7 @@ For what Fill gaps leaves:
    light or a reflection), nothing is placed, the status says "The clicks do not agree" and the earlier click is
    forgotten: click the LED again from another side. An LED that is placed but ends up far from its neighbours
    on the string stays selected with a warning: check it, **Undo** takes it back.
-4. **Stop** closes the picture and frees the camera.
+4. **Stop placing** closes the picture and frees the camera.
 
 - Keep the camera still between **Find camera** and the clicks; after moving it, press **Find camera** again.
   While the camera is being found, and if that fails, the picture is closed: no click is placed by where the
@@ -459,17 +473,17 @@ For what Fill gaps leaves:
 
 Two ways to find misplaced LEDs you would not spot in the list. The **Selected LED** tools of step 2 (drag, the
 axis buttons, Interpolate, Mark as correct) are here too, to fix what the check finds. Leaving the step ends the
-slice and a running check.
+slice and a running check (**Stop check** ends the check at once).
 
 #### Slice check
 
-Switch **Slice on** (and "On the real lights"): only the LEDs
+Switch **Slice on** (and **On the real lights**): only the LEDs
 that the scan puts inside a thin slab light up. Choose the **Axis** and **Thickness**, move the slider through the
 installation and watch the real lights: they should form a clean band that moves steadily. A light that is on
 well ahead of or behind the band is misplaced: tap it in the 3D view and fix it. Do it once per axis.
 **Brightness on the lights** dims the band.
 
-#### Automatic check (verification stop)
+#### Automatic check (a check view)
 
 Tree scans only (it needs the camera facts a 3D scan finds). Stand somewhere you did **not** scan from, same camera
 held the same way as for the scan, lights in the picture, **Capture and check**. Every LED seen farther than
@@ -479,26 +493,27 @@ mean the camera position could not be worked out; check from a second spot.
 
 ## 5. Show
 
-One screen for everything a show is made of. A **show** holds **scenes**, **timelines** and **groups**. A scene is
+One screen for everything a show is made of. A **show** holds **scenes**, **timelines** and **clip groups**. A scene is
 a stack of **layers**; a timeline has **tracks** with **clips** on them; a layer or a clip is one effect with its
 parameters. The show's name, **Save**, **New** and **Open** are in the top bar.
 
 | Where | What |
 | --- | --- |
-| Left | **Effects** (the library, your presets first), **Scenes**, **Groups**. |
+| Left | **Effects** (the library, your presets first), **Scenes** and **Clip groups** (these two fold; folded at first). |
 | Middle, top | The 3D view (flat for a wall) with the rings of the selected effect. |
 | Middle, bottom | The timeline's bar, the **music strip**, the **transport** and the **lanes**. |
-| Right | The properties of what is selected: the track and clip, or the scene's layers. |
+| Right | The properties of what is selected: the track, the clip and the effect, or the scene's layers. |
 
-On a narrow window (a phone) the left and right panels fold away: **Effects** and **Properties** at the end of the
-transport row open them over the middle, **Close** in the panel shuts them again. Basic, not polished.
+On a smaller window the side panels fold away. Below about 1000 px only **Effects** folds (its button is at the end
+of the transport row); **Properties** stays beside the middle, narrower. Below about 760 px (a phone) both fold,
+with the buttons **Effects** and **Properties**. **Close** in a panel shuts it again.
 
 The screen edits either the **timeline** (the usual state) or one **scene**. Selecting a scene under **Scenes**
 switches to it: a blue line "Editing scene '…'" appears above the timeline's bar, the right panel shows the scene's
 layers, and ▶ plays the scene. **Back to the timeline** on that line returns. Switching stops what the other one
 lit.
 
-A third thing it can edit is a **designed effect** (green line "Designing '…': every use follows."), see
+A third thing it can edit is a **designed effect** (green line "Editing effect '…' — every clip and layer that uses it changes."), see
 [Designed effects](#designed-effects-my-effects).
 
 ### The show file, autosave and undo
@@ -537,7 +552,7 @@ A third thing it can edit is a **designed effect** (green line "Designing '…':
   saved with all its settings (palette, color, parameters, keys, music links, expressions). Presets are listed
   first, under **My presets**, for every show, with a live demo. Use them like any effect. Each use is a copy;
   changing it does not change the preset. Saving under a name that is taken updates that preset (picking a preset
-  fills in its name). **Delete** removes the selected preset after a second press; layers and clips made from it
+  fills in its name). **Delete preset** removes the selected preset after a second press; layers and clips made from it
   stay. Blend, opacity and masks belong to the layer or track and are not part of a preset. A group copy cannot be
   a preset.
 
@@ -551,7 +566,7 @@ A third thing it can edit is a **designed effect** (green line "Designing '…':
   **Down** reorder, **Remove** deletes.
 - **Preview** shows the selected layer alone for the number of seconds beside **Loop**: looping until **Stop
   preview** if Loop is ticked, once per press if not. If the scene was playing it continues afterwards.
-  **Preview a group** (shown when the show has groups) previews a timeline group for its own length.
+  **Preview a device group** (shown when the show has groups) previews the picked group for its own length.
 - **Place at playhead** puts the scene onto the timeline at the playhead, 4 s long, each switched-on layer as a
   clip on a new track, and shows the timeline. The clips are copies; later changes to the scene do not reach them.
 - Music-bound parameters get no music in a scene: playing a scene and Preview treat the music as silent, so such a
@@ -579,7 +594,7 @@ the playhead. **Music…** at its right opens a flyout with everything else abou
 - **Latency calibration**, see below.
 
 **File types**: mp3, wav, flac, ogg, and AAC as **m4a, aac, mp4** (of an mp4 video, the sound). AAC files are
-converted once ("Converting…", **Cancel** stops it) and kept as `<hash>.wav` in the workspace's `cache/decoded` folder, about
+converted once ("Converting…", **Stop loading** stops it) and kept as `<hash>.wav` in the workspace's `cache/decoded` folder, about
 10 MB per minute; delete those files to free space, they are made again when needed. The show keeps pointing to
 your original file. The conversion uses Windows' own decoder (N editions: install the Media Feature Pack),
 Android's own decoder, and on **Linux the `ffmpeg` program**: install it (e.g. `sudo apt install ffmpeg`) or the
@@ -589,7 +604,7 @@ file over 3 hours is cut there): cut it shorter first.
 
 There is no separate Music screen any more, and a song cannot be played without a timeline. To play a song with
 lights: **Choose music…** on a timeline, add clips (or **Add beat and spectrum tracks**, which is the former
-built-in show), tick **Real lights** and press ▶.
+built-in show), tick **On the real lights** and press ▶.
 
 #### Latency calibration
 
@@ -619,7 +634,7 @@ The row directly above the lanes.
 | `0:06.24 / 0:10.00` | The playhead and the length as minutes:seconds.hundredths, and beside it the **frame** number. |
 | **Snap to beats** | Clip starts and ends, and the tilt wheel, go to the nearest beat. Without music nothing snaps. |
 | **Loop selection** | ▶ repeats only the marked stretch (see Lanes). |
-| **Real lights**, **3D** | Where it plays: on the string, in the view above. From the next start. |
+| **On the real lights**, **3D** | Where it plays: on the string, in the view above. From the next start. |
 | **fps** | Frames per second (1–60 are used), from the next start. |
 | **?** | The lanes' mouse actions and the keys below. |
 
@@ -665,10 +680,11 @@ with it in a package); other shows do not have it.
 - **New effect** starts an empty one.
 - **Save as effect** under the effect list, with one of **My presets** picked, makes one from that preset;
   **Save as effect** under **Scenes** makes one from the scene being edited (all its layers).
-- **Edit**, with one of **My effects** picked, opens that one again. So does **Edit design…** on a use.
+- **Edit effect…**, with one of **My effects** picked, opens that one again. So does **Edit effect…** on a use.
 
-**The designer** takes the place of the timeline: a green line says which effect is edited, with **Done** (back to
-the timeline) and **Remove** (deletes the effect from the show; refused while clips or layers use it). Opening it
+**The designer** takes the place of the timeline: a green line says which effect is edited ("Editing effect '…'"), with **Done** (back to
+the timeline) and **Delete effect…** (opens a note and the button **Delete the effect**, which deletes it from the
+show; the button is off while clips or layers use the effect). Opening it
 lights nothing; ▶ and **Preview** loop the whole effect with the defaults of its parameters; **Done**, another
 scene or another screen switch the lights off.
 
@@ -676,11 +692,13 @@ scene or another screen switch the lights off.
   effect list.
 - **Layers (bottom first)** and the properties of the selected layer are in the right panel, exactly as for a
   scene. **Add as layer** adds the picked effect. Group copies and other designed effects cannot go inside one.
-- **Parameters**: **+ Number**, **+ Color**, **+ Palette** add one (at most 64); **✕** removes it. Each has a
+- **Parameters**: a heading row (**Name in formulas**, **Type**, **Label**, **Description**) sits above them.
+  **+ Number**, **+ Color**, **+ Palette** add one (at most 64); **✕** removes it. Each has a
   **name** (letters and digits, starting with a letter; it is what formulas use, so names the formula language
   already has, like `t` or `sin`, are refused), a **Label** (what the uses show; empty shows the name), a
   **Description** (the **?** on the uses, and the text beside the name in the formula boxes' list) and a default.
-  A number also has **Min**, **Max**, **Step** and a **Unit**.
+  A number also has **Min**, **Max**, **Step** and a **Unit**. A parameter without a label shows its name written
+  out (radius as Radius, innerRadius as Inner radius).
 
 **Using the parameters inside the effect**:
 
@@ -696,20 +714,21 @@ scene or another screen switch the lights off.
 **A use** (a clip or a layer of a designed effect) shows one section, **Parameters**, with what the design
 defines and nothing of what is inside it: numbers with the usual mode switch (fixed, keys, music, formula) and
 their range, colors with a swatch and `#RRGGBB`, palettes as a list. A value is the design's default until you
-set it. **Edit design…** opens the designer. A use whose design is not in the show (a file edited by hand)
+set it. **Edit effect…** opens the designer. A use whose design is not in the show (a file edited by hand)
 draws nothing; the panel is titled **Missing effect** and a red line at the top says so.
 
 A designed effect cannot be saved as a preset (it lives in its show). In a group, a number parameter of a use can
 be made adjustable on copies like any parameter.
 
-### Groups and linked copies (left)
+### Clip groups and linked copies (left)
 
-A group is a piece of timeline to reuse. Every copy follows it.
+A clip group is a piece of timeline to reuse. Every copy follows it. (A **device group**, made on Installations,
+is something else: a set of lights.)
 
-1. Select clips (Ctrl+click), **Group the selected clips**. They are replaced by one copy of the new group. Rename
-   the selected group in the box under the list.
-2. **Place copy** puts another copy at the playhead on the selected track.
-3. **Edit group** opens the group's content in the lanes (purple line above the timeline's bar); changes there
+1. Select clips (Ctrl+click), **Group selected clips**. They are replaced by one copy of the new clip group. Rename
+   the selected one in the box (**Clip group name**) under the list.
+2. **Place a copy at playhead** puts another copy at the playhead on the selected track.
+3. **Edit clip group** opens the group's content in the lanes (purple line above the timeline's bar); changes there
    change every copy. **Back to the timeline** returns.
 4. While editing a group: select a clip, pick a parameter under **Adjustable on copies**, **Make adjustable**.
 5. Back on the timeline, select a copy: tick a parameter under **Own values** to give this copy its own value
@@ -718,24 +737,25 @@ A group is a piece of timeline to reuse. Every copy follows it.
    or faster.
 7. **Make independent** gives the selected copy a group of its own ("… copy"); editing either no longer changes the other.
 
-A group cannot contain itself, and clips inside a group are kept within its length.
+A clip group cannot contain itself, and clips inside a group are kept within its length.
 
 ### Properties (right)
 
-On the timeline: the selected **Track** (its name) and **Clip** (**Start**, **Length**, **Fade in**, **Fade
-out**, in seconds), then the effect. In a scene: the layers list, then the selected layer's effect.
+On the timeline, top to bottom: **Track** (its **Name**), **Blend and look** (of the track), **Masks**, **Clip**
+(**Start**, **Length**, **Fade in**, **Fade out**, in seconds), then the effect with its own title and sections.
+In a scene: the layers list, then the selected layer's effect.
 
 The effect's properties are in **sections** that fold: click a heading to close or open it. Which ones are open is
 remembered per section until the app closes.
 
 | Section | Content |
 | --- | --- |
-| **Layer**, or **Track: _name_** | Blend, priority, opacity, white light. On the timeline these belong to the **track** and apply to all its clips; the heading names the track. |
+| **Layer**, or **Blend and look** | Blend, priority, opacity, white light. On the timeline these belong to the **track** and apply to all its clips. |
 | **Color** | Color (sliders or `#RRGGBB`, with a swatch of the color as it is now) and the **Palette**, each palette with its colors as a strip: the show's own palettes first, then the built-in ones. For effects that have them. |
-| **Effect** | The effect's parameters; **Saved in** percent or meters; **Shell only** (Sphere); **Moves along** (axis). |
+| **Effect** | The effect's parameters; **Unit** (m or % of installation); **Shell only** (Sphere); **Moves along** (axis). |
 | **Ball 1**, **Ball 2**, … | One section per ball of Balls. |
 | **Position** | The center (`x`, `y`, `z`) of effects with a place. |
-| **Expression** | The formulas of the Expression effect. |
+| **Expression** | The formulas of the Expression effect: **Base**, then **Red**, **Green**, **Blue** (or **Hue**, **Saturation**, **Brightness**), mode **RGB** or **HSV**. |
 | **Masks** | Where the layer or track shows. |
 
 - **Blend**: **Replace** covers what is below it, **Add** adds its light to it. **Opacity** fades it.
@@ -776,13 +796,13 @@ own values of a group copy) colors what you type and offers the names you can us
 
 #### Effects with more to say
 
-- **Sphere**: center and radius are **Saved in** percent or meters. Percent carries over to other installations;
+- **Sphere**: center and radius have a **Unit**, m or % of installation. Percent carries over to other installations;
   meters stay the same size in the room. **Shell only** lights just the surface, as thick as the softness.
 - **Balls** (family Shape): one or more balls of light (up to 64). Each ball has its own section, **Ball 1**, **Ball 2**, …,
   with a color (sliders or `#RRGGBB`) and the parameters `x`, `y`, `z` (center), `radius`, `inner` (radius of a hole
   in the middle, 0 = solid), `softness` and `brightness`. Every one of them can be fixed, keys, music or
   a formula, so a ball can move, grow and pulse. **Add ball** adds one a little beside the last; **Remove ball**
-  removes that ball (one always stays). **Saved in** percent or meters works as for Sphere. Where balls overlap,
+  removes that ball (one always stays). **Unit** works as for Sphere. Where balls overlap,
   the brightest wins per color channel.
 - **Sphere Pulse**, **Ripples**, **Beat Burst**: the center is the parameters `x`, `y`, `z` (section **Position**), shown in the unit from
   Settings like a sphere's and saved in percent. Like any parameter they can be keyframed or follow the music or a
@@ -817,7 +837,7 @@ red at the top; those layers light nothing there.
 
 #### Units
 
-Positions and sizes are shown in the unit chosen under **Settings**. Changing "Saved in" on a sphere, balls or a mask keeps
+Positions and sizes are shown in the unit chosen under **Settings**. Changing the **Unit** of a sphere, balls or a mask keeps
 it where it is and only changes what is stored (a formula is not a number: it stays as written). Before an installation is scanned nothing can be converted and
 numbers are shown as stored.
 
@@ -856,7 +876,7 @@ without the app, in a loop, without music.
 5. **Movie name** (up to 32 characters).
 6. **Check room on the devices** says whether it fits. The app keeps a reserve on top of the movie's own frames
    (a tenth, at least 6 frames) because devices use some. If it does not fit: shorter or slower.
-7. **Bake and play**: renders, saves a backup, uploads to every device, then starts the movie on all of them.
+7. **Bake and play** (the highlighted button; **Stop baking** ends it while it runs): renders, saves a backup, uploads to every device, then starts the movie on all of them.
 
 Things to know:
 
@@ -865,7 +885,7 @@ Things to know:
 - If it is cancelled or a device refuses, devices that already got the movie keep it and none is started.
 - **Devices loop independently.** With several controllers each plays its own copy; they are not synchronized and
   drift apart over time. Bake things that do not need to line up across strings, or use one controller.
-- LightShow never deletes movies by itself. **Clear all movies on the devices…** is the only way to make room, and
+- LightShow never deletes movies by itself. **Clear all movies on the devices…** (its own row below) is the only way to make room, and
   the devices can only delete **all** movies at once, including those made in the Twinkly app, which are not backed
   up and cannot be brought back. It opens an amber warning with the button that does it: nothing is deleted before that second press.
 
@@ -875,11 +895,11 @@ Every movie baked on the Bake screen is saved under `backup/` in the workspace b
 on the **Backup** screen: that is the backup, nothing needs to be pressed for it. **Copy movies from the devices**
 (for the installation in the top bar) copies what the devices hand out; Twinkly firmware known so far does not
 give stored movies back, so the result line reads "not downloadable" for movies from other apps. Bake and Backup
-share the connection to the devices: one job at a time, **Cancel** stops it.
+share the connection to the devices: one job at a time, **Stop copying** ends it.
 
 ## 7. Settings
 
-- **Coordinates shown in**: **Meters** or **Percent** (of the installation's bounding box). It changes how numbers
+- **Coordinates shown in**: **Meters** or **Percent of the installation** (two radio buttons; of its bounding box). It changes how numbers
   are shown and entered everywhere; stored values keep their own unit.
 - **Workspace folder**: where everything is saved (section 2).
 
@@ -888,9 +908,9 @@ share the connection to the devices: one job at a time, **Cancel** stops it.
 A `.lightshow` file (a zip) carries a project to another computer or the phone.
 
 - **Export**: tick installations and shows, **Export…**. Included: the ticked installations (positions,
-  groups, their devices with addresses, and the camera stops of their saved scan, so a stop can be added where the
+  groups, their devices with addresses, and the camera views of their saved scan, so a view can be added where the
   package arrives), the ticked shows, the music analysis. **Include music files** adds the music files from the
-  workspace's music folder. Not included: the device list, settings, movie backup, unsaved scan stops.
+  workspace's music folder. Not included: the device list, settings, movie backup, unsaved scan views.
 - **Import**: **Import…**. Nothing is overwritten: what clashes comes in as "name (2)", what is already
   there unchanged is left alone. The report lists everything. If anything in the package is wrong, nothing is imported.
 - **Add the package's devices** also puts the installations' devices, with the addresses written in the
@@ -910,9 +930,9 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | No camera on this computer | New lights: **Scan later** on step 4, then scan on a phone and bring the installation back with a package (section 3, "Without a camera"). |
 | Device not found by the search | Add it by IP. Check the phone or PC is on the same network; guest Wi-Fi often blocks it. |
 | "'X' reports N LEDs, the installation expects M" | The string was changed in the Twinkly app. Press Connect on the Devices screen (it reads the new count), open Installations (the installation then says "needs a rescan") and scan again. |
-| Scan identifies few LEDs | In this order: darker room; exposure further left; lower **Pattern brightness** (LEDs blooming into each other); untick "as soon as the lights change" and raise **Hold** to 700 ms (lag); move closer; make sure nothing reflects the lights (window, floor). |
-| Still low | Tick **Save debug frames**, capture, and look at `scan-debug/<time>/` in the workspace: the pictures show at once whether they are too bright, too dark or blurred, and `stats.json` says how many blobs were dropped by which guard. `--decode <folder> <led count>` runs the decoder on it again. |
-| Every tree stop ends as "camera moved" | Use a tripod or lean the camera on something. With a shaky hand-held phone, untick "as soon as the lights change". |
+| Scan identifies few LEDs | In this order: darker room; exposure further left; lower **Pattern brightness** (LEDs blooming into each other); untick "as soon as the lights change" (**More settings**) and raise **Hold** to 700 ms (lag); move closer; make sure nothing reflects the lights (window, floor). |
+| Still low | Open **More settings**, tick **Save debug frames**, capture, and look at `scan-debug/<time>/` in the workspace: the pictures show at once whether they are too bright, too dark or blurred, and `stats.json` says how many blobs were dropped by which guard. `--decode <folder> <led count>` runs the decoder on it again. |
+| Every tree view ends as "camera moved" | Use a tripod or lean the camera on something. With a shaky hand-held phone, untick "as soon as the lights change" (**More settings**). |
 | Strobe or flashes out of step with the rest | Devices → **Always sent as frames**. |
 | Stutter, broken colors at high frame rates | Run the frame-rate test; lower **fps** in the Show transport. |
 | "m4a, aac and mp4 files need the program 'ffmpeg'" (Linux) | Install ffmpeg, or use an mp3, wav or flac file. |
@@ -922,7 +942,7 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | Bake: "has room for only N" | Shorter stretch, fewer frames per second, or Clear all movies (read the warning). |
 | A red line at the top of the app at start | A workspace file could not be read; the line names it. |
 | Space or the arrow keys do nothing on Show | The focus is in a text box, or outside the lanes: click the lanes. |
-| The lights stay dark when stepping frames | Tick **Real lights** and press ▶ once: a frame step holds the frame only while the output is on. |
+| The lights stay dark when stepping frames | Tick **On the real lights** and press ▶ once: a frame step holds the frame only while the output is on. |
 
 ## 9. Known limits
 
@@ -932,7 +952,7 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
   mapping are guesses. If colors look swapped on the AWW string, that is the place (`ColorEncoder.AwwOrder`).
 - **Android has not been run on a device.** Build and packaging work; camera, permissions, audio output naming and
   the file picker are untested. On a narrow window the Show screen folds the Effects and Properties panels away
-  behind two buttons (basic); steps 2 and 3 of Scan keep their desktop columns and are cramped on a phone.
+  behind two buttons (basic); the steps of Scan stack in one column that scrolls as a page.
 - **Music-bound parameters are silent in a scene**: playing a scene and Preview (and group previews) render
   without music.
 - A song cannot be played without a timeline (the former Music screen could).
@@ -942,7 +962,7 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 - The `--scan` command does wall scans only; tree scans need the app.
 - The workspace folder can only be changed with `LIGHTSHOW_WORKSPACE`.
 - What Fill gaps places is lost when a later scan is saved (it is not part
-  of the stops). On a tree a light is also refused when any placed LED, even one on the far side, projects within
+  of the views). On a tree a light is also refused when any placed LED, even one on the far side, projects within
   2 pixels of it.
-- The verification stop cannot tell "all fine" from "camera position not found".
+- The automatic check cannot tell "all fine" from "camera position not found".
 - An adjustable parameter of a group cannot be renamed; remove it and make it adjustable again.

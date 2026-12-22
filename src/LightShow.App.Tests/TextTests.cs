@@ -106,4 +106,18 @@ public sealed class TextTests
                 if (Literal(e.Element, name) is { } text && stop.IsMatch(text.Replace("Stop capture", ""))) found.Add($"{Where(e)}: {text}");
         Assert.Empty(found);
     }
+
+    [Fact]
+    public void Guide_uses_the_current_labels()
+    {
+        string docs = Path.GetFullPath(Path.Combine(App, "..", "..", "docs"));
+        string[] old = ["Capture stop", "Remove last stop", "Unsaved stops", "2 Correct", "Step 2: Correct", "Real lights off", "Place copy", "Edit group",
+            "Preview a group", "Edit design", "Designing '", "Saved in", "Keep** (", "fw "];
+        foreach (string file in new[] { "USER-GUIDE.md", "QUICKSTART.md" })
+        {
+            string text = File.ReadAllText(Path.Combine(docs, file));
+            Assert.Equal("", string.Join(", ", old.Where(text.Contains).Select(o => $"{file}: {o}")));
+            Assert.Contains("Turn off", text);
+        }
+    }
 }
