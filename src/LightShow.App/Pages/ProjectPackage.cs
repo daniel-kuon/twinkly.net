@@ -17,24 +17,72 @@ public static class ProjectPackage
     /// <summary>The music file types the app opens and a package may carry.</summary>
     public static IReadOnlyList<string> MusicExtensions { get; } = [".mp3", ".wav", ".ogg", ".flac", .. Platform.DecodedAudio.Extensions];
 
-    /// <summary>Writes the package to <paramref name="to"/> (left open).</summary>
+    /// <summary>Writes the package to <paramref name="to"/> (left open). What this app's own import would refuse is left
+    /// out (data saved before the name rules: long or invisible-character names) and named in the result; the rest is
+    /// exported. A device group whose name is no short line is renamed in the package.</summary>
     /// <param name="includeMusic">Also the music files in the workspace's music folder. A path written in a show is never
     /// followed: a show that came from somewhere else could name any file of this computer, which would then leave it
     /// inside the package.</param>
-    public static void Export(Workspace ws, IEnumerable<string> installationIds, IEnumerable<string> showNames, bool includeMusic, Stream to)
+    /// <returns>One line per thing left out or renamed, and why; empty if the package is complete.</returns>
+    public static IReadOnlyList<string> Export(Workspace ws, IEnumerable<string> installationIds, IEnumerable<string> showNames, bool includeMusic, Stream to)
     {
+        var notes = new List<string>();
+        static string Shown(string name) => NetText.OneLine(name, 40, "…");
         using var zip = new ZipArchive(to, ZipArchiveMode.Create, leaveOpen: true);
         foreach (string id in installationIds)
         {
-            zip.CreateEntryFromFile(Path.Combine(ws.InstallationsFolder, id + Json), $"{Installations}/{id}{Json}");
+            if (!IsPackageName(id) || id.EndsWith(StopsSuffix, StringComparison.OrdinalIgnoreCase) || id.EndsWith(DraftSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                notes.Add($"Installation '{Shown(id)}' was left out: its id is no short plain file name (at most {MaxName} characters, no invisible characters).");
+                continue;
+            }
+            string file = Path.Combine(ws.InstallationsFolder, id + Json), entry = $"{Installations}/{id}{Json}";
+            if (ShortGroups(ws, file) is { } fixedInst)
+            {
+                string temp = Path.Combine(ws.Root, ".export-" + Guid.NewGuid().ToString("N") + Json);
+                try
+                {
+                    InstallationStore.Save(fixedInst, temp);
+                    zip.CreateEntryFromFile(temp, entry);
+                }
+                finally { File.Delete(temp); }
+                notes.Add($"Installation '{Shown(id)}': a device group name was cut to a short line.");
+            }
+            else zip.CreateEntryFromFile(file, entry);
             string stops = Path.Combine(ws.InstallationsFolder, id + StopsSuffix + Json);
             if (File.Exists(stops)) zip.CreateEntryFromFile(stops, $"{Installations}/{id}{StopsSuffix}{Json}");
         }
         foreach (string name in showNames)
-            zip.CreateEntryFromFile(Path.Combine(ws.ShowsFolder, name + ShowSuffix), $"{Shows}/{name}{ShowSuffix}");
+        {
+            if (!IsPackageName(name)) notes.Add($"Show '{Shown(name)}' was left out: its name is no short plain file name (at most {MaxName} characters, no invisible characters).");
+            else zip.CreateEntryFromFile(Path.Combine(ws.ShowsFolder, name + ShowSuffix), $"{Shows}/{name}{ShowSuffix}");
+        }
         foreach (string file in Directory.EnumerateFiles(ws.MusicFolder))
-            if (file.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file))
-                zip.CreateEntryFromFile(file, $"{Music}/{Path.GetFileName(file)}");
+        {
+            string name = Path.GetFileName(file);
+            if (!(name.EndsWith(AnalysisSuffix, StringComparison.OrdinalIgnoreCase) || includeMusic && IsMusic(file))) continue;
+            if (name != NetText.OneLine(name, 128)) notes.Add($"Music file '{Shown(name)}' was left out: its name is longer than 128 characters or holds invisible characters.");
+            else zip.CreateEntryFromFile(file, $"{Music}/{name}");
+        }
+        return notes;
+    }
+
+    /// <summary>The installation with its group names made short lines, or null if they are fine (or it cannot be read:
+    /// then the file goes in as it is and the import says what is wrong).</summary>
+    private static Installation? ShortGroups(Workspace ws, string file)
+    {
+        Installation inst;
+        try { inst = InstallationStore.Load(file); }
+        catch (InvalidDataException) { return null; }
+        if (inst.DeviceGroups.Keys.All(g => g.Length > 0 && g == NetText.OneLine(g, MaxName))) return null;
+        var groups = new Dictionary<string, List<string>>();
+        foreach (var (name, members) in inst.DeviceGroups)
+        {
+            string line = NetText.OneLine(name, MaxName).Trim() is { Length: > 0 } clean ? clean : "Group";
+            groups[groups.ContainsKey(line) ? Unique(line, groups.ContainsKey, MaxName) : line] = members;
+        }
+        inst.DeviceGroups = groups;
+        return inst;
     }
 
     /// <summary>Adds what the package holds to the workspace. Nothing that is there is overwritten: an installation, show

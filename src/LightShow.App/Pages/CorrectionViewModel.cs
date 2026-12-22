@@ -982,6 +982,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
                         _mine = true;
                         Status = "On the lights.";
                     }
+                    catch (OperationCanceledException) { OnLights = false; } // stopped meanwhile: nothing to report
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
                         OnLights = false;
@@ -1007,6 +1008,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
             Verification.CaptureCancelCommand.Execute(null);
             SaveIfDirty(); // first: switching the lights off can take seconds, and the app may be closing
             OnLights = false;
+            if (_busy && !_mine) await _output.StopAsync(); // its own start is still connecting: cancel it, or it lights up after the leave
             await StopPlacing(); // waits for a pass to end: then its lights are off and the camera is free
             await (Verification.CaptureCommand.ExecutionTask ?? Task.CompletedTask);
             SaveIfDirty(); // what a pass still placed

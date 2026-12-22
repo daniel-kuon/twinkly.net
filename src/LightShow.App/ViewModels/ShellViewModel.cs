@@ -21,9 +21,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public TimeSpan LeaveWait { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>How long Turn off waits for the live output to stop, after the screen had <see cref="LeaveWait"/>.
-    /// Above the engine's own worst case (a reconnect given up, a send that hangs, a device that does not switch
-    /// off: one or two <see cref="LightShow.Core.DeviceOutput.StopGrace"/> each), so it only hits if that fails.</summary>
-    public TimeSpan OutputStopWait { get; init; } = 4 * LightShow.Core.DeviceOutput.StopGrace + TimeSpan.FromSeconds(1);
+    /// Above the engine's worst case (reconnect in SwapRouterAsync: 2+3+1 <see cref="LightShow.Core.DeviceOutput.StopGrace"/>),
+    /// so it only hits if that fails.</summary>
+    public TimeSpan OutputStopWait { get; init; } = 6 * LightShow.Core.DeviceOutput.StopGrace + TimeSpan.FromSeconds(1);
 
     /// <param name="pages">The screens in navigation order (from the service container). The first one shows at the
     /// start; the wizard ("New lights") is passed over unless this is the first start.</param>
@@ -120,7 +120,8 @@ public sealed partial class ShellViewModel : ObservableObject
     /// question is open.</summary>
     public bool CanInteract => !IsLeaving && !IsClosing && Document?.ConfirmText == null;
 
-    private bool CanTurnOff => CanInteract && LightsOn;
+    /// <summary>Not gated on a question: "Replace …?" during playback must not keep the lights on.</summary>
+    private bool CanTurnOff => !IsLeaving && !IsClosing && LightsOn;
 
     /// <summary>Stops what plays on the lights and switches them off, from whatever screen: the screen that shows is
     /// left as for another screen (so it stops what it does), the live output ends, and the screen is entered again.</summary>
@@ -256,13 +257,17 @@ public sealed partial class ShellViewModel : ObservableObject
         LightsOffNow(limit);
 
         // Android keeps the process, and with it this shell, when the activity is finished and started again.
-        // So the next finish shuts down again, lights off included.
+        // So the next finish shuts down again, lights off included (after Reopened).
         async Task ReopenAsync(Task shutdown)
         {
             await shutdown;
-            (IsClosing, _shutDown) = (false, false);
+            IsClosing = false; // _shutDown stays: OnDestroy follows OnStop and must not shut down twice, see Reopened
         }
     }
+
+    /// <summary>The activity is created or resumed again after a finish (the process lived on): the next finish shuts
+    /// down again.</summary>
+    public void Reopened() => _shutDown = false;
 
     /// <summary>For the ways out that cannot wait for <see cref="ShutdownAsync"/> (a crash, the process ending): stops the live output and switches every connected device off, blocking for at most
     /// <paramref name="limit"/>. May be called on any thread; never throws.</summary>

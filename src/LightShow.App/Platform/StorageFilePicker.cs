@@ -70,6 +70,7 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
     {
         // The name an import takes back (one short line of at most 128 characters, extension kept).
         string extension = Path.GetExtension(name);
+        if (extension.Length > 32) extension = ""; // no real extension is that long; the whole name must stay within 128
         string stem = NetText.OneLine(Path.GetFileNameWithoutExtension(name), 128 - extension.Length).Trim() is { Length: > 0 } clean ? clean : "music";
         name = stem + extension;
         Directory.CreateDirectory(folder);

@@ -358,8 +358,8 @@ public sealed partial class PackageViewModel(Workspace workspace, IFilePicker? p
     {
         var on = Choices.Where(c => c.IsOn).ToList();
         bool music = IncludeMusic;
-        await Task.Run(() => ProjectPackage.Export(workspace, on.Where(c => !c.IsShow).Select(c => c.Id), on.Where(c => c.IsShow).Select(c => c.Id), music, to));
-        Status = $"Exported {on.Count(c => !c.IsShow)} installations and {on.Count(c => c.IsShow)} shows.";
+        var left = await Task.Run(() => ProjectPackage.Export(workspace, on.Where(c => !c.IsShow).Select(c => c.Id), on.Where(c => c.IsShow).Select(c => c.Id), music, to));
+        Status = $"Exported {on.Count(c => !c.IsShow)} installations and {on.Count(c => c.IsShow)} shows." + (left.Count > 0 ? "\n" + string.Join("\n", left) : "");
     }
 
     public async Task ImportAsync(Stream from)

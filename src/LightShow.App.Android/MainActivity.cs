@@ -33,6 +33,13 @@ public class MainActivity : AvaloniaMainActivity
     {
         Current = this;
         base.OnCreate(savedInstanceState);
+        App.Services?.GetService<ShellViewModel>()?.Reopened();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        App.Services?.GetService<ShellViewModel>()?.Reopened();
     }
 
     /// <summary>Another app is in front (or the screen is off): the camera is let go. A capture that was under way

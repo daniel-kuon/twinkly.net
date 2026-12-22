@@ -682,6 +682,12 @@ public sealed partial class EffectTestViewModel : PageViewModel
             Status = _active.StatusText;
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            IsPlaying = false; // stopped while connecting: the stop says what there is to say
+            Status = "Stopped.";
+            return false;
+        }
         catch (Exception e)
         {
             IsPlaying = false;

@@ -408,7 +408,35 @@ public sealed class TopBarTests : IDisposable
     }
 
     [Fact]
-    public async Task Turn_off_waits_while_the_screen_is_leaving_or_asking()
+    public void Turn_off_waits_for_the_output_longer_than_its_worst_case()
+    {
+        var shell = new ShellViewModel([new SlowPage("A")], new StartupInfo());
+        Assert.Equal(6 * LightShow.Core.DeviceOutput.StopGrace + TimeSpan.FromSeconds(1), shell.OutputStopWait);
+    }
+
+    [Fact]
+    public async Task Turn_off_works_while_a_question_is_open()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var device = new VirtualDevice("dev-a", 8);
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
+        var document = new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a());
+        var page = new SlowPage("A");
+        page.Left.SetResult();
+        var shell = new ShellViewModel([page], new StartupInfo(), engine, document);
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: ct, owner: "a test");
+        await document.Ask("Replace 'x'?", () => Task.CompletedTask);
+        Assert.False(shell.CanInteract);
+
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
+        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.False(shell.LightsOn);
+        Assert.True(device.IsOff);
+    }
+
+    [Fact]
+    public async Task Turn_off_waits_while_the_screen_is_leaving()
     {
         var device = new VirtualDevice("dev-a", 8);
         var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
@@ -421,8 +449,8 @@ public sealed class TopBarTests : IDisposable
         Assert.True(shell.TurnOffCommand.CanExecute(null));
         Assert.True(changes > 0); // the button hears that the lights went on
 
-        await document.Ask("Really?", () => Task.CompletedTask); // a question is open
-        Assert.False(shell.TurnOffCommand.CanExecute(null));
+        await document.Ask("Really?", () => Task.CompletedTask); // a question is open: the lights can still be turned off
+        Assert.True(shell.TurnOffCommand.CanExecute(null));
         document.DismissCommand.Execute(null);
         Assert.True(shell.TurnOffCommand.CanExecute(null));
 
@@ -551,6 +579,10 @@ public sealed class TopBarTests : IDisposable
         await Until(() => !shell.IsClosing, "the shutdown to complete"); // the activity may be started again: usable
         Assert.True(shell.CanInteract);
 
+        shell.ShutdownNow(TimeSpan.FromSeconds(2)); // OnDestroy after OnStop: nothing more to do
+        Assert.Equal(1, Volatile.Read(ref device.OffCalls));
+
+        shell.Reopened(); // the activity is created again
         shell.ShutdownNow(TimeSpan.FromSeconds(2)); // finished again in the same process
         Assert.Equal(2, Volatile.Read(ref device.OffCalls));
     }

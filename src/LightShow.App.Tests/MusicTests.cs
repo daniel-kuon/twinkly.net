@@ -852,6 +852,17 @@ public sealed class MusicTests : IDisposable
     }
 
     [Fact]
+    public async Task A_copied_music_name_stays_within_128_characters_even_with_a_very_long_extension()
+    {
+        string path = await StorageFilePicker.CopyMusicAsync(new MemoryStream([1]), _workspace.MusicFolder, "song." + new string('x', 200));
+        string again = await StorageFilePicker.CopyMusicAsync(new MemoryStream([1]), _workspace.MusicFolder, "song." + new string('x', 200));
+
+        Assert.True(Path.GetFileName(path).Length <= 128);
+        Assert.True(Path.GetFileName(again).Length <= 128);
+        Assert.NotEqual(path, again);
+    }
+
+    [Fact]
     public void A_calibration_is_not_saved_over_a_settings_file_from_a_newer_release()
     {
         File.WriteAllText(_workspace.SettingsPath, "{\"Version\":2}");

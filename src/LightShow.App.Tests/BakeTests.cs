@@ -505,6 +505,32 @@ public sealed class BakeTests : IDisposable
     }
 
     [Fact]
+    public void Export_leaves_out_what_the_import_refuses_and_the_import_takes_the_rest()
+    {
+        var inst = Installation("a");
+        inst.DeviceGroups[new string('g', 80)] = ["a"]; // saved before names were limited
+        _ws.SaveInstallation("inst", inst);
+        string longShow = new('s', 70), joiner = "so\u200Dng.mp3";
+        _ws.SaveShow(longShow, new Show { Scenes = [RedScene] });
+        _ws.SaveShow("Xmas", new Show { Scenes = [RedScene] });
+        File.WriteAllText(Path.Combine(_ws.MusicFolder, joiner), "la");
+        File.WriteAllText(Path.Combine(_ws.MusicFolder, "ok.mp3"), "la");
+        var zip = new MemoryStream();
+
+        var left = ProjectPackage.Export(_ws, _ws.InstallationIds(), _ws.ShowNames(), true, zip);
+        zip.Position = 0;
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        ProjectPackage.Import(other, zip); // does not throw
+
+        Assert.Equal(["Xmas"], other.ShowNames());
+        Assert.Equal(["ok.mp3"], Directory.EnumerateFiles(other.MusicFolder).Select(Path.GetFileName));
+        Assert.Single(other.InstallationIds());
+        Assert.All(other.LoadInstallation("inst").DeviceGroups.Keys, g => Assert.True(g.Length <= 64));
+        Assert.Contains(left, l => l.Contains("Show") && l.Contains(new string('s', 20)));
+        Assert.Contains(left, l => l.Contains("so"));
+    }
+
+    [Fact]
     public void A_package_brings_installation_show_devices_analysis_and_music_to_another_workspace()
     {
         var inst = Installation("a");

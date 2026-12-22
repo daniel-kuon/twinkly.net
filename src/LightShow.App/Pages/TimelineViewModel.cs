@@ -1408,6 +1408,13 @@ public sealed partial class TimelineViewModel : PageViewModel
             Status = _active.StatusText;
             return true;
         }
+        catch (OperationCanceledException)
+        {
+            IsOutputOn = false; // stopped while connecting: the stop says what there is to say
+            Status = "Stopped.";
+            DropView();
+            return false;
+        }
         catch (Exception e)
         {
             IsOutputOn = false;

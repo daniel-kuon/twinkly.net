@@ -459,6 +459,45 @@ public sealed class CorrectionTests : IDisposable
         Assert.False(camera.IsRunning);
     }
 
+    private (CorrectionViewModel Vm, OutputEngine Engine, TaskCompletionSource Gate) ConnectingVm()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new FlakyDevice(_device) { ConnectGate = gate.Task };
+        var engine = new OutputEngine(new DeviceSession((_, _) => slow, _time), _time, a => a());
+        var vm = new CorrectionViewModel(_ws, _settings, engine, new DeviceSession((_, _) => slow, _time), post: a => a());
+        vm.Slice.IsOn = true;
+        vm.OnLights = true; // the output starts and waits for the device
+        return (vm, engine, gate);
+    }
+
+    [Fact]
+    public async Task Leaving_while_the_lights_are_connecting_cancels_that_start_and_no_frame_follows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (vm, engine, gate) = ConnectingVm();
+
+        await vm.LeaveAsync().WaitAsync(TimeSpan.FromSeconds(5), ct);
+        gate.SetResult();
+        for (int i = 0; i < 10; i++) { _time.Advance(TimeSpan.FromSeconds(0.1)); await Task.Delay(5, ct); }
+
+        Assert.Empty(_device.SentFrames);
+        Assert.False(engine.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_start_that_is_cancelled_by_a_stop_is_not_reported_as_unreachable_lights()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (vm, engine, gate) = ConnectingVm();
+
+        await engine.StopAsync(); // e.g. another screen
+        for (int i = 0; i < 20 && vm.OnLights; i++) await Task.Delay(10, ct);
+        gate.SetResult();
+
+        Assert.DoesNotContain("could not be reached", vm.Status);
+        Assert.DoesNotContain("canceled", vm.Status);
+    }
+
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public void Dragging_the_selected_led_in_the_3d_view_moves_it_in_the_screen_plane_as_one_undo_step()
     {
