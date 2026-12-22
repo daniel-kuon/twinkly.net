@@ -19,6 +19,9 @@
           <Button Content="Add" Command="{Binding AddCommand}" Margin="0,0,0,8" />
           <c:Help Margin="4,0,20,8" Text="**Search the network** finds controllers on this network. One that is not found can be added by its **IP address** (the Twinkly app shows it in the device's details)." />
           <Button Content="Retry reading the device list" Command="{Binding RetryCommand}" IsVisible="{Binding IsReadOnly}" Margin="0,0,8,8" />
+          <Button Name="SetupButton" Content="Set up new lights…" Margin="0,0,8,8" CommandParameter="New lights"
+                  Command="{Binding $parent[views:MainView].((vm:ShellViewModel)DataContext).NavigateCommand}"
+                  ToolTip.Tip="The wizard: from new lights to a checked scan" />
         </WrapPanel>
         <TextBlock DockPanel.Dock="Top" Classes="hint" Text="{Binding Status}" MaxWidth="Infinity" Margin="0,0,0,8" />
         <ListBox DockPanel.Dock="Top" MaxHeight="220" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Margin="0,0,0,12">

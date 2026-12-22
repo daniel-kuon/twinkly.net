@@ -118,6 +118,10 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>The ticked devices, in the order of the device list (the chain order of a new installation).</summary>
     public IEnumerable<DeviceItemViewModel> Ticked => Lights.Where(l => l.Use).Select(l => l.Item);
 
+    /// <summary>Installations with devices that are not scanned, need a rescan, or have a stops draft; filled on entering Lights.</summary>
+    public ObservableCollection<InstallationChoice> Unfinished { get; } = [];
+    [ObservableProperty] public partial InstallationChoice? UnfinishedChoice { get; set; }
+
     // ----- step 2: installation -----
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPickShape))] public partial bool IsNew { get; set; } = true;
@@ -190,12 +194,14 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         CancelCommand.NotifyCanExecuteChanged();
         ScanLaterCommand.NotifyCanExecuteChanged();
         FixAllCommand.NotifyCanExecuteChanged();
+        ContinueCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnStepChanged(SetupStep value) => Refresh();
     partial void OnConfirmTextChanged(string? value) => Refresh();
     partial void OnIsNewChanged(bool value) => ChoiceChanged();
     partial void OnExistingChoiceChanged(InstallationChoice? value) => ChoiceChanged();
+    partial void OnUnfinishedChoiceChanged(InstallationChoice? value) => ContinueCommand.NotifyCanExecuteChanged();
 
     partial void OnNameChanged(string value)
     {
@@ -343,6 +349,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         switch (Step)
         {
             case SetupStep.Lights:
+                LoadUnfinished();
                 if (_searched) break;
                 _searched = true;
                 _ = Devices.DiscoverCommand.ExecuteAsync(null); // lights nothing; what goes wrong is in Devices.Notice
@@ -476,6 +483,57 @@ public sealed partial class SetupWizardViewModel : PageViewModel
             if (!scan.Unsaved && Read(id) is { } inst && InstallationsViewModel.StateOf(inst) == ScanState.Scanned) return true;
         }
         return Warn(scan.ConfirmText != null ? "Answer the question first." : "Capture and save a scan first, or press Scan later.");
+    }
+
+    // ----- Continue -----
+
+    /// <summary>What was set up earlier and still waits for its scan: installations with devices that are not
+    /// scanned, whose devices changed since, or that have stops captured and not saved. One that cannot be read is left out.</summary>
+    private void LoadUnfinished()
+    {
+        var now = new List<InstallationChoice>();
+        try
+        {
+            foreach (string id in _workspace.InstallationIds())
+                if (Read(id) is { Devices.Count: > 0 } inst
+                    && (InstallationsViewModel.StateOf(inst) != ScanState.Scanned || _workspace.LoadStops(id, draft: true) != null))
+                    now.Add(new InstallationChoice(id, inst.Name));
+        }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { /* the folder cannot be read: nothing to continue */ }
+        if (!now.SequenceEqual(Unfinished)) // a list that is the same is not touched: the box keeps its choice
+        {
+            var choice = UnfinishedChoice;
+            Unfinished.Clear();
+            foreach (var c in now) Unfinished.Add(c);
+            UnfinishedChoice = choice; // the box let go of it when the list was cleared
+        }
+        if (UnfinishedChoice is not { } old || !Unfinished.Contains(old)) UnfinishedChoice = Unfinished.FirstOrDefault();
+    }
+
+    private bool CanContinue => IsLights && CanUse && UnfinishedChoice != null;
+
+    /// <summary>Goes on with an installation that was set up earlier: its devices are the ticked ones, step 2 is
+    /// "add to" it, every screen works on it, and the Scan step shows with its own values (no shape is pushed; nothing
+    /// is written). It is not this run's: Cancel keeps it without asking.</summary>
+    [RelayCommand(CanExecute = nameof(CanContinue))]
+    private async Task Continue()
+    {
+        if (!IsLights || UnfinishedChoice is not { } choice) return;
+        Warning = null;
+        if (Read(choice.Id) is not { } inst)
+        {
+            LoadUnfinished(); // gone meanwhile
+            return;
+        }
+        foreach (var row in Lights) row.Use = inst.Devices.Any(d => d.Id == row.Item.Info.Id);
+        foreach (var row in Lights) _ticks[row.Item.Info.Id] = row.Use; // this run's from here on, as after Next
+        IsNew = false;
+        try { InstallationChoice.Reload(Existing, _workspace); }
+        catch (Exception e) when (InstallationsViewModel.IsFileError(e)) { Existing.Clear(); }
+        ExistingChoice = Existing.FirstOrDefault(c => c.Id == choice.Id);
+        (InstallationId, _shape) = (choice.Id, null);
+        Share(choice.Id);
+        await GoAsync(SetupStep.Scan);
     }
 
     // ----- Fix automatically -----

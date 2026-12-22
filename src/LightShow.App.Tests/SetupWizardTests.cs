@@ -1379,19 +1379,150 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Equal(SetupStep.Speed, w.Step);
     }
 
+    private void Save(string id, Installation inst, string? name = null)
+    {
+        inst.Name = name ?? id;
+        _ws.SaveInstallation(id, inst);
+    }
+
+    [AvaloniaFact]
+    public async Task Unfinished_lists_installations_that_still_need_a_scan()
+    {
+        Save("a", Scanned("a", 8));
+        Save("b", Installation.CreateUnscanned([Info("bb", "10.0.0.2", 6)]));
+        Save("c", new Installation());
+        var changed = Scanned("d", 8);
+        changed.NeedsRescan = true;
+        Save("d", changed);
+        var drafted = Scanned("e", 8);
+        Save("e", drafted);
+        _ws.SaveStops("e", new SavedStops(ScanSolver.Chain(drafted), [], []), draft: true);
+        File.WriteAllText(Path.Combine(_ws.InstallationsFolder, "f.json"), "{ not json"); // not readable: left out
+
+        var w = Wizard();
+        Assert.Empty(w.Unfinished); // filled when the Lights step is entered
+        w.Entered();
+        await Searched(w);
+        Assert.Equal(["b", "d", "e"], w.Unfinished.Select(u => u.Id).Order());
+        Assert.Contains(w.UnfinishedChoice, w.Unfinished); // one press on Continue is enough
+        Assert.Null(_session.HardwareOwner);
+
+        // Read again every time the step is entered; a choice that is gone is let go.
+        w.UnfinishedChoice = w.Unfinished.Single(u => u.Id == "b");
+        await w.LeaveAsync();
+        _ws.DeleteInstallation("b");
+        w.Entered();
+        Assert.Equal(["d", "e"], w.Unfinished.Select(u => u.Id).Order());
+        Assert.NotEqual("b", w.UnfinishedChoice?.Id);
+    }
+
+    [AvaloniaFact]
+    public async Task Continue_goes_to_scan_with_that_installation()
+    {
+        Register(Info("aa", "10.0.0.1", 8));
+        Register(Info("bb", "10.0.0.2", 6));
+        _net["10.0.0.1"] = _aa;
+        _net["10.0.0.2"] = _bb;
+        var (window, w) = Show(await Shown());
+        Button? Continue() => window.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.IsEffectivelyVisible && b.Content as string == "Continue");
+        Assert.Empty(w.Unfinished);
+        Assert.Null(Continue()); // nothing to continue: no row
+        Assert.False(w.ContinueCommand.CanExecute(null));
+
+        await w.LeaveAsync();
+        Save("b", Installation.CreateUnscanned([Info("bb", "10.0.0.2", 6)]));
+        w.Entered();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("b", Assert.Single(w.Unfinished).Id);
+        Assert.Equal(["aa"], w.Ticked.Select(t => t.Info.Id)); // the one in no installation
+        (w.Mode, w.WallWidth) = (ScanMode.Wall2D, 3); // whatever the Installation step shows
+        var scan = w.ScanPage.Scan;
+        var (mode, width) = (scan.Mode, scan.WallWidth);
+        Assert.NotEqual((ScanMode.Wall2D, 3.0), (mode, width));
+
+        var button = Continue();
+        Assert.NotNull(button);
+        Assert.Same(w.ContinueCommand, button.Command);
+        button.Command!.Execute(null);
+        await Until(() => !w.IsSwitching && w.Step != SetupStep.Lights, "the step to change");
+
+        Assert.Equal(SetupStep.Scan, w.Step);
+        Assert.Equal("b", scan.Selected!.Id);
+        Assert.Equal("b", _settings.LastInstallationId);
+        Assert.False(w.IsNew);
+        Assert.Equal("b", w.ExistingChoice!.Id);
+        Assert.Equal("b", w.InstallationId);
+        Assert.Equal(["bb"], w.Ticked.Select(t => t.Info.Id)); // its devices, for the steps Back leads to
+        Assert.Equal((mode, width), (scan.Mode, scan.WallWidth)); // no shape is pushed: the Scan step's own values hold
+        Assert.Equal(ScanMode.Tree3D, _ws.LoadInstallation("b").Mode); // and the file was not written
+        Assert.Null(_session.HardwareOwner);
+        Assert.All(new[] { _aa, _bb }, d => Assert.Empty(d.SentFrames));
+
+        // It is not this run's: Cancel ends without asking and keeps it.
+        await w.CancelCommand.ExecuteAsync(null);
+        Assert.Null(w.ConfirmText);
+        Assert.Equal("Devices", _navigated.Last());
+        Assert.Contains("b", _ws.InstallationIds());
+    }
+
+    /// <param name="desktop">The shell is the window's (desktop) or the view's own (single view, phone).</param>
+    [AvaloniaTheory, InlineData(true), InlineData(false)]
+    public async Task Set_up_new_lights_on_devices_and_installations_opens_the_wizard(bool desktop)
+    {
+        Register(Info("aa", "10.0.0.1", 8)); // not a first start
+        var shell = TestShell.Create(_ws, _settings);
+        var shown = new List<string>();
+        shell.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShellViewModel.CurrentPage)) shown.Add(shell.CurrentPage.Title); };
+        Window window = desktop ? new MainWindow { Width = 1300, Height = 800, DataContext = shell }
+            : new Window { Width = 1300, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        // The window shows the page the app starts on. The navigation does not pass through its first entry on the
+        // way: the wizard would be entered, search, and be left again.
+        Assert.Empty(shown);
+        Assert.IsType<DevicesViewModel>(shell.CurrentPage);
+        var nav = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Nav");
+        Assert.Same(shell.CurrentPage, nav.SelectedItem);
+        Assert.Equal(SelectionMode.AlwaysSelected, nav.SelectionMode);
+        Assert.Null(shell.Pages.OfType<DevicesViewModel>().Single().Status); // nothing searched
+        foreach (string title in new[] { "Devices", "Installations" })
+        {
+            shell.NavigateCommand.Execute(title);
+            await Until(() => shell.CurrentPage.Title == title && shell.CanInteract, title + " to show");
+            Dispatcher.UIThread.RunJobs();
+            var button = Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "SetupButton");
+            Assert.True(button.IsEffectivelyVisible);
+            Assert.Equal("Set up new lights…", button.Content);
+            Assert.True(button.Command!.CanExecute(button.CommandParameter));
+            button.Command.Execute(button.CommandParameter);
+            await Until(() => shell.CurrentPage is SetupWizardViewModel && shell.CanInteract, "the wizard to show");
+            var wizard = (SetupWizardViewModel)shell.CurrentPage;
+            Assert.Equal(SetupStep.Lights, wizard.Step);
+            await Searched(wizard); // the first visit searches, and nothing ends that search
+            Assert.NotEqual("Search cancelled.", wizard.Devices.Status);
+        }
+        await shell.ShutdownAsync();
+        window.Close();
+    }
+
     private static string Here([CallerFilePath] string path = "") => path;
 
     /// <summary>Not a test: draws the wizard's steps into the plan's folder, to look at.
     /// Run with <c>LIGHTSHOW_RENDER=1 dotnet test --filter Screenshot_of_the_setup_wizard_step</c>.</summary>
     [AvaloniaTheory, InlineData(SetupStep.Lights), InlineData(SetupStep.Installation), InlineData(SetupStep.Speed), InlineData(SetupStep.Scan),
-     InlineData(SetupStep.Fix), InlineData(SetupStep.Check), InlineData(SetupStep.Done)]
-    public async Task Screenshot_of_the_setup_wizard_step(SetupStep step)
+     InlineData(SetupStep.Fix), InlineData(SetupStep.Check), InlineData(SetupStep.Done), InlineData(SetupStep.Lights, true)]
+    public async Task Screenshot_of_the_setup_wizard_step(SetupStep step, bool unfinished = false)
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
         string folder = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-setup-wizard"));
         Directory.CreateDirectory(folder);
         OnNetwork(new NotedDevice(new VirtualDevice("Tree string", 250), "2.8.6", null), "192.168.1.40");
         OnNetwork(new NotedDevice(new VirtualDevice("Window curtain", 190, ColorFormat.Rgbw), "3.1.0", "Firmware 3.1.0 is new to LightShow: frames or movies may not arrive."), "192.168.1.41");
+        if (unfinished) // set up earlier and not scanned: step 1 offers to continue (and the app does not start on the wizard)
+        {
+            Save("balcony", Installation.CreateUnscanned([Info("balcony", "192.168.1.30", 100, "Balcony rail")]), "Balcony rail");
+            Save("shed", Installation.CreateUnscanned([Info("shed", "192.168.1.31", 50, "Shed")]), "Shed");
+        }
         var shell = App.ConfigureServices(_ws, _settings)
             .AddSingleton<TimeProvider>(_time)
             .AddSingleton<DeviceFactory>(Create)
@@ -1399,6 +1530,9 @@ public sealed class SetupWizardTests : IDisposable
             .BuildServiceProvider().GetRequiredService<ShellViewModel>();
         var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
         window.Show();
+        Dispatcher.UIThread.RunJobs();
+        if (unfinished) shell.NavigateCommand.Execute("New lights");
+        await Until(() => shell.CurrentPage is SetupWizardViewModel && shell.CanInteract, "the wizard to show");
         var w = Assert.IsType<SetupWizardViewModel>(shell.CurrentPage);
         await Searched(w);
         if (step >= SetupStep.Installation) await Next(w, SetupStep.Installation);
@@ -1424,11 +1558,12 @@ public sealed class SetupWizardTests : IDisposable
             else w.ScanPage.Correction.SelectedIndex = 40;
         }
         Assert.Equal(step, w.Step);
+        Assert.NotEqual("Search cancelled.", w.Devices.Status);
 
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
-        string file = Path.Combine(folder, $"{step}.png");
+        string file = Path.Combine(folder, unfinished ? $"{step}-unfinished.png" : $"{step}.png");
         using var frame = window.CaptureRenderedFrame();
         Assert.NotNull(frame);
 #pragma warning disable CS0618 // the plain PNG save is all this needs

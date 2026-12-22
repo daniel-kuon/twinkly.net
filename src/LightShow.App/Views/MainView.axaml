@@ -35,7 +35,8 @@
   </UserControl.Styles>
 
   <DockPanel Container.Name="Shell" Container.Sizing="Width">
-    <ListBox Name="Nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage}" SelectionMode="AlwaysSelected">
+    <!-- Always one selected: set in the code-behind once the shell is in (see there). -->
+    <ListBox Name="Nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage}">
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel>
@@ -119,6 +120,9 @@
               <Button Content="New" Command="{Binding CreateCommand}" Margin="0,0,8,8" />
               <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="0,0,8,8" />
               <Button Content="Scan" Command="{Binding OpenScanCommand}" Margin="0,0,8,8" />
+              <Button Name="SetupButton" Content="Set up new lights…" Margin="0,0,8,8" CommandParameter="New lights"
+                      Command="{Binding $parent[views:MainView].((vm:ShellViewModel)DataContext).NavigateCommand}"
+                      ToolTip.Tip="The wizard: from new lights to a checked scan" />
               <Button Content="Delete" IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,8,8">
                 <Button.Flyout>
                   <Flyout>

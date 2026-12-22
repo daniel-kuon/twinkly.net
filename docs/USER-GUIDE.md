@@ -8,7 +8,8 @@ in the navigation are groups:
 
 | Group | Screen | What it is for |
 | --- | --- | --- |
-| **Setup** | **Devices** | The controllers, their addresses, the frame-rate test. |
+| **Setup** | **New lights** | A wizard from new lights to a checked scan. |
+| | **Devices** | The controllers, their addresses, the frame-rate test. |
 | | **Installations** | Which devices hang together (the tree, the wall), device groups. |
 | – | **Scan** | Three steps on one page: **1 Scan**, **2 Correct**, **3 Check**. |
 | – | **Show** | Effects, scenes, the timeline with its music, and the properties of what is selected. |
@@ -24,12 +25,12 @@ Effects, Timeline and Music are one screen, **Show**.
 Above every screen:
 
 - **Installation**: the installation every screen works on. Pick it once; Scan, Show, Bake and Backup all use it.
-  It is not shown on screens that need none (Devices, Installations, Settings).
+  It is not shown on screens that need none (New lights, Devices, Installations, Settings).
 - **Show file** (on Show and Bake): the show's name, **Save**, **New**, the list of saved shows and **Open**. What
   Save or Open did, or why it failed, is shown beside them.
 - **Undo** / **Redo** (on Show): see Show, "The show file, autosave and undo".
 - **Lights on** / **Lights off** at the right: on while a show, a preview or a check plays on the real lights.
-  Scan patterns, Identify and the frame-rate test light LEDs on their own and do not show here.
+  Scan patterns, Identify, Test colors and the frame-rate test light LEDs on their own and do not show here.
 
 ### Help markers
 
@@ -40,7 +41,8 @@ Only safety warnings stay in view, in an amber box (flashing patterns, deleting 
 ### Rules that hold everywhere
 
 - Starting the app never lights anything. Lights come on only when you press something that says so (Identify,
-  Capture stop, ▶, Preview, a click in the effect list, "On the real lights", Start calibration, Bake).
+  Test colors, Capture stop, Fix automatically, ▶, Preview, a click in the effect list, "On the real lights",
+  Start calibration, Bake).
 - Leaving a screen stops what that screen lit and switches the lights off; so does going to another step of Scan,
   and going from a scene to the timeline (or back) on Show. Closing the window does the same (it can take a few
   seconds). Killing the process does not: use `--off`.
@@ -68,6 +70,9 @@ dotnet run --project src/LightShow.App.Desktop
 ```
 
 Webcam access is DirectShow on Windows and V4L2 on Linux. The fixed-exposure slider works on Windows only.
+
+Starting the app the first time opens **New lights** (section 3): with no device and no installation saved, the
+wizard is the first screen. It searches the network and lights nothing. Later starts open **Devices**.
 
 ### Android (sideload)
 
@@ -131,11 +136,99 @@ cannot be read is left as it is: the effect list says so and no preset can be sa
 
 The display unit and packages are on the **Settings** screen (section 7).
 
-## 3. Setup: Devices and Installations
+## 3. Setup: New lights, Devices and Installations
+
+### New lights (set-up wizard)
+
+Walks new lights from the network to a checked scan, in the order the separate screens would be used. It uses the
+same lists and files as those screens; everything it does can also be done there.
+
+Where it opens: **New lights** in the navigation, **Set up new lights…** on Devices and on Installations, and by
+itself on the first start.
+
+The bar at the top shows the step; it cannot be clicked. One line under it says what to do, a red line why **Next**
+did not go on.
+
+1. **Lights**: searches the network once (**Search the network** searches again, **Stop search** ends it) and lists
+   every known device with a tick, its name (can be changed), LEDs, color format, address and firmware. Devices
+   that hang in no installation yet are ticked. **Add** takes an IP address. **Test colors** shows which string
+   it is. **Next** connects every ticked device and stays if one does not answer or reports 0 LEDs. An orange
+   firmware line is a note, not a stop.
+2. **Installation**: **A new installation** (named after the first ticked device; change it) with its shape,
+   **Tree (3D)** and its height or **Wall (2D)** and its width, 0.1 to 50 m. Or **Add to an installation**: the
+   lights go to its end, its shape stays as it is, and one that is scanned must be scanned again (the red line says
+   so). **Next** saves the installation and makes it the one every screen works on.
+3. **Speed** (optional): per ticked device its frame timing and **Test…**, the frame-rate test (see Devices) in
+   place of the list. **Next** without testing skips it.
+4. **Scan**: step 1 of the Scan screen (section 4), set to the shape and size of step 2. **Next** saves a result
+   that is computed and not saved yet; without a saved scan it stays. **Scan later** ends the wizard without a
+   scan: the installation is kept.
+5. **Fix**: says how many LEDs need a look. **Fix automatically** does what needs no looking, in one press: with a
+   camera it looks for the LEDs the scan did not see (Fill gaps, see Scan step 2), then puts uncertain or unseen
+   LEDs that lie far from their string neighbours on the line between them (they stay red: guesses), then saves.
+   The line below says what it did, or why the camera pass could not run. **Stop** beside it ends the camera pass
+   and switches the lights off; the rest is then left undone. Below is the Correct step as on the Scan screen, for
+   single LEDs; **Undo** there takes the last step back (the strays are one step).
+6. **Check** (optional): the Check step as on the Scan screen (tree: **Capture and check** from a new spot; wall:
+   the slice).
+7. **Done**: what was set up (devices, LEDs, what the scan found, how many devices have a measured speed), and
+   **Open Show**, **Scan screen**, **Set up more lights** (the wizard again from step 1).
+
+**Back** and **Next** first stop what the step lit; the next step can be used when the lights are off (a step that
+does not stop is waited for 5 s). Going back keeps what was done. Pressing Next again on an earlier step updates
+what it wrote: the same installation, never a second one. There is no Back on step 1 and none on Done.
+
+What is saved when:
+
+- Devices: when they are found or added, as on the Devices screen.
+- The installation: on **Next** of step 2.
+- Frame timing: on the test's **Fit & save**.
+- The scan: on its **Save**, or on **Next** of step 4. Captured stops that are not saved are kept as on the Scan
+  screen and offered again.
+- Corrections: on **Fix automatically**, on leaving step 5 or 6, and on the Correct step's own **Save**.
+
+**Cancel** (bottom left) stops the step, ends the wizard and goes to Devices; the next visit starts at step 1.
+
+- If this visit made a new installation, it asks: **Keep** (it stays, not scanned or as far as it got, to finish
+  later), **Delete** (the installation and its stops are removed) or **Back** (go on with the wizard).
+- Never undone by Cancel: the devices in the device list, frame timings, and the scan or corrections of an
+  installation that was there before.
+
+Leaving and coming back:
+
+- Going to another screen in the navigation switches the lights off and keeps the wizard's place and entries
+  until the app closes. Coming back continues on the same step.
+- After a restart the wizard starts at step 1. If an installation has devices but no scan, had its devices
+  changed, or has captured stops that were not saved, step 1 shows **Unfinished** with a list and **Continue**.
+  Continue ticks that installation's devices and goes straight to step 4 with it; nothing is written and its
+  shape is not changed. Cancel then keeps it without asking.
+
+Without a camera (a desktop without a webcam):
+
+- Step 4 says "No camera here" when the app has no camera support at all; a camera that is merely not found shows
+  in the scan's own status after **Start camera**. Either way press **Scan later**.
+- Then move the installation to a phone: on the desktop, Settings → Packages → **Export…**; on the phone,
+  **Import…** with **Add the package's devices** ticked, then **New lights** → **Continue** and scan there.
+  Export it on the phone and import it on the desktop: it arrives beside the unscanned one as "name (2)"
+  (packages never overwrite); delete the unscanned one on Installations.
+- **Demo (simulated lights and camera)** on step 4 runs the rest of the wizard without a camera or lights.
+
+What lights the string in the wizard, and nothing else does:
+
+| Step | Lights on |
+| --- | --- |
+| Lights | **Test colors**: red, green, blue, white, then off. |
+| Speed | **Start** in the frame-rate test (it blinks and flashes; read its amber box). **Close (lights off)** ends it. |
+| Scan | **Capture stop** (flashing patterns). |
+| Fix | **Fix automatically** with a camera, **Fill gaps**, **Find camera**, **On the real lights**. |
+| Check | **Capture and check**, the slice switch. |
+
+Opening the wizard and the network search light nothing. Every Back, Next, Cancel and Scan later, leaving the
+screen and closing the app stop what was lit and switch it off. The wizard never uploads or deletes movies.
 
 ### Devices
 
-The list of known controllers.
+The list of known controllers. **Set up new lights…** opens the wizard above.
 
 - **Search the network** (about 3 s): new controllers are added; a known one that got a new address is updated and
   keeps its name and settings.
@@ -143,7 +236,11 @@ The list of known controllers.
 - Select a device to rename it, change its address, or:
   - **Connect**: logs in again. Use it after the Twinkly phone app was open.
   - **Identify (blink)**: blinks the string white three times, then off.
+  - **Test colors**: red, green, blue, then white (on RGBW strings the white LED), then off. Wrong colors mean the
+    LED type is set wrong in the Twinkly app.
   - **Remove**: takes it off the list (installations that use it keep it until you untick it there).
+- Once a device is connected its firmware version is shown. An orange line under it means LightShow does not know
+  that firmware yet: frames or movies may not arrive. It is a note; nothing is blocked.
 - **Uniform frames (strobe, flashes)**: output mode. Off (default) sends a frame in which all LEDs have the same
   color through the controller's faster solid-color path. Switch to **Always sent as frames** if strobes or flashes
   look uneven or delayed against the rest.
@@ -182,6 +279,7 @@ An installation is a named set of devices that hang together (the tree, the wall
 
 - The installation to work on elsewhere is picked in the **top bar**; this screen is where they are made.
 - **New**, then type a name and tick the devices. The order of ticking is the order of the LEDs.
+  **Set up new lights…** opens the wizard instead, which also scans.
 - **Device groups**: **Add group**, name it, tick its members. Effects can be limited to a group (mask "DeviceGroup"),
   e.g. "inner string" and "outer string".
 - **Duplicate** copies everything including positions. **Delete** removes the installation and its scan.
@@ -291,6 +389,8 @@ interpolated (not seen, placed between neighbours), **blue** corrected by hand.
    - **Interpolate from neighbours** puts it on the line between the nearest good LEDs before and after it on its string.
    - **Mark as correct** keeps the position and stops flagging it.
    Any of these makes it blue (manual).
+   **Put strays between neighbours** (under the list) does the interpolation for every uncertain or unseen LED that
+   lies far from its string neighbours, in one undo step. Those stay red: check them.
 4. **Undo** takes back the last step. **Save** saves; going back to step 1, leaving the screen or changing installation saves too.
 
 #### Filling gaps (the red LEDs)
@@ -804,6 +904,7 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | Camera stops delivering ("The camera is not delivering frames", black preview) | Unplug the webcam and plug it in again, or pick another camera, then **Start camera**. `--cameras` shows a stuck one with 0 formats. Close other programs that use it. |
 | Lights stay on (crash, killed process, cancelled CLI scan) | `dotnet run --project src/LightShow.App.Desktop -- --off <ip>`, or Devices → Identify (it ends with off). |
 | Output stops or "Not reachable" after using the Twinkly phone app | The phone app took over the controller's session (one login at a time). Close it, then **Connect** on the Devices screen or start playing again. Do not keep both open. |
+| No camera on this computer | New lights: **Scan later** on step 4, then scan on a phone and bring the installation back with a package (section 3, "Without a camera"). |
 | Device not found by the search | Add it by IP. Check the phone or PC is on the same network; guest Wi-Fi often blocks it. |
 | "'X' reports N LEDs, the installation expects M" | The string was changed in the Twinkly app. Press Connect on the Devices screen (it reads the new count), open Installations (the installation then says "needs a rescan") and scan again. |
 | Scan identifies few LEDs | In this order: darker room; exposure further left; lower **Pattern brightness** (LEDs blooming into each other); untick "as soon as the lights change" and raise **Hold** to 700 ms (lag); move closer; make sure nothing reflects the lights (window, floor). |

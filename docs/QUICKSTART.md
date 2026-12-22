@@ -25,8 +25,13 @@ app's own files folder). Starting the app never lights anything.
 The installation picked in the bar at the top is the one every screen works on. A small **?** beside a heading or
 field explains it (hover, or click).
 
+On the first start the app opens **New lights**, a wizard that does steps 1 to 4 below in order: tick the lights,
+name the installation and pick its shape, (optionally) test the speed, scan, **Fix automatically**, check. Later it
+is in the navigation and behind **Set up new lights…** on Devices and Installations. **Cancel** leaves it; the
+steps by hand:
+
 1. **Devices**: press **Search the network**, or type the controller's IP (e.g. `192.168.178.52`) and press **Add**.
-   **Identify (blink)** shows which string it is.
+   **Identify (blink)** or **Test colors** shows which string it is.
 2. **Installations**: **New**, give it a name, tick its devices. Then **Scan** (opens the Scan screen on it).
 3. **Scan**, step **1 Scan**: choose **Tree (3D, walk around it)** or **Wall (2D, one picture)** and enter the height
    or width in meters. Darken the room. **Start camera**; with **Fixed exposure** on the picture should be dark with

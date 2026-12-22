@@ -9,6 +9,16 @@ public partial class MainView : UserControl
 {
     public MainView() => InitializeComponent();
 
+    /// <summary>The navigation must always have a selection, but only once the shell is in: a list that must have one
+    /// picks its first entry the moment it gets its entries and writes that to the shell, before the shell's own page
+    /// reaches it. The first screen (the wizard, which searches the network when entered) would be entered and left
+    /// on every start that opens on another one.</summary>
+    protected override void OnDataContextEndUpdate()
+    {
+        base.OnDataContextEndUpdate();
+        if (DataContext is ShellViewModel) Nav.SelectionMode = SelectionMode.AlwaysSelected;
+    }
+
     // On the window (the single view's root on a phone), not on this view: a key pressed with the focus nowhere,
     // e.g. after the Undo button that had it went grey, does not pass through here.
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
