@@ -1261,7 +1261,6 @@ public sealed class EffectEditorTests : IDisposable
         var balls = Add("balls"); // a ball's position stays with the ball
         Assert.False(balls.HasPosition);
         Assert.Contains(balls.Balls[0].Params, p => p.Label == "X");
-        Assert.Equal("Layer", balls.LayerHeader);
     }
 
     /// <summary>The visible sections of a layer editor by their header text.</summary>

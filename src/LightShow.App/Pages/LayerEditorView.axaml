@@ -14,8 +14,8 @@
     <Expander Name="LayerSection" c:SectionMemory.Key="Layer">
       <Expander.Header>
         <StackPanel Orientation="Horizontal">
-          <TextBlock Name="LayerHeading" Classes="section" Text="{Binding LayerHeader}" />
-          <c:Help Name="LayerHelpMark" Text="{Binding LayerHelp}" />
+          <TextBlock Name="LayerHeading" Classes="section" Text="Layer" />
+          <c:Help Name="LayerHelpMark" Text="How this layer mixes with the layers below it." />
           <TextBlock Name="LookHeading" Classes="section" Text="Blend and look" />
         </StackPanel>
       </Expander.Header>

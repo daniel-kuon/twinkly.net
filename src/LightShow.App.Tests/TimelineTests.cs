@@ -1600,26 +1600,14 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
-    public void Track_settings_say_they_belong_to_the_track()
+    public void The_key_strips_span_the_clip()
     {
-        _vm.SelectedTrack!.Name = "Base";
         var clip = Solid(0);
         clip.Duration = 6;
         _vm.Select(null);
         _vm.Select(clip); // the panel is built for the clip as it is now
-        Assert.Equal("Track: Base", _vm.Editor!.LayerHeader);
-        Assert.Contains("belong to the track", _vm.Editor.LayerHelp);
-        Assert.Equal(6, Brightness.Span); // the key strip spans the clip
+        Assert.Equal(6, Brightness.Span);
         clip.Duration = 3;
         Assert.Equal(3, Brightness.Span); // also when its length changes
-
-        var seen = new List<string?>();
-        _vm.Editor.PropertyChanged += (_, e) => seen.Add(e.PropertyName);
-        _vm.SelectedTrack!.Name = "Glow"; // renamed while its settings are open
-        Assert.Equal("Track: Glow", _vm.Editor.LayerHeader);
-        Assert.Contains(nameof(LayerViewModel.LayerHeader), seen);
-
-        var layer = new LayerViewModel(new Layer { Content = new Solid() }, new EditorContext(new AppSettings(), a => a()));
-        Assert.Equal(("Layer", "How this layer mixes with the layers below it."), (layer.LayerHeader, layer.LayerHelp));
     }
 }

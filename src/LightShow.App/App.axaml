@@ -327,8 +327,11 @@
       </Style>
     </ContainerQuery>
     <!-- Scan screen steps (container StepArea, the root of the Scan and the Correct/Check step): a side column beside
-         the pictures. On a phone the column docks on top and scrolls, the pictures stack, the camera picture of
-         placing by camera spans the width above the 3D view. -->
+         the pictures, all of it in the window. On a phone the step scrolls as one page (ScrollViewer.step): the column
+         on top at its full height, then the pictures (stacked) or the camera picture of placing by camera and the 3D view. -->
+    <Style Selector="ScrollViewer.step">
+      <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+    </Style>
     <Style Selector="ScrollViewer.side">
       <Setter Property="DockPanel.Dock" Value="Left" />
       <Setter Property="Width" Value="320" />
@@ -343,20 +346,27 @@
       <Setter Property="Margin" Value="0,0,8,0" />
     </Style>
     <ContainerQuery Name="StepArea" Query="max-width:700">
+      <Style Selector="ScrollViewer.step">
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+      </Style>
       <Style Selector="ScrollViewer.side">
         <Setter Property="DockPanel.Dock" Value="Top" />
         <Setter Property="Width" Value="NaN" />
-        <Setter Property="MaxHeight" Value="300" />
         <Setter Property="Margin" Value="0,0,0,12" />
       </Style>
+      <!-- In a page that scrolls the pictures have no height of their own: two of 240 px -->
       <Style Selector="UniformGrid.pictures">
         <Setter Property="Columns" Value="1" />
+        <Setter Property="MinHeight" Value="488" />
       </Style>
       <Style Selector="Border.placing">
         <Setter Property="DockPanel.Dock" Value="Top" />
         <Setter Property="Width" Value="NaN" />
-        <Setter Property="Height" Value="240" />
+        <Setter Property="Height" Value="180" />
         <Setter Property="Margin" Value="0,0,0,8" />
+      </Style>
+      <Style Selector="c|PointCloudView.stepview">
+        <Setter Property="MinHeight" Value="240" />
       </Style>
     </ContainerQuery>
     <!-- The line that says what is edited in place of the timeline: a group, (scene) a scene or (design) a designed effect -->

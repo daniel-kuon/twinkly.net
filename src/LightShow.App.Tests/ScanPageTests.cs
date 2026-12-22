@@ -254,6 +254,8 @@ public sealed class ScanPageTests : IDisposable
         var moreSettings = window.GetVisualDescendants().OfType<Expander>().Single(e => e.Name == "MoreSettings");
         Assert.False(moreSettings.IsExpanded);
         Assert.Equal("ScanMore", SectionMemory.GetKey(moreSettings));
+        var scroller = window.GetVisualDescendants().OfType<ScrollViewer>().Single(v => v.Name == "StepScroller");
+        Assert.True(scroller.Extent.Height <= scroller.Viewport.Height + 0.5); // on a desktop the step fits the window: no page scroll
         window.Close();
     }
 

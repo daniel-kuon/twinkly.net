@@ -61,8 +61,6 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Null without an installation or while it has no size (not scanned): then nothing can be converted and
     /// numbers are shown in the unit they are stored in.</summary>
     public LedGeometry? Geometry { get; set; }
-    /// <summary>The track whose settings the layer editor shows (timeline); null for a layer of a scene.</summary>
-    public string? TrackName { get; set; }
     /// <summary>How long the edited effect plays: the clip's length, or the preview's. The key strips span it.</summary>
     public double ClipSeconds { get; set; } = 4;
 
@@ -848,13 +846,6 @@ public sealed partial class LayerViewModel : ObservableObject
     [ObservableProperty] public partial bool WhiteLight { get; set; }
     partial void OnWhiteLightChanged(bool value) => Set(() => Layer.WhiteLight = value);
 
-    /// <summary>The heading of blend, priority, opacity and white light: on the timeline they are the track's.</summary>
-    public string LayerHeader => _ctx.TrackName is { } track ? $"Track: {track}" : "Layer";
-    public string LayerHelp => _ctx.TrackName == null
-        ? "How this layer mixes with the layers below it."
-        : "Blend, priority, opacity, white light and masks belong to the track: they apply to all its clips.";
-    /// <summary>The track was renamed.</summary>
-    public void HeaderChanged() => OnPropertyChanged(nameof(LayerHeader));
     /// <summary>What is edited plays for another length now (<see cref="EditorContext.ClipSeconds"/>): the key strips span it.</summary>
     public void SpanChanged()
     {

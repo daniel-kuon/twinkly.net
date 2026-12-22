@@ -370,4 +370,15 @@ public sealed class PointCloudViewTests(ITestOutputHelper output)
         Assert.Equal(0.5f + 100 * metersPerPixel, drags[0].Position.X, 3);
         Assert.Equal((0.5f, 0.5f), (drags[0].Position.Y, drags[0].Position.Z));
     }
+
+    [Fact]
+    public void An_axis_label_stays_inside_the_view()
+    {
+        var label = new Size(50, 14);
+        var view = new Size(400, 300);
+        Assert.Equal(new Point(104, 94), PointCloudView.LabelAt(new Point(100, 100), label, view)); // room: right of the end
+        Assert.Equal(new Point(350, 94), PointCloudView.LabelAt(new Point(390, 100), label, view)); // at the right edge: moved in
+        Assert.Equal(new Point(104, 0), PointCloudView.LabelAt(new Point(100, 2), label, view));
+        Assert.Equal(new Point(0, 0), PointCloudView.LabelAt(new Point(100, 100), label, new Size(20, 10))); // smaller than the label
+    }
 }

@@ -368,9 +368,16 @@ public class PointCloudView : Control
             var end = _min + a switch { 0 => new Vector3(size.X, 0, 0), 1 => new Vector3(0, size.Y, 0), _ => new Vector3(0, 0, size.Z) };
             DrawLine(context, projection, AxisPens[a], _min, end);
             if (!projection.Project(end, out var s, out _)) continue;
-            context.DrawText(_labels[a] ??= AxisLabel(a, a switch { 0 => size.X, 1 => size.Y, _ => size.Z }), new Point(s.X + 4, s.Y - 6));
+            var label = _labels[a] ??= AxisLabel(a, a switch { 0 => size.X, 1 => size.Y, _ => size.Z });
+            context.DrawText(label, LabelAt(new Point(s.X, s.Y), new Size(label.Width, label.Height), Bounds.Size));
         }
     }
+
+    /// <summary>Where the label of an axis that ends at <paramref name="end"/> is drawn: just right of the end, but
+    /// inside the view, so that it is not cut at an edge.</summary>
+    internal static Point LabelAt(Point end, Size label, Size view) => new(
+        Math.Clamp(end.X + 4, 0, Math.Max(0, view.Width - label.Width)),
+        Math.Clamp(end.Y - 6, 0, Math.Max(0, view.Height - label.Height)));
 
     private FormattedText AxisLabel(int axis, float extent)
     {

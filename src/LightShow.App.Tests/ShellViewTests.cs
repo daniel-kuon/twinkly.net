@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -166,18 +167,35 @@ public sealed class ShellViewTests : IDisposable
         var scan = window.GetVisualDescendants().OfType<ScanView>().Single();
         Rect side = Box(window, scan, "Side"), pictures = Box(window, scan, "Pictures");
         Assert.True(side.Bottom <= pictures.Top + 0.5, $"{side} {pictures}");
-        Assert.True(pictures.Width > 300, pictures.ToString());
+        Assert.True(pictures.Width > 300 && pictures.Height >= 400, pictures.ToString());
+        // One scroller for the page: the side column is at its full height, Capture is reached by scrolling the page.
+        var page = scan.GetVisualDescendants().OfType<ScrollViewer>().Single(v => v.Name == "StepScroller");
+        var sideScroller = scan.GetVisualDescendants().OfType<ScrollViewer>().Single(v => v.Name == "Side");
+        Assert.True(sideScroller.Extent.Height <= sideScroller.Viewport.Height + 0.5, $"{sideScroller.Extent} {sideScroller.Viewport}");
+        Assert.True(page.Extent.Height > page.Viewport.Height, $"{page.Extent} {page.Viewport}");
+        var capture = scan.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CaptureButton");
+        double captureAt = capture.TranslatePoint(default, (Visual)page.Content!)!.Value.Y;
+        Assert.True(captureAt >= 0 && captureAt + capture.Bounds.Height <= page.Extent.Height, $"{captureAt} {page.Extent}");
 
         await PlaceByCamera(shell, camera);
         var fix = window.GetVisualDescendants().OfType<CorrectionView>().Single();
         Rect fixSide = Box(window, fix, "Side"), placing = Box(window, fix, "Placing"),
             view = Box(window, fix.GetVisualDescendants().OfType<PointCloudView>().Single());
-        Assert.True(fixSide.Bottom <= placing.Top + 0.5 && placing.Bottom <= view.Top + 0.5 && view.Height > 0, $"{fixSide} {placing} {view}");
+        Assert.True(fixSide.Bottom <= placing.Top + 0.5 && placing.Bottom <= view.Top + 0.5 && view.Height >= 200, $"{fixSide} {placing} {view}");
         Assert.True(placing.Width > 300, placing.ToString());
 
         await OpenWizard(shell);
         var test = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Test colors");
         Assert.True(Box(window, test).Right <= 390, Box(window, test).ToString());
+
+        // The tabs at the bottom scroll sideways: the last one can be reached.
+        var nav = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Nav");
+        var tabs = nav.GetVisualDescendants().OfType<ScrollViewer>().First();
+        Assert.True(tabs.Extent.Width > tabs.Viewport.Width, $"{tabs.Extent} {tabs.Viewport}");
+        tabs.Offset = new Vector(tabs.Extent.Width - tabs.Viewport.Width, 0);
+        Dispatcher.UIThread.RunJobs();
+        var last = nav.GetVisualDescendants().OfType<ListBoxItem>().Last();
+        Assert.True(Box(window, last).Right <= 390.5, Box(window, last).ToString());
         await shell.ShutdownAsync();
         window.Close();
     }
@@ -222,18 +240,49 @@ public sealed class ShellViewTests : IDisposable
                 }
                 break;
         }
-        Dispatcher.UIThread.RunJobs();
-        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-        Dispatcher.UIThread.RunJobs();
-        using (var frame = window.CaptureRenderedFrame())
+        Save(png);
+        if (name is "phone-scan" or "phone-correct") // the step scrolls as one page: its end too
         {
-            Assert.NotNull(frame);
-#pragma warning disable CS0618 // the plain PNG save is all this needs
-            frame.Save(png);
-#pragma warning restore CS0618
+            var page = window.GetVisualDescendants().OfType<ScrollViewer>().Single(v => v.Name == "StepScroller" && v.IsEffectivelyVisible);
+            page.Offset = new Vector(0, page.Extent.Height - page.Viewport.Height);
+            Save(png.Replace(".png", "-end.png"));
         }
-        Assert.True(new FileInfo(png).Length > 10_000, "The picture is empty: " + png);
         await shell.ShutdownAsync();
+        window.Close();
+
+        void Save(string file)
+        {
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            using (var frame = window.CaptureRenderedFrame())
+            {
+                Assert.NotNull(frame);
+#pragma warning disable CS0618 // the plain PNG save is all this needs
+                frame.Save(file);
+#pragma warning restore CS0618
+            }
+            Assert.True(new FileInfo(file).Length > 10_000, "The picture is empty: " + file);
+        }
+    }
+
+    [AvaloniaFact]
+    public void A_wrapped_segmented_row_keeps_the_arrow_keys()
+    {
+        var list = new ListBox { Classes = { "segmented" }, ItemsSource = new[] { "1 Lights", "2 Installation", "3 Speed", "4 Scan", "5 Fix", "6 Check", "7 Done" } };
+        var window = new Window { Width = 150, Height = 300, Content = list };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var items = list.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+        int lastOfRow = items.FindLastIndex(i => i.Bounds.Y == items[0].Bounds.Y);
+        Assert.InRange(lastOfRow, 0, items.Count - 2); // the row goes on in a second line
+
+        list.SelectedIndex = lastOfRow;
+        Assert.True(items[lastOfRow].Focus());
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(lastOfRow + 1, list.SelectedIndex);
+        Assert.True(items[lastOfRow + 1].Bounds.Y > items[0].Bounds.Y);
         window.Close();
     }
 
