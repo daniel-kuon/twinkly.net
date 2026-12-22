@@ -41,6 +41,8 @@ public sealed class DesignedEffect
 {
     /// <summary>The picker group of designed effects.</summary>
     public const string Family = "My effects";
+    /// <summary>Most parameters a design can have; any further ones are dropped when a show is loaded and are no formula names.</summary>
+    public const int MaxParams = 64;
     internal const string NotAllowedInside = "A designed effect cannot contain group copies or other designed effects; take them out first.";
     private const string InfoPrefix = "design:";
 
@@ -63,22 +65,35 @@ public sealed class DesignedEffect
         get
         {
             var now = _scope;
-            if (now != null && now.Key.Length == Params.Count)
+            if (now != null)
             {
                 int i = 0;
-                while (i < now.Key.Length && now.Key[i] == (Params[i].Name, Params[i].Type)) i++;
-                if (i == now.Key.Length) return now.Scope;
+                bool same = true;
+                foreach (var p in UsableParams)
+                {
+                    same = same && i < now.Key.Length && now.Key[i] == (p.Name, p.Type);
+                    i++;
+                }
+                if (same && i == now.Key.Length) return now.Scope;
             }
-            _scope = now = new Snapshot([.. Params.Select(p => (p.Name, p.Type))], new ParamScope(Params));
+            var usable = UsableParams.ToList();
+            _scope = now = new Snapshot([.. usable.Select(p => (p.Name, p.Type))], new ParamScope(usable));
             return now.Scope;
         }
     }
+
+    /// <summary>The parameters that count: the first <see cref="MaxParams"/>, without missing entries (a show built in code
+    /// or read from a damaged file may hold null where a list or an entry should be).</summary>
+    internal IEnumerable<DesignParam> UsableParams => (Params ?? []).Where(p => p?.Name != null).Take(MaxParams);
+
+    /// <summary>The effects of <see cref="Layers"/>, without missing entries.</summary>
+    internal IEnumerable<Effect> Contents => (Layers ?? []).Where(l => l?.Content != null).Select(l => l.Content);
 
     /// <summary>The entry of this design in the effect list; it creates uses with no values of their own.</summary>
     public EffectInfo ToInfo()
     {
         string id = Id;
-        return new EffectInfo(InfoPrefix + id, Name, Family, Description.Length > 0 ? Description : "Your own effect.",
+        return new EffectInfo(InfoPrefix + id, Name ?? "", Family, Description is { Length: > 0 } ? Description : "Your own effect.",
             () => new DesignedEffectInstance { DefinitionId = id });
     }
 

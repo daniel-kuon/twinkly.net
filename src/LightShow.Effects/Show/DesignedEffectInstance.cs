@@ -23,7 +23,8 @@ public sealed class DesignedEffectInstance : Effect
 
     // Each use draws its own private duplicate of the design's layers: effects remember things while they render (compiled
     // formulas, phases, trails), which two uses, or the preview and the lights, must not share.
-    // The duplicate is rebuilt when the design was edited, checked once per output frame.
+    // The duplicate is rebuilt when the design's layers were edited, checked once per output frame. Editing anything else
+    // of the design (its name, a parameter's label, default or range) keeps it, so trails inside carry on.
     private string? _source;
     private long _checkedFrame;
     private ShowRenderer? _owner;
@@ -42,7 +43,7 @@ public sealed class DesignedEffectInstance : Effect
             owner.Warn(NestedDesign);
             return;
         }
-        if (owner.Show.Designs.Find(d => d.Id == DefinitionId) is not { } design)
+        if (owner.Show.Designs?.Find(d => d?.Id == DefinitionId) is not { } design)
         {
             owner.Warn(MissingDesign);
             return;
@@ -51,11 +52,11 @@ public sealed class DesignedEffectInstance : Effect
         if (_source == null || !ReferenceEquals(owner, _owner) || owner.Frame != _checkedFrame)
         {
             _checkedFrame = owner.Frame;
-            string json = owner.Json(design);
+            string json = design.Layers is { } layers ? owner.Json(layers) : "[]";
             if (json != _source || !ReferenceEquals(owner, _owner))
             {
                 (_source, _owner) = (json, owner);
-                _layers = JsonSerializer.Deserialize<DesignedEffect>(json, ShowStore.Options)!.Layers;
+                _layers = [.. JsonSerializer.Deserialize<List<Layer>>(json, ShowStore.Options)!.Where(l => l?.Content != null)];
             }
         }
 
@@ -64,12 +65,12 @@ public sealed class DesignedEffectInstance : Effect
         float[] slots = new float[scope.Slots.Count];
         var palettes = new Dictionary<string, string>();
         int next = 0;
-        foreach (var p in design.Params)
+        foreach (var p in design.UsableParams) // what the scope was made from
         {
             switch (p.Type)
             {
                 case DesignParamType.Number when next < slots.Length:
-                    float value = Params.TryGetValue(p.Name, out var set) ? set.Eval(c, localTime) : p.Default;
+                    float value = Params.TryGetValue(p.Name, out var set) && set != null ? set.Eval(c, localTime) : p.Default;
                     if (!float.IsFinite(value)) value = 0f;
                     slots[next++] = p.Min < p.Max ? Math.Clamp(value, p.Min, p.Max) : value;
                     break;
@@ -79,7 +80,7 @@ public sealed class DesignedEffectInstance : Effect
                     next += 3;
                     break;
                 case DesignParamType.Palette:
-                    palettes.TryAdd(p.Name, Palettes.GetValueOrDefault(p.Name) ?? p.Palette);
+                    palettes.TryAdd(p.Name, Palettes.GetValueOrDefault(p.Name) ?? p.Palette ?? "");
                     break;
             }
         }

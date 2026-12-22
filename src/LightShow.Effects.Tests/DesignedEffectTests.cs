@@ -10,7 +10,12 @@ public class DesignedEffectTests
     private sealed class ScopeProbe : Effect
     {
         public static readonly List<ParamScope?> Seen = [];
-        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) => Seen.Add(c.Design?.Scope);
+        public static readonly List<ScopeProbe> Selves = [];
+        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output)
+        {
+            Seen.Add(c.Design?.Scope);
+            Selves.Add(this);
+        }
     }
 
     private static DesignParam Speed() => new() { Name = "speed", Default = 0.25f, Min = 0, Max = 1 };
@@ -467,5 +472,127 @@ public class DesignedEffectTests
         Assert.Equal("glow (2)", show.UniqueDesignName("glow"));
         show.Designs.Add(new DesignedEffect { Name = "glow (2)" });
         Assert.Equal("glow (3)", show.UniqueDesignName("glow"));
+    }
+
+    private const string Hostile = """
+        {"Version":1,"Palettes":[null,{"Name":null,"Stops":null}],
+         "Groups":[null,{"Id":"g","Content":null,"Exposed":null},{"Id":"h","Content":{"Tracks":[null,{"Clips":[null,{"Content":null}]}]}}],
+         "Designs":[null,
+           {"Id":"a","Name":null,"Description":null,"Layers":null,"Params":null},
+           {"Id":"b","Layers":[null,{"Content":null},{"Content":{"$type":"solid","Color":{"R":1,"G":0,"B":0}}}],
+            "Params":[null,{"Name":null,"Label":null,"Description":null,"Unit":null,"Palette":null,"Type":"Palette"},{"Name":"speed"}]}],
+         "Scenes":[null,{"Layers":null},{"Layers":[null,{"Content":null}]}],
+         "Timelines":[null,{"Tracks":null},{"Tracks":[null,{"Clips":null},{"Clips":[null,{"Content":null,"Duration":10},
+           {"Duration":100,"Content":{"$type":"designed","DefinitionId":"b","Params":{"speed":null},"Palettes":{"x":null}}},
+           {"Duration":100,"Content":{"$type":"designed","DefinitionId":"a"}},
+           {"Duration":100,"Content":{"$type":"group","DefinitionId":"g"}},
+           {"Duration":100,"Content":{"$type":"group","DefinitionId":"h"}}]}]}]}
+        """;
+
+    private static Show Load(string json)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"hostile-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, json);
+            return ShowStore.Load(path);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void A_show_full_of_nulls_loads_cleaned_and_renders()
+    {
+        var show = Load(Hostile);
+
+        Assert.Empty(show.Palettes);
+        Assert.Equal(["g", "h"], show.Groups.Select(g => g.Id));
+        Assert.Equal(["a", "b"], show.Designs.Select(d => d.Id));
+        Assert.Equal(("", ""), (show.Designs[0].Name, show.Designs[0].Description));
+        Assert.Empty(show.Designs[0].Layers);
+        Assert.Empty(show.Designs[0].Params);
+        Assert.IsType<Solid>(Assert.Single(show.Designs[1].Layers).Content);
+        Assert.Equal(["", "speed"], show.Designs[1].Params.Select(p => p.Name));
+        Assert.Equal(("", "", "", "Rainbow"), (show.Designs[1].Params[0].Label, show.Designs[1].Params[0].Description, show.Designs[1].Params[0].Unit, show.Designs[1].Params[0].Palette));
+        Assert.Equal(2, show.Scenes.Count);
+        Assert.All(show.Scenes, s => Assert.Empty(s.Layers));
+        Assert.Equal(2, show.Timelines.Count);
+        Assert.Equal(5, show.AllEffects().Count());
+        Assert.All(show.AllEffects(), e => Assert.DoesNotContain(e.Params, p => p.Value == null));
+
+        var g = Kit.Line();
+        var renderer = new ShowRenderer(show, g);
+        Assert.All(renderer.At(show.Timelines[1], 1, g), px => Assert.Equal(Kit.Red, px));
+        var scene = new Rgb[g.Count];
+        renderer.RenderScene(show.Scenes[1], 0, MusicFrame.Silent, scene);
+        _ = show.Designs.Select(d => (d.Scope, d.ToInfo())).ToList();
+        show.RenameDesignParam(show.Designs[1], "speed", "pace");
+        Assert.Equal("My effect", show.UniqueDesignName("My effect"));
+    }
+
+    [Fact]
+    public void A_show_built_in_memory_with_nulls_renders()
+    {
+        var broken = new DesignedEffect
+        {
+            Layers = [null!, new Layer { Content = null! }, new Layer { Content = Kit.Solid(Kit.Red) }],
+            Params = [null!, new DesignParam { Name = null! }, Speed()],
+        };
+        var empty = new DesignedEffect { Layers = null!, Params = null! };
+        var show = new Show { Designs = [null!, broken, empty] };
+        var g = Kit.Line();
+        var renderer = new ShowRenderer(show, g);
+
+        Assert.Equal(["speed"], broken.Scope.Slots);
+        Assert.Empty(empty.Scope.Slots);
+        Assert.All(renderer.At(Tracks(Use(empty), Use(broken)), 0, g), px => Assert.Equal(Kit.Red, px));
+        Assert.Single(show.AllEffects());
+        show.RenameDesignParam(broken, "speed", "pace");
+        Assert.Equal("pace", broken.Params[2].Name);
+
+        var none = new ShowRenderer(new Show { Designs = null! }, g);
+        none.At(Tracks(Use(broken)), 0, g);
+        Assert.Contains(DesignedEffectInstance.MissingDesign, none.Warnings);
+    }
+
+    [Fact]
+    public void A_design_has_at_most_64_parameters()
+    {
+        string many = string.Join(",", Enumerable.Range(0, 100).Select(i => $$"""{"Name":"p{{i}}","Default":{{i}}}"""));
+        var show = Load($$"""{"Designs":[{"Id":"a","Layers":[],"Params":[{{many}}]}]}""");
+        Assert.Equal(DesignedEffect.MaxParams, show.Designs[0].Params.Count);
+        Assert.Equal(64, DesignedEffect.MaxParams);
+        Assert.Equal("p63", show.Designs[0].Params[^1].Name);
+
+        var design = Design([.. Enumerable.Range(0, 100).Select(i => new DesignParam { Name = "p" + i, Default = 0.5f })]);
+        var formulas = (ExpressionEffect)design.Layers[0].Content;
+        (formulas.Channel1, formulas.Channel2) = ("p63", "p64");
+        Assert.Equal(64, design.Scope.Slots.Count);
+        Assert.Equal(new Rgb(0.5f, 0, 0), Render(ShowOf(design), Use(design), 0)[0]);
+    }
+
+    [Fact]
+    public void Editing_a_parameter_keeps_the_private_copy()
+    {
+        EffectJson.Register<ScopeProbe>("testScopeProbe");
+        var design = Of(new ScopeProbe(), new Sparkle { Color = Rgb.White }.With(("density", 0.5f)), new Trail());
+        design.Params.Add(Speed());
+        var g = Kit.Line();
+        var renderer = new ShowRenderer(ShowOf(design), g);
+        var timeline = Tracks(Use(design));
+        ScopeProbe.Selves.Clear();
+
+        renderer.At(timeline, 0, g);
+        (design.Params[0].Label, design.Params[0].Description, design.Params[0].Default, design.Params[0].Max) = ("Speed", "How fast.", 0.5f, 3);
+        (design.Name, design.Description) = ("Renamed", "New words.");
+        renderer.At(timeline, 0.1, g);
+        Assert.Single(ScopeProbe.Selves.Distinct());
+
+        design.Layers[1].Opacity = 0.5f;
+        renderer.At(timeline, 0.2, g);
+        Assert.Equal(2, ScopeProbe.Selves.Distinct().Count());
     }
 }

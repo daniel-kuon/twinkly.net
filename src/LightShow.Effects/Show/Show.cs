@@ -33,18 +33,22 @@ public sealed class Show
     }
 
     /// <summary>Every effect in the show: the layers of the scenes, the clips of the timelines and of the groups, the layers
-    /// of the designed effects.</summary>
+    /// of the designed effects. Lists and entries that are missing (null) are passed over.</summary>
     public IEnumerable<Effect> AllEffects() =>
-        Scenes.SelectMany(s => s.Layers).Select(l => l.Content)
-            .Concat(Timelines.Concat(Groups.Select(g => g.Content)).SelectMany(t => t.Tracks).SelectMany(t => t.Clips).Select(c => c.Content))
-            .Concat(Designs.SelectMany(d => d.Layers).Select(l => l.Content));
+        Each(Scenes).SelectMany(s => Each(s.Layers)).Select(l => l.Content)
+            .Concat(Each(Each(Timelines).Concat(Each(Groups).Select(g => g.Content)))
+                .SelectMany(t => Each(t.Tracks)).SelectMany(t => Each(t.Clips)).Select(c => c.Content))
+            .Where(e => e != null)
+            .Concat(Each(Designs).SelectMany(d => d.Contents));
+
+    private static IEnumerable<T> Each<T>(IEnumerable<T?>? items) where T : class => (items ?? []).Where(x => x != null)!;
 
     /// <summary><paramref name="wanted"/> if no designed effect is called that (case ignored), else the first free one of
     /// "<paramref name="wanted"/> (2)", "… (3)" and so on.</summary>
     public string UniqueDesignName(string wanted)
     {
         string name = wanted;
-        for (int n = 2; Designs.Exists(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)); n++) name = $"{wanted} ({n})";
+        for (int n = 2; Each(Designs).Any(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)); n++) name = $"{wanted} ({n})";
         return name;
     }
 
@@ -55,16 +59,16 @@ public sealed class Show
     /// message of <see cref="ParamScope.CheckName"/>). Nothing has changed then.</exception>
     public void RenameDesignParam(DesignedEffect design, string from, string to)
     {
-        var parameter = design.Params.Find(p => p.Name == from)
+        var parameter = design.Params?.Find(p => p?.Name == from)
                         ?? throw new ArgumentException($"The effect has no parameter '{from}'.", nameof(from));
-        if (ParamScope.CheckName(to, design.Params.Where(p => p != parameter).Select(p => p.Name)) is { } problem)
+        if (ParamScope.CheckName(to, design.Params!.Where(p => p != null && p != parameter).Select(p => p.Name)) is { } problem)
             throw new ArgumentException(problem);
         if (from == to) return;
 
         // The whole name only: not part of a longer name, not the ".r" of another color.
         var name = new Regex("(?<![A-Za-z0-9.])" + Regex.Escape(from) + "(?![A-Za-z0-9])");
         string? Renamed(string? formula) => formula == null ? null : name.Replace(formula, to);
-        foreach (var effect in design.Layers.Select(l => l.Content))
+        foreach (var effect in design.Contents)
         {
             if (effect is ExpressionEffect e)
                 (e.Base, e.Channel1, e.Channel2, e.Channel3) = (Renamed(e.Base), Renamed(e.Channel1)!, Renamed(e.Channel2)!, Renamed(e.Channel3)!);
