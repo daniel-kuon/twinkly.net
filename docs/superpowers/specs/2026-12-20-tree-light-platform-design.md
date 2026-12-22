@@ -747,3 +747,30 @@ calls take the session's hardware lease as everywhere. The wizard never touches 
 Short labels (Lights, Installation, Speed, Scan, Fix, Check, Done); one hint line per step saying what to do; an
 explanation is a "?"; warnings at most 120 characters (names cut to 40). Device names, LED counts and firmware come
 from the network and are shown as text only.
+
+## Additions round 10 (2026-12-22): whole-app review fixes
+
+User's words: "do a whole app review again and implement needed changes". Three reviews (UX, app layer,
+libraries; `.superpowers/app-review/`) were triaged: every High, the Mediums that touch lights safety, data loss,
+untrusted input, freezes and flaky tests, and small visible fixes. Plan: `docs/superpowers/plans/2026-12-22-app-review.md`.
+
+- **Scan and render speed**: blob detection is linear (a bright room no longer hangs a capture), frame alignment
+  only tries nearby partners, seeking replays at most 20 s, the neighbour table and a formula speed stay fast at
+  5000 LEDs and after a day of play, per-frame LED arrays are pooled. Why: freezes of minutes on a phone.
+- **Scan quality**: the first and last LED of a string are checked for outliers too; a frame of another size drops
+  the view instead of failing it.
+- **Device input**: names, ids, LED counts, reply sizes and discovery senders from the network are checked where
+  they enter (driver, device list, packages, music copies). Why: untrusted input must be sanitised and capped.
+- **Lights and lease**: a late camera fix, a frame-rate test opened while leaving, a start queued behind another,
+  a hung send and device calls during a bake can no longer light, hold the lease or overlap. A **Turn off** button
+  in the top bar switches off what plays. Closing blocks the screen. Why: lights off after leave/Stop, one lease.
+- **Data safety**: open corrections are saved when Android stops the app and on a crash; a bake renders a copy of
+  the show; settings and device lists from a newer release are kept, not replaced; a screen that fails to open says so.
+- **Words**: a camera position is a **view** ("Capture this view", "Stop capture"); halting running work is always
+  **Stop …** and shows only while it runs; the Scan screen's step 2 is **Fix**; LEDs are named by device name and
+  numbered from 1; parameters, modes and formats get readable labels; timeline groups are **clip groups**.
+- **Order and layout**: Scan step 1 follows the workflow (camera before capture, advanced settings folded); the
+  property panel shows track, then clip, then effect; the Show screen folds Effects at 1000 px and Properties at
+  760 px; below 700 px Scan, Fix, Check and the wizard stack in one column for the phone.
+- **Tests**: the flaky tests are fixed at their causes (statement order, a frame awaited, timers that outlive a
+  test); screenshot tests create their folders.
