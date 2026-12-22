@@ -332,6 +332,8 @@ public class StopDecoderTests(ITestOutputHelper output)
         output.WriteLine($"all-bright 1280x720: {ms} ms");
 
         Assert.Empty(blobs);
+        // The plan's bound, kept: beside the rest of the project (a Debug build) this took 106 to 134 ms in nine runs,
+        // 5297 ms before the fix. Should it prove flaky, the rule is 4 x the median measured that way.
         Assert.True(ms < 200, $"{ms} ms");
     }
 
@@ -373,21 +375,57 @@ public class StopDecoderTests(ITestOutputHelper output)
         FrameAligner.Align(reference, half); // JIT
 
         var sw = Stopwatch.StartNew();
-        var found = FrameAligner.Align(reference, half);
+        var found = FrameAligner.Align(reference, half, 3, out var alignedWork);
         var alignedMs = sw.ElapsedMilliseconds;
         sw.Restart();
-        var refused = FrameAligner.Align(reference, junk);
+        var refused = FrameAligner.Align(reference, junk, 3, out var junkWork);
         var junkMs = sw.ElapsedMilliseconds;
-        output.WriteLine($"5000 points: aligned in {alignedMs} ms, junk refused in {junkMs} ms");
+        output.WriteLine($"5000 points: aligned in {alignedMs} ms ({alignedWork} hypotheses), junk refused in {junkMs} ms ({junkWork} hypotheses)");
 
         Assert.NotNull(found);
         foreach (var p in new[] { new Vector2(0, 0), new Vector2(1279, 0), new Vector2(0, 719), new Vector2(1279, 719) })
             Assert.True(Vector2.Distance(p + shift, found.Value.Apply(p)) < 0.1f);
         Assert.Null(refused);
-        // The plan asked for under 300 ms each. These tests run as a Debug build beside the rest of the project; there
-        // the medians of three runs were 302 ms and 8004 ms (before the fix: 2191 ms and 45179 ms), and the bounds are
-        // 4 x those. A Release build takes about 40 ms and 650 ms.
+        // The work is what is guaranteed, whatever the machine: without a consensus no more hypotheses are scored than
+        // the limit plus the rest of the trial that reached it (259 322 here; 1 138 207 before there was a limit).
+        Assert.InRange(junkWork, 1, FrameAligner.MaxScoredWithoutConsensus + 50_000);
+        Assert.InRange(alignedWork, 1, 150_000);
+        // Timing rule for this round: a bound from the plan stays while it passes reliably beside the rest of the project
+        // (a Debug build); one that does not becomes 4 x the median measured that way. The plan asked for under 300 ms
+        // each. Medians of three runs: 301 ms and 1763 ms, so 1200 ms and 7000 ms. A Release build takes about 40 ms and
+        // 140 ms. (Before any fix: 2191 ms and 45179 ms.)
         Assert.True(alignedMs < 1200, $"aligned: {alignedMs} ms");
-        Assert.True(junkMs < 32000, $"junk: {junkMs} ms");
+        Assert.True(junkMs < 7000, $"junk: {junkMs} ms");
+    }
+
+    [Fact]
+    public void Align_a_dense_frame_with_many_stray_blobs_is_still_found()
+    {
+        // The limit on work must not cost a frame that can be aligned: 5000 LEDs, a quarter of the blobs are not LEDs.
+        var rng = new Random(12);
+        Vector2 Random() => new(rng.NextSingle() * 1280, rng.NextSingle() * 720);
+        var reference = Enumerable.Range(0, 5000).Select(_ => Random()).ToArray();
+        var shift = new Vector2(4, -3);
+        var moving = reference.Take(1875).Select(p => p - shift).Concat(Enumerable.Range(0, 625).Select(_ => Random())).ToArray();
+
+        var found = FrameAligner.Align(reference, moving);
+
+        Assert.NotNull(found);
+        Assert.True(Vector2.Distance(new Vector2(640, 360) + shift, found.Value.Apply(new Vector2(640, 360))) < 0.1f);
+    }
+
+    [Theory, InlineData(true), InlineData(false)]
+    public void Decode_drops_the_view_when_an_all_on_frame_has_another_size(bool start)
+    {
+        var capture = SyntheticFrames.Render(Tree, Cams[3], Codes, 8, 1, seed: 5);
+        var small = new GrayImage(640, 360, new byte[640 * 360]);
+        var diagnostics = new DecodeDiagnostics();
+
+        var result = StopDecoder.Decode(start ? capture with { AllOnStart = small } : capture with { AllOnEnd = small }, Codes, diagnostics);
+
+        Assert.Empty(result.ById);
+        Assert.Equal(float.PositiveInfinity, result.DriftPixels);
+        // AllOnEnd counts as the frame after the last pattern frame; AllOnStart is no frame that failed to align.
+        Assert.Equal(start ? -1 : Codes.Bits, diagnostics.UnalignedFrame);
     }
 }

@@ -220,6 +220,8 @@ public class SeekTests
         watch.Stop();
 
         Assert.All(frame, c => Assert.Equal(1f, c.R, 1e-3f));
+        // The plan's bound, kept: beside the rest of the project (a Debug build) this took 294 to 341 ms in three runs,
+        // 23 s before the fix. Should it prove flaky, the rule is 4 x the median measured that way.
         Assert.True(watch.ElapsedMilliseconds < 500, $"Seek took {watch.ElapsedMilliseconds} ms.");
     }
 }

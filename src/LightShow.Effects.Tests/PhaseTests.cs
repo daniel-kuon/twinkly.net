@@ -133,6 +133,8 @@ public class PhaseTests
                 Assert.Equal(expected[i].A, actual[i].A, 1e-3f);
             }
         }
+        // The plan's bound, kept: beside the rest of the project (a Debug build) this took under 1 ms in three runs,
+        // 260 ms before the fix. Should it prove flaky, the rule is 4 x the median measured that way.
         Assert.True(watch.ElapsedMilliseconds < 50, $"{watch.ElapsedMilliseconds} ms");
     }
 }

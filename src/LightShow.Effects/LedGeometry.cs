@@ -198,6 +198,9 @@ public sealed class LedGeometry
             {
                 if (j == i) continue;
                 float d = Vector3.DistanceSquared(position[i], position[j]);
+                // An LED without a position is the farthest of all. As NaN it would compare neither way and keep the
+                // place it was first put in.
+                if (float.IsNaN(d)) d = float.MaxValue;
                 // Ties break by index so the result is deterministic: a later LED never moves ahead of one equally far.
                 if (found == keep && !(d < distance[keep - 1])) continue;
                 int at = found < keep ? found++ : keep - 1;

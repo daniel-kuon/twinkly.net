@@ -275,6 +275,8 @@ public class EngineTests
         var table = big.Neighbors;
         watch.Stop();
         Assert.Equal(5000, table.Length);
+        // The plan's bound, kept: beside the rest of the project (a Debug build) this took 232 to 249 ms in three runs,
+        // 2582 ms before the fix. Should it prove flaky, the rule is 4 x the median measured that way.
         Assert.True(watch.ElapsedMilliseconds < 400, $"{watch.ElapsedMilliseconds} ms");
     }
 
@@ -293,5 +295,16 @@ public class EngineTests
 
         AssertRgb(new Rgb(0.5f, 0.25f, 0.5f), output[0]); // red, + half green, then half covered by blue
         Assert.True(bytesPerFrame < 16_000, $"{bytesPerFrame} B");
+    }
+
+    [Fact]
+    public void An_led_without_a_position_does_not_block_the_neighbours_of_the_others()
+    {
+        // LED 0 was never placed (NaN); the others sit on a line 12.5 cm apart.
+        var g = At(Enumerable.Range(0, 10).Select(i => i == 0 ? new Vector3(float.NaN) : new Vector3(i * 0.125f, 0, 0)));
+
+        Assert.Equal([4, 6, 3, 7, 2, 8], g.Neighbors[5]);
+        Assert.Equal([2, 3, 4, 5, 6, 7], g.Neighbors[1]);
+        Assert.Equal(6, g.Neighbors[0].Length);
     }
 }

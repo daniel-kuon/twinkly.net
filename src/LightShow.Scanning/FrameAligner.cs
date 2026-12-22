@@ -50,6 +50,14 @@ public static class FrameAligner
     // How far a point can have moved between two frames of one stop. Trying every reference point as its partner
     // took seconds per frame at 5000 LEDs. Widen for footage that moves more.
     private const float MinPartnerPx = 50, PartnerDiagonalFraction = 0.15f;
+    // ponytail: a frame that fits nowhere used to cost all 40 trials: over a million hypotheses at 5000 LEDs. Trials stop
+    // once this many were scored and none reached the inlier target. Only dense frames get there: a trial scores about
+    // 28 000 at 5000 LEDs, so about 9 trials are left; up to 3000 LEDs all 40 fit. Measured on 60 random frames each:
+    // with up to 25 % stray blobs every frame was aligned (the most needed was 200 000), also with 30 % at 4000 LEDs;
+    // at 5000 LEDs and 30 % strays, right at the inlier target, 5 of the 60 needed more and are now refused. That costs
+    // the view, never a wrong id. Raise the limit (450 000 covered all of them), or pick the second point at a fixed
+    // distance through a grid so that a trial costs less, if dense scans lose views.
+    internal const int MaxScoredWithoutConsensus = 250_000;
 
     /// <summary>
     /// The similarity that maps <paramref name="moving"/> points onto <paramref name="reference"/> points,
@@ -62,10 +70,18 @@ public static class FrameAligner
     /// correspond to, hypotheses are scored by nearest-neighbour inliers, and the winner is refit by least
     /// squares over its inliers. A point is only tried against reference points within 50 px or 15 % of the
     /// diagonal of the reference points' bounding box (the larger of the two): hand shake moves nothing further.
+    /// The work is bounded: once 250 000 hypotheses were scored without one reaching the 70 %, no further sample is
+    /// drawn and the result is null. More moving points than 1 / 0.7 times the reference points can never fit and
+    /// are refused at once.
     /// </para>
     /// </summary>
-    public static Similarity2D? Align(IReadOnlyList<Vector2> reference, IReadOnlyList<Vector2> moving, float inlierPx = 3)
+    public static Similarity2D? Align(IReadOnlyList<Vector2> reference, IReadOnlyList<Vector2> moving, float inlierPx = 3) =>
+        Align(reference, moving, inlierPx, out _);
+
+    /// <param name="scored">How many hypotheses had their inliers counted: the work done, whatever the machine.</param>
+    internal static Similarity2D? Align(IReadOnlyList<Vector2> reference, IReadOnlyList<Vector2> moving, float inlierPx, out int scored)
     {
+        scored = 0;
         var need = Math.Max(3, (int)Math.Ceiling(MinInlierFraction * moving.Count));
         if (moving.Count < need || reference.Count < need) return null;
 
@@ -85,6 +101,7 @@ public static class FrameAligner
         for (int trial = 0, last = Trials; trial < last; trial++)
         {
             if (bestCount >= need) last = Math.Min(last, trial + TrialsAfterSuccess);
+            else if (scored >= MaxScoredWithoutConsensus) break;
 
             // A baseline near 150 px: long enough to pin down rotation, short enough for few candidates.
             var a = moving[rng.Next(moving.Count)];
@@ -107,6 +124,7 @@ public static class FrameAligner
                     var fit = Fit.FromTwo(a, a2, b, reference[j]);
                     if (!fit.WithinLimits) continue;
                     // On a tie the smaller motion wins: a regular LED layout also fits shifted by one pitch.
+                    scored++;
                     var count = Count(fit, shuffled, grid, inlierPx, bestCount);
                     var motion = Vector2.DistanceSquared(a, a2);
                     if (count > bestCount || (count == bestCount && motion < bestMotion)) (best, bestCount, bestMotion) = (fit, count, motion);

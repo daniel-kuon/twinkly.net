@@ -91,6 +91,7 @@ public class BakeIsolationTests
     }
 
     [Theory, InlineData(0, 0, 10), InlineData(double.NaN, 0, 10), InlineData(30, 5, 5), InlineData(30, 6, 5)]
+    [InlineData(30, 0, double.PositiveInfinity), InlineData(30, double.NegativeInfinity, 5)]
     public void Baker_refuses_a_bake_of_no_frames(double fps, double from, double to)
     {
         var inst = Tree();
