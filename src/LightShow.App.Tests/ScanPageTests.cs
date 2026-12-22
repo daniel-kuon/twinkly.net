@@ -74,6 +74,13 @@ public sealed class ScanPageTests : IDisposable
 
     private bool Lit => !_device.IsOff && _device.SentFrames.Count > 0 && _device.SentFrames[^1].Any(c => c != Rgb.Black);
 
+    [Fact]
+    public void Scan_screen_steps_are_scan_fix_check()
+    {
+        string Label(ScanStep s) => (string)ScanPageViewModel.StepLabel.Convert(s, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)!;
+        Assert.Equal(["1 Scan", "2 Fix", "3 Check"], new[] { ScanStep.Scan, ScanStep.Correct, ScanStep.Check }.Select(Label));
+    }
+
     [AvaloniaFact]
     public async Task The_steps_share_one_installation_and_correct_shows_the_saved_scan()
     {
@@ -202,7 +209,7 @@ public sealed class ScanPageTests : IDisposable
     {
         var (window, page) = Show();
         var steps = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.Name == "Steps");
-        Assert.Equal(["1 Scan", "2 Correct", "3 Check"], page.Steps.Select(s => ScanPageViewModel.StepLabel.Convert(s, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal(["1 Scan", "2 Fix", "3 Check"], page.Steps.Select(s => ScanPageViewModel.StepLabel.Convert(s, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)));
         Assert.Contains("segmented", steps.Classes);
         steps.SelectedItem = ScanStep.Check;
         Dispatcher.UIThread.RunJobs();
@@ -516,10 +523,12 @@ public sealed class ScanPageTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void The_capture_is_ended_with_cancel_on_the_scan_screen()
+    public void The_capture_is_ended_with_stop_capture_which_shows_only_while_it_runs()
     {
         var (window, page) = Show();
-        Assert.Equal("Cancel", Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Command == page.Scan.CancelCommand).Content); // "Stop" only in the wizard
+        var stop = Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Command == page.Scan.CancelCommand);
+        Assert.Equal("Stop capture", stop.Content); // the same words in the wizard
+        Assert.False(stop.IsEffectivelyVisible); // nothing runs: no grey button
     }
 
 

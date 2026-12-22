@@ -280,7 +280,7 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     /// <summary>Something that is drawn changed (clips, tracks, selection): the lanes paint again.</summary>
     public event Action? Changed;
-    /// <summary>"Edit design…" on a clip: the designed effect of that id is to be opened in the designer.</summary>
+    /// <summary>"Edit effect…" on a clip: the designed effect of that id is to be opened in the designer.</summary>
     public event Action<string>? DesignRequested;
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
@@ -298,7 +298,7 @@ public sealed partial class TimelineViewModel : PageViewModel
      NotifyCanExecuteChangedFor(nameof(AddMusicTracksCommand))]
     public partial GroupDefinition? EditingGroup { get; private set; }
     public bool IsEditingGroup => EditingGroup != null;
-    public string EditingTitle => EditingGroup is { } g ? $"Editing group '{g.Name}': every copy follows." : "";
+    public string EditingTitle => EditingGroup is { } g ? $"Editing clip group '{g.Name}': every copy follows." : "";
     /// <summary>What the lanes show and Play plays: the selected timeline, or the content of <see cref="EditingGroup"/>.</summary>
     public Timeline? Current => EditingGroup?.Content ?? SelectedTimeline;
 
@@ -1162,7 +1162,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         RebuildGroups(group);
         Rebuild();
         Select(Clips.First(c => c.Clip == copy));
-        Status = $"Made '{group.Name}'. Place more copies with 'Place copy'; 'Edit group' changes them all.";
+        Status = $"Made '{group.Name}'. Place more copies with 'Place a copy at playhead'; 'Edit clip group' changes them all.";
     });
 
     /// <summary>Shows the selected group's content in the lanes: what is changed there changes every copy.</summary>
@@ -1381,7 +1381,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         IsOutputOn = _connecting = true;
         try
         {
-            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
+            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'On the real lights' or '3D' to choose where to play.");
             if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
             SetInstallation(inst);

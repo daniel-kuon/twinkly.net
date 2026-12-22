@@ -1085,7 +1085,7 @@ public sealed class ShowTests : IDisposable
 
         // The property panel: a Balls clip with the first ball's radius on keys, scrolled to that ball.
         Clip("balls", 6, 3, 3);
-        var radius = timeline.Editor!.Balls[0].Params.First(p => p.Label == "radius");
+        var radius = timeline.Editor!.Balls[0].Params.First(p => p.Label == "Radius");
         radius.Kind = ParamKind.Keyframes;
         radius.AddKeyCommand.Execute(null);
         radius.AddKeyCommand.Execute(null);

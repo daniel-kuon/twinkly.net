@@ -78,11 +78,11 @@ public sealed partial class CalibrationViewModel : ObservableObject
         else if (_settings.LastCalibratedAudioDevice is { } last && _settings.AudioLatencyMs.TryGetValue(last, out ms))
         {
             OffsetMs = ms;
-            Hint = $"'{DeviceName}' has not been calibrated yet: using the {ms:0} ms of '{last}'. Calibrate and save to give it its own value.";
+            Hint = $"'{NetText.OneLine(DeviceName, 30, "…")}' is not calibrated: using the {ms:0} ms of '{NetText.OneLine(last, 30, "…")}'.";
         }
         else
         {
-            Hint = $"'{DeviceName}' has not been calibrated yet.";
+            Hint = $"'{NetText.OneLine(DeviceName, 30, "…")}' is not calibrated.";
         }
         _output.LatencySeconds = OffsetMs / 1000; // also when the number did not change
     }

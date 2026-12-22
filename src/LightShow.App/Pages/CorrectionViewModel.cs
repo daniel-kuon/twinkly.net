@@ -294,7 +294,7 @@ public sealed partial class VerificationViewModel : ObservableObject
         var index = new Dictionary<LedRef, int>();
         for (int i = 0; i < inst.Leds.Count; i++) index[inst.Leds[i].Ref] = i;
         Issues = [.. issues.OrderByDescending(i => i.ErrorPx).Select(i => new LedRow(index[i.Led],
-            double.IsFinite(i.ErrorPx) ? $"{i.Led.DeviceId} #{i.Led.LocalIndex}: {i.ErrorPx:0} px off" : $"{i.Led.DeviceId} #{i.Led.LocalIndex}: behind the camera"))];
+            double.IsFinite(i.ErrorPx) ? $"{CorrectionViewModel.LedName(inst, i.Led)}: {i.ErrorPx:0} px off" : $"{CorrectionViewModel.LedName(inst, i.Led)}: behind the camera"))];
         // ponytail: "nothing found" includes "the camera position could not be worked out" (Verifier does not tell them apart).
         Status = Issues.Count == 0
             ? $"{known} LEDs seen: none looks misplaced."
@@ -439,19 +439,37 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     {
         get
         {
-            if (!HasSelection || _geometry == null) return "Tap an LED in the 3D view or pick one from the list.";
+            if (!HasSelection || _geometry == null) return $"Tap an LED in the {(IsFlat ? "" : "3D ")}view or pick one from the list.";
             var led = _inst!.Leds[SelectedIndex];
             bool percent = _settings.DisplayUnit == CoordinateUnit.Percent;
             var p = percent ? Units.ToNormalized(led.Position, CoordinateUnit.Meters, _geometry) * 100 : led.Position;
             string f = percent ? "0.#" : "0.00";
-            return string.Create(CultureInfo.CurrentCulture, $"{Label(led)} · x {p.X.ToString(f)} {StepUnit}, y {p.Y.ToString(f)} {StepUnit}, z {p.Z.ToString(f)} {StepUnit}");
+            return string.Create(CultureInfo.CurrentCulture, $"{Label(_inst, led)} · x {p.X.ToString(f)} {StepUnit}, y {p.Y.ToString(f)} {StepUnit}, z {p.Z.ToString(f)} {StepUnit}");
         }
     }
 
     /// <summary>How many LEDs the slice lights.</summary>
     public string SliceSummary => Slice.Inside is { } inside ? $"{inside.Count(i => i)} LEDs in the slice." : "";
 
-    private static string Label(Led led) => $"{led.Ref.DeviceId} #{led.Ref.LocalIndex} · {led.Status} ({led.Confidence:P0})";
+    /// <summary>"Tree string, LED 41 · uncertain, 30 % sure": which LED, what the scan made of it and how sure it is.</summary>
+    private static string Label(Installation inst, Led led) =>
+        $"{LedName(inst, led.Ref)} · {StatusText(led.Status)}, {led.Confidence * 100:0} % sure";
+
+    private static string StatusText(LedStatus status) => status switch
+    {
+        LedStatus.Measured => "measured",
+        LedStatus.Uncertain => "uncertain",
+        LedStatus.Interpolated => "not seen",
+        _ => "by hand",
+    };
+
+    /// <summary>"Tree string, LED 41": the device by its name (cut to 40 characters; its id if the installation does not have it) and
+    /// the LED counted from 1, as the lights are counted by the people who built them.</summary>
+    internal static string LedName(Installation inst, LedRef led)
+    {
+        string name = inst.Devices.FirstOrDefault(d => d.Id == led.DeviceId)?.Name is { Length: > 0 } known ? known : led.DeviceId;
+        return $"{NetText.OneLine(name, 40, "…")}, LED {led.LocalIndex + 1}";
+    }
 
     public override void Entered()
     {
@@ -520,7 +538,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
                 "All" => true,
                 "Needs a look" => t.l.Status is LedStatus.Uncertain or LedStatus.Interpolated,
                 _ => t.l.Status.ToString() == Filter,
-            }).Select(t => new LedRow(t.i, Label(t.l)))];
+            }).Select(t => new LedRow(t.i, Label(_inst!, t.l)))];
             SelectedRow = Rows.FirstOrDefault(r => r.Index == SelectedIndex);
             _syncingRows = false;
         }

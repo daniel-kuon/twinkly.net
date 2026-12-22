@@ -127,7 +127,7 @@ public sealed class HardwareLeaseTests
         }
         Assert.Equal(["enter A", "leaving A", "enter B"], log);
         Assert.True(shell.CanInteract);
-        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        Assert.Contains("'A' is slow to stop", startup.Notice);
 
         // The hung leave is not waited for a second time.
         b.Left.SetResult();

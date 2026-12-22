@@ -447,7 +447,7 @@ public sealed class EffectEditorTests : IDisposable
         var balls = Add("balls");
         balls.AddBallCommand.Execute(null);
         balls.Layer.Content.Params["2.radius"] = new ExpressionParam("oops(");
-        var radius = new LayerViewModel(balls.Layer, new EditorContext(_settings, a => a())).Balls[1].Params.First(b => b.Label == "radius");
+        var radius = new LayerViewModel(balls.Layer, new EditorContext(_settings, a => a())).Balls[1].Params.First(b => b.Label == "Radius");
         radius.Kind = ParamKind.Constant;
         Assert.Equal(new ConstantParam(0.2f), balls.Layer.Content.Params["2.radius"]);
     }
@@ -545,12 +545,12 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Empty(layer.Params); // all of them belong to a ball
         var first = Assert.Single(layer.Balls);
         Assert.Equal("Ball 1", first.Title);
-        Assert.Equal(Balls.ParamNames, first.Params.Select(p => p.Label));
+        Assert.Equal(Balls.ParamNames.Select(ParamViewModel.Humanize), first.Params.Select(p => p.Label));
         Assert.Equal(Balls.ParamNames.Select(n => "1." + n), first.Params.Select(p => p.Name));
         Assert.False(layer.RemoveBallCommand.CanExecute(first)); // one stays
 
         // Shown in the display unit like a sphere: 50 % of 2 m, 20 % of the longest side (4 m).
-        ParamViewModel Of(int k, string name) => layer.Balls[k - 1].Params.First(p => p.Label == name);
+        ParamViewModel Of(int k, string name) => layer.Balls[k - 1].Params.First(p => p.Label == ParamViewModel.Humanize(name));
         Assert.Equal((1.0, "m", 0.8, "m", 0.0, "m", ""), (Of(1, "x").Value, Of(1, "x").Unit, Of(1, "radius").Value, Of(1, "radius").Unit, Of(1, "inner").Value, Of(1, "inner").Unit, Of(1, "softness").Unit));
         Of(1, "x").Value = 0.5;
         Assert.Equal(0.25f, Stored(layer, "1.x"));
@@ -731,6 +731,43 @@ public sealed class EffectEditorTests : IDisposable
         TestContext.Current.TestOutputHelper?.WriteLine($"{device.Name}: {device.PixelCount} LEDs; {report}{vm.Status}");
         Assert.Equal("Stopped. The lights are off.", vm.Status);
         Assert.False(vm.IsPlaying);
+    }
+
+    [Theory, InlineData("radius", "Radius"), InlineData("innerRadius", "Inner radius"), InlineData("color_speed", "Color speed"), InlineData("x", "X"), InlineData("Z", "Z")]
+    public void Parameter_keys_become_labels(string key, string label) => Assert.Equal(label, ParamViewModel.Humanize(key));
+
+    [Fact]
+    public void A_parameter_without_a_label_is_shown_by_its_readable_key_and_keeps_the_help_of_the_key()
+    {
+        var param = new ParamViewModel("colorSpeed", new ConstantParam(1), _ => { });
+        Assert.Equal("Color speed", param.Label);
+        Assert.Equal(ParamHelp.For("colorSpeed"), param.Help);
+        Assert.NotNull(param.Help);
+    }
+
+    [Fact]
+    public void Expression_channels_are_labelled_by_mode()
+    {
+        var layer = Add("expression");
+        layer.Mode = ExpressionMode.Rgb;
+        Assert.Equal(("Red", "Green", "Blue"), (layer.Channel1Label, layer.Channel2Label, layer.Channel3Label));
+        var raised = new List<string?>();
+        layer.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        layer.Mode = ExpressionMode.Hsv;
+        Assert.Equal(("Hue", "Saturation", "Brightness"), (layer.Channel1Label, layer.Channel2Label, layer.Channel3Label));
+        Assert.Contains(nameof(LayerViewModel.Channel1Label), raised);
+        Assert.Contains(nameof(LayerViewModel.Channel3Label), raised);
+        Assert.Equal(("RGB", "HSV"), (LayerViewModel.ModeText.Convert(ExpressionMode.Rgb, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture),
+            LayerViewModel.ModeText.Convert(ExpressionMode.Hsv, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    [Fact]
+    public void The_priority_shows_only_when_it_is_not_zero()
+    {
+        var layer = Add("solid");
+        Assert.Equal("", layer.PriorityText);
+        layer.Priority = 3;
+        Assert.Equal("priority 3", layer.PriorityText);
     }
 
     [Fact]
@@ -1211,11 +1248,11 @@ public sealed class EffectEditorTests : IDisposable
     public void Position_parameters_are_listed_apart()
     {
         var sphere = Add("sphere");
-        Assert.Equal(["x", "y", "z"], sphere.PositionParams.Select(p => p.Label));
+        Assert.Equal(["X", "Y", "Z"], sphere.PositionParams.Select(p => p.Label));
         Assert.True(sphere.HasPosition);
-        Assert.DoesNotContain(sphere.ShapeParams, p => p.Label is "x" or "y" or "z");
+        Assert.DoesNotContain(sphere.ShapeParams, p => p.Label is "X" or "Y" or "Z");
         Assert.Equal(sphere.Params.Count, sphere.ShapeParams.Count + 3);
-        Assert.Contains(sphere.ShapeParams, p => p.Label == "radius");
+        Assert.Contains(sphere.ShapeParams, p => p.Label == "Radius");
 
         var solid = Add("solid");
         Assert.False(solid.HasPosition);
@@ -1223,7 +1260,7 @@ public sealed class EffectEditorTests : IDisposable
 
         var balls = Add("balls"); // a ball's position stays with the ball
         Assert.False(balls.HasPosition);
-        Assert.Contains(balls.Balls[0].Params, p => p.Label == "x");
+        Assert.Contains(balls.Balls[0].Params, p => p.Label == "X");
         Assert.Equal("Layer", balls.LayerHeader);
     }
 
@@ -1273,7 +1310,7 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(["Layer", "Color", "Effect", "Position", "Masks"], Sections(window).Keys);
         // x, y and z are in Position, the others in Effect
         var inPosition = Sections(window)["Position"].GetVisualDescendants().OfType<ParamEditorView>().Select(v => ((ParamViewModel)v.DataContext!).Label);
-        Assert.Equal(["x", "y", "z"], inPosition);
+        Assert.Equal(["X", "Y", "Z"], inPosition);
         window.Close();
 
         window = Shown(new LayerEditorView { DataContext = Add("expression") });

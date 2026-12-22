@@ -33,8 +33,8 @@
           <!-- Not in the designer: it belongs to the timeline, which is out of sight there. -->
           <StackPanel Name="GroupsArea" DockPanel.Dock="Bottom" Spacing="6" IsEnabled="{Binding !IsDesignMode}">
             <DockPanel>
-              <c:Help DockPanel.Dock="Right" Text="A group is a piece of timeline to reuse. Its **copies** all follow it." />
-              <TextBlock Classes="h" Text="Groups" Margin="0,8,0,0" />
+              <c:Help DockPanel.Dock="Right" Text="A clip group is a piece of timeline to reuse. Its **copies** all follow it." />
+              <TextBlock Classes="h" Text="Clip groups" Margin="0,8,0,0" />
             </DockPanel>
             <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90">
               <ListBox.ItemTemplate>
@@ -43,12 +43,12 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
-            <TextBox Text="{Binding Timeline.SelectedGroup.Name}" PlaceholderText="Group name"
+            <TextBox Text="{Binding Timeline.SelectedGroup.Name}" PlaceholderText="Clip group name"
                      IsVisible="{Binding Timeline.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
             <WrapPanel>
-              <Button Content="Group the selected clips" Command="{Binding Timeline.GroupSelectionCommand}" Margin="0,0,6,6" />
-              <Button Content="Place copy" Command="{Binding Timeline.PlaceCopyCommand}" Margin="0,0,6,6" />
-              <Button Content="Edit group" Command="{Binding Timeline.EditGroupCommand}" Margin="0,0,6,6" />
+              <Button Content="Group selected clips" Command="{Binding Timeline.GroupSelectionCommand}" Margin="0,0,6,6" />
+              <Button Content="Place a copy at playhead" Command="{Binding Timeline.PlaceCopyCommand}" Margin="0,0,6,6" />
+              <Button Content="Edit clip group" Command="{Binding Timeline.EditGroupCommand}" Margin="0,0,6,6" />
             </WrapPanel>
           </StackPanel>
 
@@ -80,7 +80,7 @@
           <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
             <Button Content="New effect" Command="{Binding NewDesignCommand}" Margin="0,0,6,0"
                     ToolTip.Tip="Design an effect of your own: layers plus parameters its uses can set" />
-            <Button Content="Edit" Command="{Binding EditSelectedDesignCommand}" IsVisible="{Binding Library.Selected.IsDesign, FallbackValue=False}" Margin="0,0,6,0"
+            <Button Content="Edit effect…" Command="{Binding EditSelectedDesignCommand}" IsVisible="{Binding Library.Selected.IsDesign, FallbackValue=False}" Margin="0,0,6,0"
                     ToolTip.Tip="Open the selected effect in the designer. Every use follows." />
             <Button Content="Save as effect" Command="{Binding SavePresetAsEffectCommand}" IsVisible="{Binding Library.Selected.IsPreset, FallbackValue=False}"
                     ToolTip.Tip="Make an effect of your own from the selected preset and open it in the designer" />
@@ -113,9 +113,20 @@
           <Border Classes="banner design" IsVisible="{Binding IsDesignMode}">
             <DockPanel>
               <Button DockPanel.Dock="Right" Content="Done" Command="{Binding CloseDesignCommand}" Classes="accent" Margin="6,0,0,0" ToolTip.Tip="Back to the timeline" />
-              <Button DockPanel.Dock="Right" Content="Remove" Command="{Binding Effects.RemoveDesignCommand}" ToolTip.Tip="Remove this effect from the show. Not while clips or layers use it." />
+              <Button DockPanel.Dock="Right" Name="DeleteEffect" Content="Delete effect…">
+                <Button.Flyout>
+                  <Flyout>
+                    <Border Classes="warning" MaxWidth="360">
+                      <StackPanel Spacing="8">
+                        <TextBlock Text="Deletes the effect from the show. Not while clips or layers use it." />
+                        <Button Content="Delete the effect" Command="{Binding Effects.RemoveDesignCommand}" Foreground="OrangeRed" />
+                      </StackPanel>
+                    </Border>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
               <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
-                <Run Text="Designing '" /><Run Text="{Binding Effects.Designer.Name}" /><Run Text="': every use follows." />
+                <Run Text="Editing effect '" /><Run Text="{Binding Effects.Designer.Name}" /><Run Text="' — every clip and layer that uses it changes." />
               </TextBlock>
             </DockPanel>
           </Border>
@@ -145,7 +156,7 @@
           <!-- Short labels: the row fits one line beside the two side panels. -->
           <Button Content="+ Clip" Command="{Binding Timeline.AddClipCommand}" Margin="0,0,4,6"
                   ToolTip.Tip="Add a clip of the selected effect at the playhead, on the selected track" />
-          <Button Content="− Clips" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,10,6" ToolTip.Tip="Remove the selected clips" />
+          <Button Content="− Clip" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,10,6" ToolTip.Tip="Remove the selected clips" />
           <Button Content="+ Track" Command="{Binding Timeline.AddTrackCommand}" Margin="0,0,4,6" ToolTip.Tip="Add a track" />
           <Button Content="− Track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,0,6" ToolTip.Tip="Remove the selected track with its clips" />
         </WrapPanel>
@@ -188,7 +199,7 @@
           <CheckBox Content="Loop selection" IsChecked="{Binding Timeline.LoopSelection}" Margin="0,0,6,6"
                     ToolTip.Tip="Draw a stretch in the lanes with the right mouse button: Play then repeats only that stretch." />
           <TextBlock Classes="hint" Text="{Binding Timeline.LoopText}" IsVisible="{Binding Timeline.HasLoopRange}" VerticalAlignment="Center" Margin="0,0,12,6" />
-          <CheckBox Content="Real lights" IsChecked="{Binding OnLights}" Margin="0,0,12,6" />
+          <CheckBox Content="On the real lights" IsChecked="{Binding OnLights}" Margin="0,0,12,6" ToolTip.Tip="Also play on the lights, not only in the view" />
           <CheckBox Content="3D" IsChecked="{Binding In3D}" Margin="0,0,12,6" ToolTip.Tip="Show what plays in the view above" />
           <TextBox Text="{Binding Fps, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="56" Margin="0,0,0,6"
                    ToolTip.Tip="Frames per second, from the next start. A frame step is one of these." />
@@ -227,7 +238,7 @@
                         <CheckBox IsChecked="{Binding Enabled}" MinWidth="0" />
                         <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding Blend}" VerticalAlignment="Center" Opacity="0.6" />
-                        <TextBlock Text="{Binding Priority, StringFormat='prio {0}'}" VerticalAlignment="Center" Opacity="0.6" />
+                        <TextBlock Text="{Binding PriorityText}" IsVisible="{Binding PriorityText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" VerticalAlignment="Center" Opacity="0.6" />
                       </StackPanel>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
@@ -246,7 +257,7 @@
                 </StackPanel>
                 <StackPanel IsVisible="{Binding EditedDesign, Converter={x:Static ObjectConverters.IsNull}}">
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !!Groups.Count}">
-                  <CheckBox Content="Preview a group" IsChecked="{Binding PreviewGroup}" />
+                  <CheckBox Content="Preview a device group" IsChecked="{Binding PreviewGroup}" />
                   <ComboBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" MinWidth="120">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="fx:GroupDefinition">

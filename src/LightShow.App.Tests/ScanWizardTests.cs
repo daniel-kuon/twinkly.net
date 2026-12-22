@@ -29,12 +29,12 @@ public sealed class ScanWizardTests : IDisposable
         vm.Demo = true;
         vm.TreeHeight = 1.8;
         Assert.True(vm.IsTree);
-        Assert.StartsWith("Stop 1 of about 8", vm.Guidance);
+        Assert.StartsWith("View 1 of about 8", vm.Guidance);
         Assert.False(vm.SaveCommand.CanExecute(null));
 
         await vm.AddStopCommand.ExecuteAsync(null);
         Assert.Null(vm.Coverage); // one stop: nothing solved yet
-        Assert.StartsWith("Stop 2 of about 8", vm.Guidance);
+        Assert.StartsWith("View 2 of about 8", vm.Guidance);
         await vm.AddStopCommand.ExecuteAsync(null);
         Assert.True(vm.HasResult, vm.Status);
         Assert.Contains(true, vm.Coverage!);
@@ -132,6 +132,19 @@ public sealed class ScanWizardTests : IDisposable
     }
 
     [Fact]
+    public void The_rescan_warning_stays_within_120_characters_with_any_number_of_manual_leds()
+    {
+        var ws = Workspace.Open(_root);
+        var inst = Installation.CreateUnscanned([new DeviceInfo("a", "virtual", "x", "Lower", 99999, ColorFormat.Rgb)]);
+        foreach (var led in inst.Leds) led.Status = LedStatus.Manual;
+        ws.SaveInstallation("corrected", inst);
+        var vm = Wizard(ws);
+        vm.Selected = vm.Installations.Single(i => i.Id == "corrected");
+        Assert.Equal("99999 LEDs were placed by hand. Saving a scan computes all positions again: those are lost.", vm.RescanWarning);
+        Assert.True(vm.RescanWarning!.Length <= 120 && !vm.RescanWarning.Contains('\n'));
+    }
+
+    [Fact]
     public void An_installation_with_hand_placed_leds_warns_that_a_scan_replaces_them()
     {
         var ws = Workspace.Open(_root);
@@ -142,7 +155,7 @@ public sealed class ScanWizardTests : IDisposable
 
         var vm = Wizard(ws);
         vm.Selected = vm.Installations.Single(i => i.Id == "corrected");
-        Assert.Contains("2 LEDs placed by hand", vm.RescanWarning);
+        Assert.Contains("2 LEDs were placed by hand", vm.RescanWarning);
         vm.Selected = vm.Installations.Single(i => i.Id == "plain");
         Assert.Null(vm.RescanWarning);
     }
@@ -280,7 +293,7 @@ public sealed class ScanWizardTests : IDisposable
         Assert.Single(reopened.Stops);
         Assert.True(reopened.Unsaved);
         Assert.Equal(1.5, reopened.TreeHeight, 3);
-        Assert.StartsWith("Restored 1 stops", reopened.Status);
+        Assert.StartsWith("Restored 1 views", reopened.Status);
 
         reopened.StartOverCommand.Execute(null);
         await reopened.ConfirmCommand.ExecuteAsync(null);

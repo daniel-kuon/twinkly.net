@@ -436,6 +436,11 @@ public sealed class BakeTests : IDisposable
 
         Assert.Empty(window.GetVisualDescendants().OfType<NumericUpDown>());
         TextBox Box(string name) => window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == name);
+        Assert.False(Box("From").IsEnabled); // a scene always starts at 0: From is not asked
+        vm.SelectedSource = vm.Sources.First(s => s.Timeline != null);
+        vm.To = 7.5;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Box("From").IsEnabled);
         void Type(string name, string text)
         {
             var box = Box(name);

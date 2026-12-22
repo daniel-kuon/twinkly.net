@@ -24,7 +24,7 @@
             <c:Help Text="Where the stretch starts on the timeline. A scene always starts at **0**." />
           </StackPanel>
           <StackPanel Orientation="Horizontal">
-            <TextBox Name="From" Classes="num" Width="90" Text="{Binding From, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+            <TextBox Name="From" Classes="num" Width="90" IsEnabled="{Binding !IsSceneSource}" Text="{Binding From, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
             <TextBlock Classes="unit" Text="s" />
           </StackPanel>
         </StackPanel>
@@ -53,8 +53,10 @@
 
       <WrapPanel>
         <Button Content="Check room on the devices" Command="{Binding CheckCommand}" Margin="0,0,8,8" />
-        <Button Content="Bake and play" Command="{Binding BakeCommand}" Margin="0,0,8,8" />
-        <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,8,8" />
+        <Button Content="Bake and play" Command="{Binding BakeCommand}" Classes="accent" Margin="0,0,8,8" />
+        <Button Content="Stop baking" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,8,8" />
+      </WrapPanel>
+      <WrapPanel Margin="0,12,0,0">
         <Button Content="Clear all movies on the devices…" Margin="0,0,8,8">
           <Button.Flyout>
             <Flyout>

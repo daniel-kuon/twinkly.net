@@ -630,6 +630,30 @@ public sealed class DevicesTests : IDisposable
         Assert.Equal(new string('n', 119), vm.Items[0].FirmwareNote);
     }
 
+    [Fact]
+    public void Device_summary_shows_the_format_in_capitals()
+    {
+        Register(Tree with { Format = ColorFormat.Rgb });
+        Register(new DeviceInfo("ww", "virtual", "10.0.0.7", "White", 5, ColorFormat.Rgbw));
+        Assert.Equal([$"{Leds} LEDs · RGB · 10.0.0.1", "5 LEDs · RGBW · 10.0.0.7"], Vm().Items.OrderBy(i => i.Info.Address).Select(i => i.Summary));
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public async Task Enter_in_the_address_box_adds_the_device()
+    {
+        var vm = Vm();
+        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new DevicesView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var box = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.TextBox>(), b => b.Name == "AddressBox");
+        box.Focus();
+        box.Text = "10.0.0.1";
+        Avalonia.Headless.HeadlessWindowExtensions.KeyPressQwerty(window, Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        await Until(() => vm.Items.Count == 1, "the device to be added");
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task The_device_detail_shows_the_firmware_its_note_and_test_colors()
     {
@@ -642,11 +666,11 @@ public sealed class DevicesTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         List<Avalonia.Controls.TextBlock> Shown() => [.. window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().Where(t => t.IsEffectivelyVisible)];
 
-        Assert.DoesNotContain(Shown(), t => t.Text?.StartsWith("fw ") == true); // not connected: no facts yet
+        Assert.DoesNotContain(Shown(), t => t.Text?.StartsWith("Firmware ") == true); // not connected: no facts yet
         await vm.Items[0].ConnectCommand.ExecuteAsync(null);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-        Assert.Contains(Shown(), t => t.Text == "fw 3.1.0");
+        Assert.Contains(Shown(), t => t.Text == "Firmware 3.1.0");
         Assert.Contains(Shown(), t => t.Text == vm.Items[0].FirmwareNote && t.Classes.Contains("hint") && t.Classes.Contains("warn"));
         var button = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Button>(), b => b.Content as string == "Test colors");
         Assert.Same(vm.Items[0].TestColorsCommand, button.Command);

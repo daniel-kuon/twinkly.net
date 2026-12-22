@@ -17,7 +17,7 @@
           <TextBlock Classes="hint" Text="{Binding Summary}" />
         </DockPanel>
         <StackPanel Orientation="Horizontal">
-          <ToggleSwitch IsChecked="{Binding OnLights}" OnContent="On the real lights" OffContent="Real lights off" />
+          <CheckBox IsChecked="{Binding OnLights}" Content="On the real lights" ToolTip.Tip="Also play on the lights, not only in the view" />
           <c:Help Text="**On**: the selected LED blinks on the real lights and the slice check lights its slice." />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="6">
@@ -64,27 +64,30 @@
             <Slider Minimum="0.05" Maximum="1" Value="{Binding Brightness}" />
           </DockPanel>
 
-          <StackPanel Orientation="Horizontal">
-            <TextBlock Classes="h" Text="Automatic check" />
-            <c:Help Margin="4,8,4,0"
-                    Text="Stand **somewhere you did not scan from**, point the camera at the lights and capture: every LED seen is compared with where the scan says it should appear." />
+          <!-- A wall has one camera position: nothing to check a second one against -->
+          <StackPanel Spacing="6" IsVisible="{Binding IsTree}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="h" Text="Automatic check" />
+              <c:Help Margin="4,8,4,0"
+                      Text="Stand **somewhere you did not scan from**, point the camera at the lights and capture: every LED seen is compared with where the scan says it should appear." />
+            </StackPanel>
+            <TextBlock Classes="hint" Foreground="Orange" Text="{Binding Verification.Unavailable}"
+                       IsVisible="{Binding Verification.Unavailable, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding Verification.IsAvailable}">
+              <Button Content="Capture and check" Command="{Binding Verification.CaptureCommand}" />
+              <Button Content="Stop check" Command="{Binding Verification.CaptureCancelCommand}" IsVisible="{Binding Verification.CaptureCommand.IsRunning}" />
+            </StackPanel>
+            <ComboBox ItemsSource="{Binding Verification.Cameras}" SelectedIndex="{Binding Verification.CameraIndex}" HorizontalAlignment="Stretch"
+                      IsVisible="{Binding Verification.Cameras.Count}" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Misplaced from" VerticalAlignment="Center" />
+              <TextBox Name="ThresholdBox" Classes="num" Width="72" Text="{Binding Verification.ThresholdPixels, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+              <TextBlock Classes="unit" Margin="0" Text="px" />
+            </StackPanel>
+            <TextBlock Text="{Binding Verification.Status}" TextWrapping="Wrap" />
+            <ListBox ItemsSource="{Binding Verification.Issues}" SelectedItem="{Binding Verification.SelectedIssue}" MaxHeight="160"
+                     IsVisible="{Binding Verification.Issues.Count}" />
           </StackPanel>
-          <TextBlock Classes="hint" Foreground="Orange" Text="{Binding Verification.Unavailable}"
-                     IsVisible="{Binding Verification.Unavailable, Converter={x:Static ObjectConverters.IsNotNull}}" />
-          <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding Verification.IsAvailable}">
-            <Button Content="Capture and check" Command="{Binding Verification.CaptureCommand}" />
-            <Button Content="Cancel" Command="{Binding Verification.CaptureCancelCommand}" />
-          </StackPanel>
-          <ComboBox ItemsSource="{Binding Verification.Cameras}" SelectedIndex="{Binding Verification.CameraIndex}" HorizontalAlignment="Stretch"
-                    IsVisible="{Binding Verification.Cameras.Count}" />
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Text="Misplaced from" VerticalAlignment="Center" />
-            <TextBox Name="ThresholdBox" Classes="num" Width="72" Text="{Binding Verification.ThresholdPixels, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
-            <TextBlock Classes="unit" Margin="0" Text="px" />
-          </StackPanel>
-          <TextBlock Text="{Binding Verification.Status}" TextWrapping="Wrap" />
-          <ListBox ItemsSource="{Binding Verification.Issues}" SelectedItem="{Binding Verification.SelectedIssue}" MaxHeight="160"
-                   IsVisible="{Binding Verification.Issues.Count}" />
         </StackPanel>
 
         <!-- Both steps: an LED is fixed where it was found -->
@@ -100,13 +103,13 @@
           <Button Classes="icon" Content="−" Command="{Binding ChangeStepCommand}" CommandParameter="-" ToolTip.Tip="A smaller step" />
           <Button Classes="icon" Content="+" Command="{Binding ChangeStepCommand}" CommandParameter="+" ToolTip.Tip="A larger step" />
         </StackPanel>
-        <UniformGrid Columns="6">
+        <UniformGrid Rows="1"> <!-- a wall has no depth: Z is left out -->
           <Button Content="X−" Command="{Binding NudgeCommand}" CommandParameter="X-" HorizontalAlignment="Stretch" />
           <Button Content="X+" Command="{Binding NudgeCommand}" CommandParameter="X+" HorizontalAlignment="Stretch" />
           <Button Content="Y−" Command="{Binding NudgeCommand}" CommandParameter="Y-" HorizontalAlignment="Stretch" />
           <Button Content="Y+" Command="{Binding NudgeCommand}" CommandParameter="Y+" HorizontalAlignment="Stretch" />
-          <Button Content="Z−" Command="{Binding NudgeCommand}" CommandParameter="Z-" HorizontalAlignment="Stretch" />
-          <Button Content="Z+" Command="{Binding NudgeCommand}" CommandParameter="Z+" HorizontalAlignment="Stretch" />
+          <Button Content="Z−" Command="{Binding NudgeCommand}" CommandParameter="Z-" HorizontalAlignment="Stretch" IsVisible="{Binding !IsFlat}" />
+          <Button Content="Z+" Command="{Binding NudgeCommand}" CommandParameter="Z+" HorizontalAlignment="Stretch" IsVisible="{Binding !IsFlat}" />
         </UniformGrid>
         <Button Content="Interpolate from neighbours" Command="{Binding InterpolateCommand}" HorizontalAlignment="Stretch" />
         <Button Content="Mark as correct" Command="{Binding MarkCorrectCommand}" HorizontalAlignment="Stretch" />
@@ -116,13 +119,13 @@
           <TextBlock Classes="h" Text="LEDs the scan did not see" />
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Button Content="Fill gaps" Command="{Binding FillGapsCommand}" />
-            <Button Content="Cancel" Command="{Binding FillGapsCancelCommand}" />
+            <Button Content="Stop filling" Command="{Binding FillGapsCancelCommand}" IsVisible="{Binding FillGapsCommand.IsRunning}" />
             <c:Help Margin="0"
                     Text="Lights **every red LED alone** and looks for it with the camera. Leave the camera where it sees the lights (a wall: as for the scan)." />
           </StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Button Content="Find camera" Command="{Binding LocateCameraCommand}" />
-            <Button Content="Stop" Command="{Binding StopPlacingCommand}" IsEnabled="{Binding IsPlacing}" />
+            <Button Content="Stop placing" Command="{Binding StopPlacingCommand}" IsVisible="{Binding IsPlacing}" />
             <c:Help Margin="0"
                     Text="By hand: find the camera, then **click the blinking LED** in its picture. A tree needs the LED clicked from two sides." />
           </StackPanel>

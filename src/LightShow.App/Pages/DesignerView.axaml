@@ -17,11 +17,35 @@
       <TextBlock Classes="h" Text="Parameters" Margin="0" />
       <c:Help Text="What a use of the effect can set. The layers read a parameter in their **formulas** by its name; a palette parameter is picked in a layer's **palette** field. At most 64." />
     </StackPanel>
+    <!-- The heading row and the rows share the widths of the columns whose size follows their content. -->
+    <StackPanel Grid.IsSharedSizeScope="True">
+    <Grid IsVisible="{Binding !!Params.Count}" Margin="0,0,0,4">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="130" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="ParamHelp" />
+        <ColumnDefinition Width="100" />
+        <ColumnDefinition Width="120" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="ParamRemove" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Classes="hint" Text="Name in formulas" />
+      <TextBlock Grid.Column="2" Classes="hint" Text="Type" />
+      <TextBlock Grid.Column="3" Classes="hint" Text="Label" Margin="6,0" />
+      <TextBlock Grid.Column="4" Classes="hint" Text="Description" />
+    </Grid>
     <ItemsControl ItemsSource="{Binding Params}">
       <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="p:DesignParamViewModel">
           <StackPanel Spacing="4" Margin="0,0,0,10">
-            <Grid ColumnDefinitions="130,Auto,100,120,*,Auto">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130" />
+                <ColumnDefinition Width="Auto" SharedSizeGroup="ParamHelp" />
+                <ColumnDefinition Width="100" />
+                <ColumnDefinition Width="120" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" SharedSizeGroup="ParamRemove" />
+              </Grid.ColumnDefinitions>
               <TextBox Name="ParamName" Classes="mono" Text="{Binding Name, UpdateSourceTrigger=LostFocus}" PlaceholderText="name" />
               <c:Help Grid.Column="1" Margin="4,0,8,0"
                       Text="Used in formulas: **speed**, or for a color **tint.r**, **tint.g**, **tint.b**. Letters and digits, starting with a letter." />
@@ -73,6 +97,7 @@
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
+    </StackPanel>
     <WrapPanel>
       <Button Content="+ Number" Command="{Binding AddParamCommand}" CommandParameter="{x:Static fx:DesignParamType.Number}" Margin="0,0,6,6" />
       <Button Content="+ Color" Command="{Binding AddParamCommand}" CommandParameter="{x:Static fx:DesignParamType.Color}" Margin="0,0,6,6" />

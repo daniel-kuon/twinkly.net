@@ -111,7 +111,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
 
     /// <summary>What does not fit the installation, e.g. devices the show uses that it does not have; null if all fits.</summary>
     [ObservableProperty] public partial string? Notice { get; private set; }
-    /// <summary>"Edit design…" on a layer: the designed effect of that id is to be opened in the designer.</summary>
+    /// <summary>"Edit effect…" on a layer: the designed effect of that id is to be opened in the designer.</summary>
     public event Action<string>? DesignRequested;
 
     public ObservableCollection<SceneViewModel> Scenes { get; } = [];
@@ -643,7 +643,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         IsPlaying = _connecting = true;
         try
         {
-            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'Real lights' or '3D view' to choose where to play.");
+            if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'On the real lights' or '3D' to choose where to play.");
             if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             if (_loadedId != choice.Id) // picked while the last run played; otherwise it was read when it was picked
             {

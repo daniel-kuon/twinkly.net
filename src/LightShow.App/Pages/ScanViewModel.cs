@@ -15,7 +15,7 @@ namespace LightShow.App.Pages;
 /// <param name="Placed">Whether the solve found where the camera stood; null = not solved yet.</param>
 public sealed record StopItem(int Number, int Decoded, bool? Placed)
 {
-    public override string ToString() => $"Stop {Number}: {Decoded} LEDs" + (Placed == false ? " — could not be placed" : "");
+    public override string ToString() => $"View {Number}: {Decoded} LEDs" + (Placed == false ? " — could not be placed" : "");
 }
 
 /// <summary>The scan wizard: pick an installation and a mode (tree in 3D from several camera stops, or wall in 2D from
@@ -247,7 +247,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         bool dropped = _stops.Count > 0;
         Load();
         if (dropped && Status.Length == 0)
-            Status = "The installation's devices changed since its stops were captured: the stops were dropped, the scan starts from the beginning.";
+            Status = "The installation's devices changed since its views were captured: the views were dropped, the scan starts from the beginning.";
         return !dropped;
     }
 
@@ -271,15 +271,15 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     private string Kept => Demo ? "are lost" : "are kept and offered again when you come back";
 
     partial void OnSelectedChanged(InstallationChoice? oldValue, InstallationChoice? newValue) =>
-        Changing(oldValue, newValue, v => Selected = v, $"Leave this installation? Its {_stops.Count} unsaved stops {Kept}.", Load);
+        Changing(oldValue, newValue, v => Selected = v, $"Leave this installation? Its {_stops.Count} unsaved views {Kept}.", Load);
 
     // Stops of a walk around a tree are no use for a wall, and the other way round.
     partial void OnModeChanged(ScanMode oldValue, ScanMode newValue) =>
-        Changing(oldValue, newValue, v => Mode = v, $"Change what is scanned? The {_stops.Count} unsaved stops are thrown away.", Forget);
+        Changing(oldValue, newValue, v => Mode = v, $"Change what is scanned? The {_stops.Count} unsaved views are thrown away.", Forget);
 
     // Simulated stops and real ones are never mixed.
     partial void OnDemoChanged(bool oldValue, bool newValue) =>
-        Changing(oldValue, newValue, v => Demo = v, $"Switch demo mode? The {_stops.Count} unsaved stops {(oldValue ? "are lost" : "are kept and offered again when demo mode is off")}.", Load);
+        Changing(oldValue, newValue, v => Demo = v, $"Switch demo mode? The {_stops.Count} unsaved views {(oldValue ? "are lost" : "are kept and offered again when demo mode is off")}.", Load);
 
     /// <summary>Shows the selected installation as it was saved, with the stops of its scan ready to be added to:
     /// the unsaved ones of last time if there are any, else the saved ones.</summary>
@@ -300,7 +300,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
                 Show(inst.Leds);
                 int manual = inst.Leds.Count(l => l.Status == LedStatus.Manual);
                 RescanWarning = manual == 0 ? null
-                    : $"This installation has {manual} LEDs placed by hand. Saving a scan (also one with just a stop added) computes all positions again: those corrections are lost.";
+                    : $"{manual} LEDs were placed by hand. Saving a scan computes all positions again: those are lost.";
                 bool scanned = inst.Leds.Any(l => l.Confidence > 0);
                 string[] chain = _chain = ScanSolver.Chain(inst);
                 bool Fits(SavedStops s) => s.Version <= SavedStops.CurrentVersion && s.Stops.Count > 0 && s.Stops.Count == s.Angles.Count && s.Chain.SequenceEqual(chain);
@@ -316,21 +316,21 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
                         else if (draft.Size > 0) WallWidth = draft.Size;
                         Take(draft);
                         Unsaved = true;
-                        notice = $"Restored {draft.Stops.Count} stops that were captured but not saved. Compute the positions and save, add more stops, or start over.";
+                        notice = $"Restored {draft.Stops.Count} views that were captured but not saved. Compute the positions and save, add more views, or start over.";
                     }
                     else
                     {
                         _workspace.DeleteStopsDraft(choice.Id);
-                        notice = "Unsaved stops of an earlier session do not fit this installation's devices any more (or come from a newer version) and were dropped.";
+                        notice = "Unsaved views of an earlier session do not fit this installation's devices any more (or come from a newer version) and were dropped.";
                     }
                 }
                 else if (scanned && inst.Mode == ScanMode.Tree3D && _workspace.LoadStops(choice.Id) is { } saved)
                 {
                     if (saved.Demo != Demo)
                         notice = saved.Demo ? "This installation was scanned in demo mode: a real scan starts from the beginning."
-                            : "Demo mode: the stops of the real scan are left alone, the demo starts from the beginning.";
+                            : "Demo mode: the views of the real scan are left alone, the demo starts from the beginning.";
                     else if (inst.NeedsRescan || !Fits(saved))
-                        notice = "The stops saved with this installation do not fit its devices any more (or come from a newer version): the scan starts from the beginning.";
+                        notice = "The views saved with this installation do not fit its devices any more (or come from a newer version): the scan starts from the beginning.";
                     else Take(saved);
                 }
             }
@@ -417,7 +417,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void StartOver()
     {
-        if (Unsaved) Ask($"Start over? The {_stops.Count} unsaved stops are thrown away.", () => { Forget(); return Task.CompletedTask; });
+        if (Unsaved) Ask($"Start over? The {_stops.Count} unsaved views are thrown away.", () => { Forget(); return Task.CompletedTask; });
         else Forget();
     }
 
@@ -467,7 +467,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     {
         if (_stops.Count == 0) return Task.CompletedTask;
         if (!Unsaved) return RemoveLast();
-        Ask($"Remove stop {_stops.Count}? It is not saved.", RemoveLast);
+        Ask($"Remove view {_stops.Count}? It is not saved.", RemoveLast);
         return Task.CompletedTask;
     }
 
@@ -531,14 +531,14 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
 
         var seen = stop.Observations;
         if (tree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
-            throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier stops are {_stops[0].Width} x {_stops[0].Height}: " +
+            throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier views are {_stops[0].Width} x {_stops[0].Height}: " +
                                                 "hold the camera the same way round as before (or start over).");
         // A stop during which the camera moved would spoil a 3D solve; a wall has only this one picture, so it is shown.
         if (tree && stop.Retake)
-            throw new InvalidOperationException($"The camera moved during this stop, so it was not used. Hold it still (lean it on something) and capture " +
-                                                $"stop {_stops.Count + 1} again from the same spot.");
+            throw new InvalidOperationException($"The camera moved during this view, so it was not used. Hold it still (lean it on something) and capture " +
+                                                $"view {_stops.Count + 1} again from the same spot.");
         if (seen.ById.Count == 0)
-            throw new InvalidOperationException("No LED could be identified at this stop. Check that the camera sees the lights and the room is " +
+            throw new InvalidOperationException("No LED could be identified in this view. Check that the camera sees the lights and the room is " +
                                                 "not too bright; try a lower brightness or a longer hold time.");
         if (!tree) { _stops.Clear(); _angles.Clear(); }
         _stops.Add(seen);
@@ -570,12 +570,12 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
                 int Count(LedStatus s) => solution.Leds.Count(l => l.Status == s);
                 status = $"{Count(LedStatus.Measured)} of {solution.Leds.Count} LEDs measured, {Count(LedStatus.Uncertain)} uncertain (orange), " +
                          $"{Count(LedStatus.Interpolated)} not seen and placed between their neighbours (red). Not saved yet."
-                         + (tree && _angles[^1] == null ? $" Stop {stops.Length} could not be placed: remove it and take it again from a spot nearer to another stop." : "");
+                         + (tree && _angles[^1] == null ? $" View {stops.Length} could not be placed: remove it and take it again from a spot nearer to another view." : "");
             }
             else if (_angles[^1] == null && _angles.Any(a => a != null)) // the stops before it did solve
-                status = $"Stop {stops.Length} does not fit the others ({solution.Result.Error}) Remove it and take it again.";
+                status = $"View {stops.Length} does not fit the others ({solution.Result.Error}) Remove it and take it again.";
             else
-                status = $"Not enough to compute positions yet ({solution.Result.Error}) Add another stop from a different side.";
+                status = $"Not enough to compute positions yet ({solution.Result.Error}) Add another view from a different side.";
         }
         finally
         {
@@ -609,7 +609,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         var counts = _stops.SelectMany(s => s.ById.Keys).GroupBy(id => id).Select(g => g.Count()).ToArray();
         int total = Positions?.Count ?? 0;
         DecodedText = _stops.Count == 0 ? ""
-            : IsTree ? $"Identified so far: {counts.Length} of {total} LEDs, {counts.Count(c => c >= 2)} of them from two or more stops."
+            : IsTree ? $"Identified so far: {counts.Length} of {total} LEDs, {counts.Count(c => c >= 2)} of them from two or more views."
             : $"Identified: {counts.Length} of {total} LEDs.";
         UpdateGuidance();
     }
@@ -621,12 +621,12 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             Selected == null ? "Make an installation on the Installations screen, then come back to scan it."
             : !IsTree ? (n == 0
                 ? "Wall: stand straight in front of the lights so all of them are in the picture, hold the camera still and capture."
-                : "Check the picture on the right, then save. Capturing again replaces this stop.")
-            : n == 0 ? $"Stop 1 of about {SuggestedStops}: stand 2–3 m from the tree so all of it is in the picture, hold the camera upright and still, and capture."
-            : Coverage is not { } covered ? $"Stop {n + 1} of about {SuggestedStops}: walk an eighth of the way around the tree, same distance, hold still and capture."
+                : "Check the picture on the right, then save. Capturing again replaces this view.")
+            : n == 0 ? $"View 1 of about {SuggestedStops}: stand 2–3 m from the tree so all of it is in the picture, hold the camera upright and still, and capture."
+            : Coverage is not { } covered ? $"View {n + 1} of about {SuggestedStops}: walk an eighth of the way around the tree, same distance, hold still and capture."
             : covered.Contains(false) || n < 6
-                ? $"Stop {n + 1} of about {SuggestedStops}: walk on around the tree and capture. The ring shows which sides have a stop ({covered.Count(c => c) * ScanSolver.SectorDegrees}° of 360°)."
-                : "The tree is covered all around. Save — or add a stop facing the LEDs that are still orange or red.";
+                ? $"View {n + 1} of about {SuggestedStops}: walk on around the tree and capture. The ring shows which sides have a view ({covered.Count(c => c) * ScanSolver.SectorDegrees}° of 360°)."
+                : "The tree is covered all around. Save — or add a view facing the LEDs that are still orange or red.";
     }
 
     private bool CanSave() => HasResult && !IsBusy;
@@ -640,7 +640,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         var inst = _workspace.LoadInstallation(choice.Id);
         if (!StopsFit(inst)) return Task.CompletedTask;
         if (!inst.Leds.Select(l => l.Ref).SequenceEqual(solution.Leds.Select(l => l.Ref)))
-            throw new InvalidOperationException("The installation's devices changed since these stops were captured. Start over.");
+            throw new InvalidOperationException("The installation's devices changed since these views were captured. Start over.");
         bool demo = Demo;
         void Write()
         {
@@ -651,7 +651,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             _settings.LastInstallationId = choice.Id;
             (RescanWarning, Unsaved) = (null, false);
             Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {inst.Leds.Count(l => l.Status == LedStatus.Uncertain)} uncertain."
-                     + (solution.Mode == ScanMode.Tree3D ? " To improve it later, come back and add a stop." : "");
+                     + (solution.Mode == ScanMode.Tree3D ? " To improve it later, come back and add a view." : "");
         }
         if (demo && inst.Leds.Any(l => l.Confidence > 0 || l.Status == LedStatus.Manual) && _workspace.LoadStops(choice.Id)?.Demo != true)
             Ask("This installation has a real scan. Replace it with the simulated demo result?", () => Guarded(() => { Write(); return Task.CompletedTask; }));

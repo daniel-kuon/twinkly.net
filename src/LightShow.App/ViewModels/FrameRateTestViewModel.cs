@@ -128,7 +128,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
                 }
                 catch (Exception e)
                 {
-                    Notice = $"The device cannot be reached: {e.Message}";
+                    Notice = NetText.OneLine($"The device cannot be reached: {e.Message}", 120, "…");
                     return;
                 }
                 if (stops != _stops) return; // the screen was left meanwhile
@@ -325,7 +325,7 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
             }
             catch (Exception e)
             {
-                Notice = $"The device could not be switched off: {e.Message}";
+                Notice = NetText.OneLine($"The device could not be switched off: {e.Message}", 120, "…");
             }
         }
         finally

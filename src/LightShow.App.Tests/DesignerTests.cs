@@ -537,9 +537,9 @@ public sealed class DesignerTests : IDisposable
         Assert.Equal(("Speed", 0.0, 4.0, "×", "How fast", 0.5), (speed.Label, speed.Min, speed.Max, speed.Unit, speed.Help, speed.Step));
         Assert.Equal(0, speed.Value);
         var tint = Assert.Single(layer.DesignColors);
-        Assert.Equal(("tint", "#FF0000", null), (tint.Label, tint.ColorHex, tint.Help));
+        Assert.Equal(("Tint", "#FF0000", null), (tint.Label, tint.ColorHex, tint.Help));
         var glow = Assert.Single(layer.DesignPalettes);
-        Assert.Equal(("glow", "Ice", "Its colors"), (glow.Label, glow.SelectedPalette?.Name, glow.Help));
+        Assert.Equal(("Glow", "Ice", "Its colors"), (glow.Label, glow.SelectedPalette?.Name, glow.Help));
         Assert.False(layer.HasEffectSection || layer.HasColorSection || layer.HasPosition || layer.IsExpression);
 
         // An ordinary layer has none of it.
@@ -766,7 +766,7 @@ public sealed class DesignerTests : IDisposable
         {
             var section = window.GetVisualDescendants().OfType<Expander>().Single(e => e.Name == "DesignSection");
             Assert.True(section.IsVisible);
-            Assert.Contains(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Edit design…" && b.IsEffectivelyVisible);
+            Assert.Contains(window.GetVisualDescendants().OfType<Button>(), b => b.Content as string == "Edit effect…" && b.IsEffectivelyVisible);
             var slider = section.GetVisualDescendants().OfType<Slider>().First();
             Assert.Equal((0d, 4d, 0.5), (slider.Minimum, slider.Maximum, slider.SmallChange));
             var box = section.GetVisualDescendants().OfType<TextBox>().First(b => b.Classes.Contains("num"));

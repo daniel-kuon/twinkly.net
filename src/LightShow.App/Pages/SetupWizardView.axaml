@@ -28,7 +28,7 @@
       <Button DockPanel.Dock="Left" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding !IsDone}" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding !IsDone}" />
-        <Button Content="Next" Classes="accent" Command="{Binding NextCommand}" IsVisible="{Binding !IsDone}" />
+        <Button Content="Next" Classes="accent" IsDefault="True" Command="{Binding NextCommand}" IsVisible="{Binding !IsDone}" />
       </StackPanel>
     </DockPanel>
     <!-- Cancel's question about the installation this run created -->
@@ -36,9 +36,9 @@
             IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
       <StackPanel Orientation="Horizontal" Spacing="8">
         <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" />
-        <Button Content="Keep" Command="{Binding KeepCommand}" />
-        <Button Content="Delete" Command="{Binding DeleteCommand}" />
-        <Button Content="Back" Command="{Binding DismissCommand}" />
+        <Button Content="Keep it" Command="{Binding KeepCommand}" />
+        <Button Content="Delete it" Command="{Binding DeleteCommand}" />
+        <Button Content="Continue setup" Command="{Binding DismissCommand}" />
       </StackPanel>
     </Border>
 
@@ -57,8 +57,12 @@
         </WrapPanel>
         <WrapPanel DockPanel.Dock="Top">
           <Button Content="Search the network" Command="{Binding Devices.DiscoverCommand}" Margin="0,0,8,8" />
-          <Button Content="Stop search" Command="{Binding Devices.DiscoverCancelCommand}" Margin="0,0,24,8" />
-          <TextBox Text="{Binding Devices.NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="0,0,8,8" />
+          <Button Content="Stop search" Command="{Binding Devices.DiscoverCancelCommand}" IsVisible="{Binding Devices.DiscoverCommand.IsRunning}" Margin="0,0,8,8" />
+          <TextBox Name="AddressBox" Text="{Binding Devices.NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="16,0,8,8">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding Devices.AddCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
           <Button Content="Add" Command="{Binding Devices.AddCommand}" Margin="0,0,0,8" />
           <c:Help Margin="4,0,20,8" Text="The search lights nothing. A controller it does not find can be added by its **IP address** (the Twinkly app shows it in the device's details).&#10;**Test colors** lights that string red, green, blue, then white, then switches it off. **Wrong colors**: the LED type is set wrong in the Twinkly app." />
           <Button Content="Retry reading the device list" Command="{Binding Devices.RetryCommand}" IsVisible="{Binding Devices.IsReadOnly}" Margin="0,0,8,8" />
@@ -77,7 +81,7 @@
                            ToolTip.Tip="The name the device is listed under" />
                   <StackPanel Grid.Column="2" Margin="12,0">
                     <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Item.Summary}" />
-                    <TextBlock Classes="hint" Text="{Binding Item.Firmware, StringFormat='fw {0}'}"
+                    <TextBlock Classes="hint" Text="{Binding Item.Firmware, StringFormat='Firmware {0}'}"
                                IsVisible="{Binding Item.Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock Classes="hint warn" MaxWidth="Infinity" Text="{Binding Item.FirmwareNote}"
                                IsVisible="{Binding Item.FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -157,7 +161,7 @@
         <Border DockPanel.Dock="Top" Classes="warning" Margin="0,0,0,8" IsVisible="{Binding !HasCamera}">
           <TextBlock Text="No camera here. Scan on a phone: press Scan later." />
         </Border>
-        <p:ScanView DataContext="{Binding ScanPage.Scan}" CancelText="Stop" />
+        <p:ScanView DataContext="{Binding ScanPage.Scan}" />
       </DockPanel>
 
       <!-- 5 Fix and 6 Check: the Scan screen's Correct and Check steps as they are -->
@@ -165,10 +169,8 @@
         <!-- 5 Fix: one press for what can be fixed without looking -->
         <WrapPanel DockPanel.Dock="Top" IsVisible="{Binding IsFix}">
           <Button Content="Fix automatically" Classes="accent" Command="{Binding FixAllCommand}" Margin="0,0,8,8" />
-          <Button Content="Stop" Command="{Binding FixAllCancelCommand}" Margin="0,0,0,8" />
+          <Button Content="Stop fixing" Command="{Binding FixAllCancelCommand}" IsVisible="{Binding FixAllCommand.IsRunning}" Margin="0,0,8,8" />
           <c:Help Margin="4,0,12,8" Text="With a camera: looks for every LED the scan **did not see** (Fill gaps). Then puts uncertain or unseen LEDs that lie **far from their neighbours** on the line between them, and saves.&#10;**Undo** takes a step back. What is still red or orange is in the list below." />
-          <TextBlock Name="NeedsALook" Margin="0,0,16,8" VerticalAlignment="Center"
-                     Text="{Binding ScanPage.Correction.NeedsALook, StringFormat='{}{0} LEDs need a look'}" />
           <Border Classes="warning" Margin="0,0,0,8" IsVisible="{Binding HasCamera}">
             <TextBlock Text="Lights LEDs one at a time. Keep the camera still where it sees the lights." />
           </Border>

@@ -14,8 +14,12 @@
       <DockPanel IsVisible="{Binding IsListShown}">
         <WrapPanel DockPanel.Dock="Top">
           <Button Content="Search the network" Command="{Binding DiscoverCommand}" Margin="0,0,8,8" />
-          <Button Content="Cancel" Command="{Binding DiscoverCancelCommand}" Margin="0,0,24,8" />
-          <TextBox Text="{Binding NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="0,0,8,8" />
+          <Button Content="Stop search" Command="{Binding DiscoverCancelCommand}" IsVisible="{Binding DiscoverCommand.IsRunning}" Margin="0,0,8,8" />
+          <TextBox Name="AddressBox" Text="{Binding NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="16,0,8,8">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding AddCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
           <Button Content="Add" Command="{Binding AddCommand}" Margin="0,0,0,8" />
           <c:Help Margin="4,0,20,8" Text="**Search the network** finds controllers on this network. One that is not found can be added by its **IP address** (the Twinkly app shows it in the device's details)." />
           <Button Content="Retry reading the device list" Command="{Binding RetryCommand}" IsVisible="{Binding IsReadOnly}" Margin="0,0,8,8" />
@@ -45,7 +49,7 @@
                   <TextBlock Text="Address" />
                   <TextBox Text="{Binding Address, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
                   <TextBlock Text="{Binding Status}" />
-                  <TextBlock Text="{Binding Firmware, StringFormat='fw {0}'}" IsVisible="{Binding Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <TextBlock Text="{Binding Firmware, StringFormat='Firmware {0}'}" IsVisible="{Binding Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
                   <TextBlock Classes="hint warn" Text="{Binding FirmwareNote}"
                              IsVisible="{Binding FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
                   <StackPanel Orientation="Horizontal">

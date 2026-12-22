@@ -55,7 +55,9 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
     /// <summary>The scenes and timelines of the open show.</summary>
     public ObservableCollection<BakeSource> Sources { get; } = [];
-    [ObservableProperty] public partial BakeSource? SelectedSource { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsSceneSource))] public partial BakeSource? SelectedSource { get; set; }
+    /// <summary>A scene is picked: it always starts at 0, so From is not asked.</summary>
+    public bool IsSceneSource => SelectedSource?.Scene != null;
 
     /// <summary>The stretch to bake, in seconds. A scene starts at 0, so there <see cref="To"/> is how long it plays before it loops.</summary>
     [ObservableProperty] public partial double From { get; set; }

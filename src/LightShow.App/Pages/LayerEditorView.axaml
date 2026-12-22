@@ -84,7 +84,7 @@
       <Expander.Header>
         <StackPanel Orientation="Horizontal">
           <TextBlock Classes="section" Text="Parameters" />
-          <c:Help Text="What this effect lets you set. The values belong to this use; **Edit design…** changes the effect itself, for every use." />
+          <c:Help Text="What this effect lets you set. The values belong to this use; **Edit effect…** changes the effect itself, for every use." />
         </StackPanel>
       </Expander.Header>
       <StackPanel Spacing="4">
@@ -136,7 +136,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Button Content="Edit design…" Command="{Binding EditDesignCommand}" Margin="0,6,0,0"
+        <Button Content="Edit effect…" Command="{Binding EditDesignCommand}" Margin="0,6,0,0"
                 ToolTip.Tip="Open this effect in the designer. What you change there shows in every use." />
       </StackPanel>
     </Expander>
@@ -147,8 +147,14 @@
       </Expander.Header>
       <StackPanel Spacing="4">
         <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasUnit}">
-          <TextBlock Text="Saved in" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding StoredUnit}" Width="110" />
+          <TextBlock Text="Unit" VerticalAlignment="Center" />
+          <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding StoredUnit}" Width="150">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="fx:CoordinateUnit">
+                <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.UnitText}}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
           <c:Help Text="**Percent** carries over to other installations. Spheres and balls are round in the room in either unit; a sphere's shell is as thick as the softness." />
           <CheckBox Content="Shell only" IsChecked="{Binding Shell}" Margin="4,0,0,0" IsVisible="{Binding IsSphere}" />
         </StackPanel>
@@ -238,19 +244,35 @@
       <StackPanel Spacing="4">
         <StackPanel Orientation="Horizontal" Spacing="6">
           <TextBlock Text="Channels are" VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" Width="110" />
+          <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" Width="110">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="fx:ExpressionMode">
+                <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.ModeText}}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
         </StackPanel>
         <DockPanel>
+          <TextBlock DockPanel.Dock="Left" Width="96" Text="Base" VerticalAlignment="Center" />
           <c:Help DockPanel.Dock="Right"
                   Text="Use **x y z** (0..1), **r**, **a** (angle), **h** (height), **i** (LED number), **t** (seconds), **bass**, **mid**, **treble**, **level**, **beat**.&#10;The **base** is worked out first for every LED; the three channels below read its value as **b**, e.g. b, b, frac(b + 0.33).&#10;A list of the names that fit opens while you type; **Ctrl+Space** lists every name." />
           <c:ExpressionBox Text="{Binding Base}" Catalog="{Binding ChannelCatalog}" PlaceholderText="Base (optional), e.g. frac(h - t)" />
         </DockPanel>
         <TextBlock Classes="error" Text="{Binding BaseError}" IsVisible="{Binding BaseError, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <c:ExpressionBox Text="{Binding Channel1}" Catalog="{Binding ChannelCatalog}" />
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel1Label}" VerticalAlignment="Center" />
+          <c:ExpressionBox Text="{Binding Channel1}" Catalog="{Binding ChannelCatalog}" />
+        </DockPanel>
         <TextBlock Classes="error" Text="{Binding Error1}" IsVisible="{Binding Error1, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <c:ExpressionBox Text="{Binding Channel2}" Catalog="{Binding ChannelCatalog}" />
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel2Label}" VerticalAlignment="Center" />
+          <c:ExpressionBox Text="{Binding Channel2}" Catalog="{Binding ChannelCatalog}" />
+        </DockPanel>
         <TextBlock Classes="error" Text="{Binding Error2}" IsVisible="{Binding Error2, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <c:ExpressionBox Text="{Binding Channel3}" Catalog="{Binding ChannelCatalog}" />
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Left" Width="96" Text="{Binding Channel3Label}" VerticalAlignment="Center" />
+          <c:ExpressionBox Text="{Binding Channel3}" Catalog="{Binding ChannelCatalog}" />
+        </DockPanel>
         <TextBlock Classes="error" Text="{Binding Error3}" IsVisible="{Binding Error3, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>
     </Expander>
@@ -275,8 +297,14 @@
                     <TextBlock Text="{Binding Kind}" FontWeight="SemiBold" VerticalAlignment="Center" />
                   </DockPanel>
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasUnit}">
-                    <TextBlock Text="Saved in" VerticalAlignment="Center" />
-                    <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding Unit}" Width="110" />
+                    <TextBlock Text="Unit" VerticalAlignment="Center" />
+                    <ComboBox ItemsSource="{Binding Units}" SelectedItem="{Binding Unit}" Width="150">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="fx:CoordinateUnit">
+                          <TextBlock Text="{Binding Converter={x:Static p:LayerViewModel.UnitText}}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
                     <ComboBox ItemsSource="{Binding Axes}" SelectedItem="{Binding Axis}" Width="70" IsVisible="{Binding HasAxis}" />
                   </StackPanel>
                   <ItemsControl ItemsSource="{Binding Fields}">

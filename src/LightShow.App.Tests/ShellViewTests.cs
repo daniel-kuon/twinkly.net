@@ -138,4 +138,22 @@ public sealed class ShellViewTests : IDisposable
         page.Selected = page.Installations[1];
         Assert.Equal("b", settings.LastInstallationId);
     }
+
+    private sealed class HangingPage(string title) : PageViewModel(title)
+    {
+        public override Task LeaveAsync() => new TaskCompletionSource().Task; // never stops
+    }
+
+    [Fact]
+    public async Task Warnings_stay_within_120_characters_with_long_names()
+    {
+        string title = new('T', 60);
+        var shell = new ShellViewModel([new HangingPage(title), new HangingPage("Next")], new StartupInfo()) { LeaveWait = TimeSpan.FromMilliseconds(30) };
+        shell.CurrentPage = shell.Pages[1];
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (shell.Notice == null && waited.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(5, TestContext.Current.CancellationToken);
+        Assert.NotNull(shell.Notice);
+        Assert.True(shell.Notice!.Length <= 120 && !shell.Notice.Contains('\n'), shell.Notice);
+        Assert.EndsWith("' is slow to stop. Wait before using the lights here.", shell.Notice);
+    }
 }

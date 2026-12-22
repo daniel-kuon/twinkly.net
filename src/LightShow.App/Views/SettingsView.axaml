@@ -12,7 +12,10 @@
         <TextBlock Text="Coordinates shown in" />
         <c:Help Text="How positions and sizes are **shown and typed** on every screen: in **meters**, or in **percent** of the installation's size. Shows store meters either way." />
       </StackPanel>
-      <ToggleSwitch IsChecked="{Binding UsePercent}" OnContent="Percent" OffContent="Meters" />
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <RadioButton GroupName="Coordinates" Content="Meters" IsChecked="{Binding !UsePercent, Mode=OneWay}" />
+        <RadioButton GroupName="Coordinates" Content="Percent of the installation" IsChecked="{Binding UsePercent}" />
+      </StackPanel>
       <StackPanel Orientation="Horizontal">
         <TextBlock Text="Workspace folder" />
         <c:Help Text="Where devices, installations, scans, shows, music analysis and the movie backup are kept on this computer." />

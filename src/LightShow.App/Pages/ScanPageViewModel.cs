@@ -34,7 +34,8 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsScanStep))]
     public partial ScanStep Step { get; set; }
     public IReadOnlyList<ScanStep> Steps { get; } = Enum.GetValues<ScanStep>();
-    public static FuncValueConverter<ScanStep, string> StepLabel { get; } = new(s => $"{(int)s + 1} {s}");
+    /// <summary>"1 Scan", "2 Fix", "3 Check": the wizard calls the middle step Fix too, so not the enum name.</summary>
+    public static FuncValueConverter<ScanStep, string> StepLabel { get; } = new(s => s switch { ScanStep.Scan => "1 Scan", ScanStep.Correct => "2 Fix", _ => "3 Check" });
     public bool IsScanStep => Step == ScanStep.Scan;
 
     /// <summary>The step that was left is still stopping what it did: the steps cannot be changed meanwhile.</summary>

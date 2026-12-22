@@ -58,4 +58,50 @@ public sealed class TextTests
             select Where(e);
         Assert.Empty(labelled); // the unit stands beside the value (TextBlock.unit)
     }
+
+    [Fact]
+    public void Halting_buttons_say_stop_and_show_only_while_running()
+    {
+        var halting = (from e in Elements()
+            where e.Element.Name.LocalName == "Button"
+            let command = e.Element.Attribute("Command")?.Value ?? ""
+            where Regex.IsMatch(command, @"(Cancel\w*Command|StopPlacingCommand)\}$")
+            where !(e.File.EndsWith("SetupWizardView.axaml") && command == "{Binding CancelCommand}") // the wizard's own Cancel leaves it
+            select e).ToList();
+        Assert.True(halting.Count >= 10, "The halting buttons were not found.");
+        Assert.Empty(halting.Where(e => !(Literal(e.Element, "Content")?.StartsWith("Stop ") ?? false)).Select(Where));
+        Assert.Empty(halting.Where(e => e.Element.Attribute("IsVisible") == null).Select(Where)); // no disabled grey button
+    }
+
+    [Fact]
+    public void The_views_say_each_thing_one_way()
+    {
+        var texts = Elements().SelectMany(e => new[] { "Text", "Content", "PlaceholderText" }.Select(n => Literal(e.Element, n))).OfType<string>().ToHashSet();
+        string[] gone = ["Capture stop", "Remove last stop", "Unsaved stops", "Real lights", "Place copy", "Edit group", "Edit design…", "Group the selected clips",
+            "Preview a group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show."];
+        string[] there = ["Capture this view", "Stop capture", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop fixing", "Stop baking", "Stop copying",
+            "Stop loading", "Delete effect…", "Delete the effect", "Edit effect…", "Clip groups", "Delete preset", "Keep it", "Delete it", "Continue setup", "Meters",
+            "Percent of the installation", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
+        Assert.Equal("", string.Join(", ", gone.Where(texts.Contains)));
+        Assert.Equal("", string.Join(", ", there.Where(t => !texts.Contains(t))));
+        Assert.Contains(Elements(), e => e.File.EndsWith("SetupWizardView.axaml") && Literal(e.Element, "Content") == "Next" && e.Element.Attribute("IsDefault")?.Value == "True");
+    }
+
+    [Fact]
+    public void Scan_texts_call_a_camera_position_a_view()
+    {
+        var stop = new Regex(@"\b[Ss]tops?\b");
+        var found = new List<string>();
+        foreach (string file in new[] { "ScanViewModel.cs", "StopCaptureService.cs" })
+            foreach (string line in File.ReadLines(Path.Combine(App, "Pages", file)))
+                foreach (Match m in Regex.Matches(line, "\"(?:[^\"\\\\]|\\\\.)*\"|//.*$"))
+                {
+                    if (m.Value.StartsWith("//")) break; // a comment ends the line
+                    if (stop.IsMatch(Regex.Replace(m.Value, @"\{[^}]*\}", "").Replace("Stop capture", ""))) found.Add($"{file}: {m.Value}"); // not the code in a {hole}
+                }
+        foreach (var e in Elements().Where(e => e.File.EndsWith("ScanView.axaml")))
+            foreach (string name in (string[])["Text", "Content"])
+                if (Literal(e.Element, name) is { } text && stop.IsMatch(text.Replace("Stop capture", ""))) found.Add($"{Where(e)}: {text}");
+        Assert.Empty(found);
+    }
 }

@@ -472,7 +472,7 @@ public sealed class TopBarTests : IDisposable
         Assert.False(shell.LightsOn);
         Assert.True(device.Inner.IsOff);
         Assert.Equal(2, page.Entries);
-        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        Assert.Contains("'A' is slow to stop", startup.Notice);
         Assert.False(shell.IsLeaving);
         page.Left.SetResult();
     }
@@ -510,7 +510,7 @@ public sealed class TopBarTests : IDisposable
 
         Assert.False(shell.IsLeaving);
         Assert.Equal(2, page.Entries);
-        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        Assert.Contains("'A' is slow to stop", startup.Notice);
         page.Left.SetResult();
     }
 
@@ -529,7 +529,7 @@ public sealed class TopBarTests : IDisposable
         await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(1.5), ct); // less than the engine's own wait
 
         Assert.False(shell.IsLeaving);
-        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        Assert.Contains("'A' is slow to stop", startup.Notice);
         gate.SetResult();
         await engine.StopAsync();
     }

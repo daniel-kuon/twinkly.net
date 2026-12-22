@@ -937,7 +937,7 @@ public sealed class SetupWizardTests : IDisposable
         await Next(w, SetupStep.Scan);
         string id = w.InstallationId!;
 
-        Assert.StartsWith("Leave this installation? Its 1 unsaved stops", scan.ConfirmText);
+        Assert.StartsWith("Leave this installation? Its 1 unsaved views", scan.ConfirmText);
         Assert.Equal("b", scan.Selected?.Id); // still there, with what it has
         await w.NextCommand.ExecuteAsync(null);
         Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning)); // nothing is saved into "b" from here
@@ -953,7 +953,7 @@ public sealed class SetupWizardTests : IDisposable
         Assert.Equal("b", scan.Selected?.Id);
         await w.NextCommand.ExecuteAsync(null);
         Assert.Equal((SetupStep.Scan, "Answer the question first."), (w.Step, w.Warning));
-        Assert.StartsWith("Leave this installation? Its 1 unsaved stops", scan.ConfirmText);
+        Assert.StartsWith("Leave this installation? Its 1 unsaved views", scan.ConfirmText);
         Assert.Equal(("b", true), (scan.Selected?.Id, scan.Unsaved)); // still nothing lost
         Assert.Equal(ScanState.Unscanned, State("b"));
 
@@ -1321,7 +1321,7 @@ public sealed class SetupWizardTests : IDisposable
             {
                 box.Focus();
                 box.Text = text;
-                window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+                window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Tab, Avalonia.Input.RawInputModifiers.None); // Enter is the default button's: Next
                 Dispatcher.UIThread.RunJobs();
             }
 
@@ -1382,13 +1382,13 @@ public sealed class SetupWizardTests : IDisposable
             Assert.False(Button("Test colors"));
             Assert.Equal(step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check ? 1 : 0, Clouds()); // one 3D view at most
             Assert.Equal(step == SetupStep.Scan, Button("Scan later"));
-            // The capture's own button says "Stop" here: "Cancel" is the wizard's.
-            Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Content as string == "Stop" && b.Command == w.ScanPage.Scan.CancelCommand));
+            // The capture's own button is "Stop capture", and only while one runs: "Cancel" is the wizard's.
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Stop capture");
             if (step == SetupStep.Scan) Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Cancel");
             Assert.Equal(step == SetupStep.Fix, Button("Fix automatically"));
-            // "Stop", not a second "Cancel" beside the wizard's.
-            Assert.Equal(step == SetupStep.Fix, window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Content as string == "Stop" && b.Command == w.FixAllCancelCommand));
-            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Command == w.FixAllCancelCommand && b.Content as string != "Stop");
+            // "Stop fixing", only while it runs, not a second "Cancel" beside the wizard's.
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && b.Content as string == "Stop fixing");
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => b.Command == w.FixAllCancelCommand && b.Content as string != "Stop fixing");
             Assert.Equal(step == SetupStep.Fix, Button("Put strays between neighbours"));
             Assert.Equal(step == SetupStep.Scan, window.GetVisualDescendants().OfType<TextBlock>() // there is no camera in this test
                 .Any(t => t.IsEffectivelyVisible && t.Text == "No camera here. Scan on a phone: press Scan later."));

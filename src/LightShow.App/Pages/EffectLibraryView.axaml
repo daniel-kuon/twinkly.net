@@ -10,11 +10,15 @@
     <!-- Presets: the selected layer's or clip's effect saved under a name, listed under My presets on both screens. -->
     <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,6,0,0" IsVisible="{Binding CanSavePresets}">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Content="Delete" Command="{Binding DeletePresetCommand}" Margin="4,0,0,0"
+        <Button DockPanel.Dock="Right" Content="Delete preset" Command="{Binding DeletePresetCommand}" Margin="4,0,0,0"
                 ToolTip.Tip="Delete the selected preset (press twice)" />
         <Button DockPanel.Dock="Right" Content="Save as preset" Command="{Binding SavePresetCommand}" Margin="4,0,0,0"
                 ToolTip.Tip="Save the selected layer's or clip's effect with all its settings" />
-        <TextBox Text="{Binding PresetName}" PlaceholderText="Preset name" />
+        <TextBox Text="{Binding PresetName}" PlaceholderText="Preset name">
+          <TextBox.KeyBindings>
+            <KeyBinding Gesture="Enter" Command="{Binding SavePresetCommand}" />
+          </TextBox.KeyBindings>
+        </TextBox>
       </DockPanel>
       <TextBlock Text="{Binding PresetStatus}" Classes="hint" TextWrapping="Wrap"
                  IsVisible="{Binding PresetStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />

@@ -27,7 +27,7 @@
       <WrapPanel Margin="0,8,0,0">
         <Button Content="Copy movies from the devices" Command="{Binding Bake.BackUpCommand}" />
         <c:Help Text="Movies that are **only on a device** (made in the Twinkly app, or baked before the backup existed) can be copied from it only if its firmware gives stored movies back.&#10;Twinkly firmware known so far **does not**: for those devices this lists the movies and reports them as not downloadable." />
-        <Button Content="Cancel" Command="{Binding Bake.CancelCommand}" IsVisible="{Binding Bake.IsBusy}" Margin="8,0,0,0" />
+        <Button Content="Stop copying" Command="{Binding Bake.CancelCommand}" IsVisible="{Binding Bake.IsBusy}" Margin="8,0,0,0" />
       </WrapPanel>
       <ProgressBar IsIndeterminate="True" IsVisible="{Binding Bake.IsBusy}" MaxWidth="460" HorizontalAlignment="Left" MinWidth="240" />
       <TextBlock Text="{Binding Bake.BackupStatus}" TextWrapping="Wrap" />

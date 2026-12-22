@@ -57,7 +57,7 @@ public sealed partial class DeviceItemViewModel : ObservableObject
         set => _owner.Put(Info with { Output = value ? OutputMode.FramesOnly : OutputMode.Auto });
     }
 
-    public string Summary => $"{Info.PixelCount} LEDs · {Info.Format} · {Info.Address}";
+    public string Summary => $"{Info.PixelCount} LEDs · {Info.Format.ToString().ToUpperInvariant()} · {Info.Address}";
 
     public string TimingText => Info.Timing is not { } t
         ? "Not measured: frames are sent without a limit. Run the frame-rate test."
@@ -170,7 +170,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         {
             _registry = new DeviceRegistry();
             IsReadOnly = true;
-            Notice = $"The device list could not be read. {e.Message}";
+            Notice = NetText.OneLine($"The device list could not be read. {e.Message}", 120, "…");
             // A damaged file is moved aside, so the next change can save a new devices.json without losing it.
             if (e is InvalidDataException)
                 try
@@ -247,7 +247,7 @@ public sealed partial class DevicesViewModel : PageViewModel
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested)
                 {
-                    problems.Add($"{found[i].Name} at {found[i].Address} could not be read: {e.Message}");
+                    problems.Add(NetText.OneLine($"{found[i].Name} at {found[i].Address} could not be read: {e.Message}", 120, "…"));
                 }
             }
             Status = $"{found.Count} found, {added} new.";
@@ -259,7 +259,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         catch (Exception e)
         {
             Status = null;
-            problems.Add($"The search failed: {e.Message}");
+            problems.Add(NetText.OneLine($"The search failed: {e.Message}", 120, "…"));
         }
 
         if (problems.Count > 0) Notice = string.Join(Environment.NewLine, problems);
@@ -291,7 +291,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         }
         catch (Exception e)
         {
-            Notice = $"No device could be read at {address}: {e.Message}";
+            Notice = NetText.OneLine($"No device could be read at {address}: {e.Message}", 120, "…");
         }
     }
 
@@ -359,7 +359,7 @@ public sealed partial class DevicesViewModel : PageViewModel
             _workspace.SaveRegistry(_registry);
             Notice = null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notice = $"The device list could not be saved. {e.Message}"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Notice = NetText.OneLine($"The device list could not be saved. {e.Message}", 120, "…"); }
     }
 
     internal void ChangeAddress(DeviceItemViewModel item, string address)
@@ -481,7 +481,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         }
         catch (Exception e)
         {
-            item.Status = $"Not reachable: {e.Message}";
+            item.Status = NetText.OneLine($"Not reachable: {e.Message}", 120, "…");
         }
         finally
         {

@@ -57,6 +57,46 @@ public sealed class CorrectionTests : IDisposable
     }
 
     [Fact]
+    public void Led_rows_name_the_device_and_count_from_one()
+    {
+        var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree string", 50, ColorFormat.Rgb)]);
+        (inst.Leds[40].Status, inst.Leds[40].Confidence) = (LedStatus.Uncertain, 0.3f);
+        _ws.SaveInstallation("a", inst);
+        var vm = Vm();
+        Assert.Equal("Tree string, LED 41", CorrectionViewModel.LedName(inst, inst.Leds[40].Ref));
+        Assert.Equal("far, LED 1", CorrectionViewModel.LedName(inst, new LedRef("far", 0))); // not in the installation: its id
+        Assert.Contains(vm.Rows, r => r.ToString() == "Tree string, LED 41 · uncertain, 30 % sure");
+        vm.SelectedRow = vm.Rows.Single(r => r.Index == 40);
+        Assert.StartsWith("Tree string, LED 41 · uncertain, 30 % sure", vm.SelectedText);
+        vm.SelectedIndex = -1;
+        Assert.Equal("Tap an LED in the 3D view or pick one from the list.", vm.SelectedText);
+        _ws.SaveInstallation("a", new Installation { Devices = inst.Devices, Leds = inst.Leds, Mode = ScanMode.Wall2D });
+        vm.Refresh();
+        Assert.Equal("Tap an LED in the view or pick one from the list.", vm.SelectedText);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void On_a_wall_the_check_step_hides_the_automatic_check_and_depth_buttons()
+    {
+        var vm = Vm();
+        vm.IsCheckStep = true;
+        var window = new Avalonia.Controls.Window { Width = 1000, Height = 1200, Content = new CorrectionView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        bool Shown(string text) => Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<Avalonia.Controls.ContentControl>().Any(b => b.Content as string == text && b.IsEffectivelyVisible)
+            || Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<Avalonia.Controls.TextBlock>().Any(t => t.Text == text && t.IsEffectivelyVisible);
+        Assert.True(Shown("Automatic check") && Shown("Capture and check") && Shown("Z−") && Shown("Z+")); // a tree
+
+        var inst = _ws.LoadInstallation("a");
+        _ws.SaveInstallation("a", new Installation { Devices = inst.Devices, Leds = inst.Leds, Mode = ScanMode.Wall2D });
+        vm.Refresh();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(Shown("Automatic check") || Shown("Capture and check") || Shown("Z−") || Shown("Z+"));
+        Assert.True(Shown("X−") && Shown("Y+"));
+        window.Close();
+    }
+
+    [Fact]
     public void The_list_shows_what_needs_a_look_and_follows_the_filter()
     {
         var vm = Vm();
@@ -102,7 +142,7 @@ public sealed class CorrectionTests : IDisposable
         vm.UndoCommand.Execute(null);
         vm.UndoCommand.Execute(null);
         Assert.Equal(before, vm.Positions[3]);
-        Assert.Contains(vm.Rows, r => r.Index == 3 && r.Text.Contains("Uncertain"));
+        Assert.Contains(vm.Rows, r => r.Index == 3 && r.Text.Contains("uncertain"));
         Assert.False(vm.UndoCommand.CanExecute(null));
 
         // LED 5 sits between 4 and 6 on the string.
@@ -358,6 +398,7 @@ public sealed class CorrectionTests : IDisposable
 
         vm.Verification.Check(SyntheticObservations.Observe(tree with { Positions = positions }, cam, 0.5, seed: 7));
         Assert.Equal([moved], vm.Verification.Issues.Select(i => i.Index));
+        Assert.Matches(@"^Tree, LED \d+: \d+ px off$", vm.Verification.Issues[0].Text);
         Assert.Equal([moved], vm.Rows.Select(r => r.Index)); // marked uncertain
         vm.Verification.SelectedIssue = vm.Verification.Issues[0];
         Assert.Equal(moved, vm.SelectedIndex);

@@ -86,7 +86,7 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     /// <summary>Called after an effect got or lost parameters (a ball was added or removed).</summary>
     public Action? ParamsChanged { get; set; }
 
-    /// <summary>Opens the designed effect of that <see cref="DesignedEffect.Id"/> in the designer ("Edit design…" on a use).</summary>
+    /// <summary>Opens the designed effect of that <see cref="DesignedEffect.Id"/> in the designer ("Edit effect…" on a use).</summary>
     public Action<string>? EditDesign { get; set; }
 
     /// <summary>The show's palettes, then the built-in ones a show palette does not replace.</summary>
@@ -210,6 +210,25 @@ public sealed partial class ParamViewModel : ObservableObject
     private float? _exact; // the constant to store instead of the rounded number shown, while SetAt sets it
     private readonly Func<ParamScope?>? _scope;
 
+    /// <summary>A key made readable: "innerRadius" and "inner_radius" are "Inner radius", "x" is "X".</summary>
+    internal static string Humanize(string key)
+    {
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < key.Length; i++)
+        {
+            char c = key[i];
+            if (c is '_' or '-' or ' ')
+            {
+                if (text.Length > 0 && text[^1] != ' ') text.Append(' ');
+                continue;
+            }
+            if (char.IsUpper(c) && i > 0 && !char.IsUpper(key[i - 1]) && text.Length > 0 && text[^1] != ' ') text.Append(' '); // a new word in camelCase
+            text.Append(char.ToLowerInvariant(c));
+        }
+        string words = text.ToString().Trim();
+        return words.Length == 0 ? "" : char.ToUpperInvariant(words[0]) + words[1..];
+    }
+
     /// <param name="range">Slider range in the displayed unit; null guesses one from the value.</param>
     /// <param name="label">The name to show, if it is not <paramref name="name"/>.</param>
     /// <param name="fallback">The stored value to start a constant from when <paramref name="value"/> is a formula that
@@ -222,8 +241,8 @@ public sealed partial class ParamViewModel : ObservableObject
     {
         _scope = scope;
         Name = name;
-        Label = label ?? name;
-        Help = ParamHelp.For(Label);
+        Label = label is { Length: > 0 } ? label : Humanize(name);
+        Help = ParamHelp.For(label is { Length: > 0 } ? label : name); // by the key, not by the words made of it
         Unit = unit;
         _store = store;
         _toDisplay = toDisplay ?? (v => Math.Round(v, 5));
@@ -811,7 +830,9 @@ public sealed partial class LayerViewModel : ObservableObject
     public IReadOnlyList<MaskKind> MaskKinds => Enum.GetValues<MaskKind>();
 
     /// <summary>Higher draws on top; list order on ties.</summary>
-    [ObservableProperty] public partial int Priority { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PriorityText))] public partial int Priority { get; set; }
+    /// <summary>Nothing for the usual 0, else "priority 3": the layer row shows only what is not the usual.</summary>
+    public string PriorityText => Priority == 0 ? "" : $"priority {Priority}";
     [ObservableProperty] public partial BlendMode Blend { get; set; }
     [ObservableProperty] public partial double Opacity { get; set; }
     [ObservableProperty] public partial bool Enabled { get; set; }
@@ -993,7 +1014,16 @@ public sealed partial class LayerViewModel : ObservableObject
         if (IsDesign) return; // the values of a use are no formulas of the design
         foreach (var p in Params.Concat(Balls.SelectMany(b => b.Params))) p.FormulaCatalog = _ctx.FormulaCatalog;
     }
-    [ObservableProperty] public partial ExpressionMode Mode { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Channel1Label), nameof(Channel2Label), nameof(Channel3Label))]
+    public partial ExpressionMode Mode { get; set; }
+    /// <summary>"RGB" and "HSV": the modes as the combo shows them.</summary>
+    public static FuncValueConverter<ExpressionMode, string> ModeText { get; } = new(m => m.ToString().ToUpperInvariant());
+    /// <summary>"m" and "% of installation": the units a position is saved in, as the combos show them.</summary>
+    public static FuncValueConverter<CoordinateUnit, string> UnitText { get; } = new(u => u == CoordinateUnit.Percent ? "% of installation" : "m");
+    /// <summary>What each channel box is: the mode says it.</summary>
+    public string Channel1Label => Mode == ExpressionMode.Hsv ? "Hue" : "Red";
+    public string Channel2Label => Mode == ExpressionMode.Hsv ? "Saturation" : "Green";
+    public string Channel3Label => Mode == ExpressionMode.Hsv ? "Brightness" : "Blue";
     /// <summary>Optional: evaluated first for every LED; the channels read its value as <c>b</c>. Empty for none.</summary>
     [ObservableProperty] public partial string Base { get; set; } = "";
     public string? BaseError => (Layer.Content as ExpressionEffect)?.BaseError;
@@ -1098,10 +1128,11 @@ public sealed partial class LayerViewModel : ObservableObject
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())
                 ?.Params.GetValueOrDefault(effect is Effects.Balls ? "1." + label : name) is ConstantParam c ? c.Value : 0f;
             return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), Store,
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), label, Default,
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), ParamViewModel.Humanize(label), Default,
                 () => _ctx.Design?.Scope)
             {
                 Span = _ctx.ClipSeconds,
+                Help = ParamHelp.For(label), // by the key: "colorSpeed", not the words made of it
                 FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",
                 FormulaCatalog = _ctx.FormulaCatalog,
             };
@@ -1112,6 +1143,7 @@ public sealed partial class LayerViewModel : ObservableObject
     /// A value is stored with the use the first time it is set.</summary>
     private void BuildDesignParams(DesignedEffectInstance use)
     {
+        static string Shown(DesignParam p) => p.Label.Length > 0 ? p.Label : ParamViewModel.Humanize(p.Name);
         DesignColors.Clear();
         DesignPalettes.Clear();
         var palettes = _ctx.Palettes;
@@ -1124,7 +1156,7 @@ public sealed partial class LayerViewModel : ObservableObject
                 case DesignParamType.Number:
                     bool ranged = p.Min < p.Max; // only then the use's value is kept inside (as it is rendered)
                     Params.Add(new ParamViewModel(name, Inside(use.Params.GetValueOrDefault(name) ?? new ConstantParam(p.Default), p),
-                        v => _ctx.Edit(() => use.Params[name] = v, (use, name)), range: ranged ? (p.Min, p.Max) : null, unit: p.Unit ?? "", label: p.Shown,
+                        v => _ctx.Edit(() => use.Params[name] = v, (use, name)), range: ranged ? (p.Min, p.Max) : null, unit: p.Unit ?? "", label: p.Label.Length > 0 ? p.Label : null,
                         fallback: () => p.Default)
                     {
                         Span = _ctx.ClipSeconds, Help = help, Step = p.Step > 0 ? p.Step : 0.01,
@@ -1132,12 +1164,12 @@ public sealed partial class LayerViewModel : ObservableObject
                     });
                     break;
                 case DesignParamType.Color:
-                    DesignColors.Add(new ColorValueViewModel(p.Shown, help, use.Colors.TryGetValue(name, out var own) ? own : p.Color,
+                    DesignColors.Add(new ColorValueViewModel(Shown(p), help, use.Colors.TryGetValue(name, out var own) ? own : p.Color,
                         color => _ctx.Edit(() => use.Colors[name] = color, (use, name))));
                     break;
                 default:
                     string chosen = use.Palettes.GetValueOrDefault(name) ?? p.Palette ?? "";
-                    DesignPalettes.Add(new PaletteParamViewModel(p.Shown, help, [.. palettes.Append(new PaletteChoice(chosen, [])).DistinctBy(c => c.Name)], chosen,
+                    DesignPalettes.Add(new PaletteParamViewModel(Shown(p), help, [.. palettes.Append(new PaletteChoice(chosen, [])).DistinctBy(c => c.Name)], chosen,
                         palette => _ctx.Edit(() => use.Palettes[name] = palette, (use, name))));
                     break;
             }

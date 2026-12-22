@@ -604,6 +604,20 @@ public sealed class MusicTests : IDisposable
     }
 
     [Fact]
+    public void Warnings_stay_within_120_characters_with_long_names()
+    {
+        string first = new('A', 60), second = new('B', 60);
+        _settings.AudioLatencyMs[first] = 40;
+        _settings.LastCalibratedAudioDevice = first;
+        _player.SwitchTo(second);
+        var calibration = Calibration();
+        calibration.RefreshDevice();
+        Assert.NotNull(calibration.Hint);
+        Assert.True(calibration.Hint!.Length <= 120 && !calibration.Hint.Contains('\n'), calibration.Hint);
+        Assert.Contains("is not calibrated: using the 40 ms of", calibration.Hint);
+    }
+
+    [Fact]
     public void The_offset_is_saved_for_each_output_device()
     {
         var calibration = Calibration();

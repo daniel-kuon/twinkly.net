@@ -209,7 +209,7 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     private static string SlowToStop(PageViewModel? page) =>
-        $"'{page?.Title}' is taking long to stop what it was doing. If the lights are still on, wait a moment before using them here.";
+        $"'{LightShow.Core.NetText.OneLine(page?.Title, 40, "…")}' is slow to stop. Wait before using the lights here.";
 
     private static async Task Leave(PageViewModel? page)
     {

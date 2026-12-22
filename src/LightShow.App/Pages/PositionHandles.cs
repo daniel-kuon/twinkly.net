@@ -43,7 +43,7 @@ public static class PositionHandles
         for (int axis = 0; axis < (flat ? 2 : 3); axis++)
         {
             string label = axis switch { 0 => "x", 1 => "y", _ => "z" };
-            ok &= all.FirstOrDefault(p => p.Label == label)?.SetAt(localTime, axis switch { 0 => stored.X, 1 => stored.Y, _ => stored.Z }) ?? false;
+            ok &= all.FirstOrDefault(p => p.Label == ParamViewModel.Humanize(label))?.SetAt(localTime, axis switch { 0 => stored.X, 1 => stored.Y, _ => stored.Z }) ?? false;
         }
         return ok;
     }

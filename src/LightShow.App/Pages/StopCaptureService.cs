@@ -121,7 +121,7 @@ public sealed class StopCaptureService
                     }
                 }
                 if (last != null && (picture.Width != last.Width || picture.Height != last.Height))
-                    throw new InvalidOperationException("The camera was turned during the capture. Hold it the same way until the stop is done, then take it again.");
+                    throw new InvalidOperationException("The camera was turned during the capture. Hold it the same way until the view is done, then take it again.");
                 return last = picture;
             }
 
