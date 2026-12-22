@@ -805,7 +805,7 @@ public sealed class EffectEditorTests : IDisposable
     {
         _settings.DisplayUnit = CoordinateUnit.Percent; // sliders up to 100
         var shell = App.CreateShell(_ws, _settings);
-        var vm = shell.Pages.OfType<EffectTestViewModel>().Single();
+        var vm = shell.ShowPage!.Effects;
         vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "sphere");
         vm.AddLayerCommand.Execute(null);
         vm.SelectedLayer!.NewMaskKind = MaskKind.Box;
@@ -814,13 +814,14 @@ public sealed class EffectEditorTests : IDisposable
         var window = new Avalonia.Controls.Window { Width = 1300, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
 
-        shell.NavigateCommand.Execute("Effects");
+        shell.NavigateCommand.Execute("Show");
+        shell.ShowPage.EditedScene = vm.SelectedScene;
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         _settings.DisplayUnit = CoordinateUnit.Meters;
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<EffectTestView>());
-        Assert.True(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<Avalonia.Controls.Slider>().Count() >= 9);
+        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<ShowView>());
+        Assert.True(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<Avalonia.Controls.Slider>().Count(s => s.IsEffectivelyVisible) >= 9);
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(vm.SelectedLayer!.Layer.Content.Params));
         Assert.Equal(new BoxMask(Vector3.Zero, Vector3.One), vm.SelectedLayer.Layer.Mask);
         Assert.Equal(CoordinateUnit.Percent, ((SphereEffect)vm.SelectedLayer.Layer.Content).Unit);
@@ -830,7 +831,7 @@ public sealed class EffectEditorTests : IDisposable
     public void The_editor_shows_balls_keys_with_easing_and_a_formula()
     {
         var shell = App.CreateShell(_ws, _settings);
-        var vm = shell.Pages.OfType<EffectTestViewModel>().Single();
+        var vm = shell.ShowPage!.Effects;
         vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "balls");
         vm.AddLayerCommand.Execute(null);
         var layer = vm.SelectedLayer!;
@@ -844,12 +845,13 @@ public sealed class EffectEditorTests : IDisposable
         string before = System.Text.Json.JsonSerializer.Serialize(layer.Layer.Content, EffectJson.Options);
         var window = new Avalonia.Controls.Window { Width = 1300, Height = 2000, Content = new Views.MainView { DataContext = shell } };
         window.Show();
-        shell.NavigateCommand.Execute("Effects");
+        shell.NavigateCommand.Execute("Show");
+        shell.ShowPage.EditedScene = vm.SelectedScene;
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<EffectTestView>());
+        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<ShowView>());
         var all = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).ToList();
-        Assert.Equal(14, all.OfType<ParamEditorView>().Count());
+        Assert.Equal(14, all.OfType<ParamEditorView>().Count(e => e.IsEffectivelyVisible));
         var texts = all.OfType<Avalonia.Controls.TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
         Assert.Contains("Ball 2", texts);
         Assert.Contains("Ease out", texts); // the first key's choice

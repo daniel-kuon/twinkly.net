@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using LightShow.App.Controls;
+using LightShow.App.Pages;
 using LightShow.App.Platform;
 using LightShow.App.ViewModels;
 using LightShow.Core;
@@ -40,8 +41,7 @@ public sealed class MusicTests : IDisposable
             PositionSeconds = 0;
         }
 
-        public string? PlayFails;
-        public void Play() => IsPlaying = PlayFails == null ? true : throw new InvalidOperationException(PlayFails);
+        public void Play() => IsPlaying = true;
         public void Pause() => IsPlaying = false;
         public void Seek(double seconds) => PositionSeconds = seconds;
 
@@ -98,6 +98,10 @@ public sealed class MusicTests : IDisposable
     private CalibrationViewModel Calibration() => new(_workspace, _settings, _player, _engine, a => a());
     private MusicViewModel Music(CalibrationViewModel? calibration = null, IAudioDecoder? decoder = null) =>
         new(_workspace, _settings, _player, _engine, calibration ?? Calibration(), null, a => a(), decoder);
+
+    /// <summary>The timeline editor over the same fakes: it is what plays a song with the lights.</summary>
+    private TimelineViewModel Timeline(MusicViewModel music, ShowDocument? document = null) =>
+        new(_workspace, _settings, _engine, music, _player, null, _time, a => a(), document);
 
     /// <summary>Writes a second of silence as WAV, whatever the source holds.</summary>
     private sealed class FakeDecoder : IAudioDecoder
@@ -160,7 +164,7 @@ public sealed class MusicTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void The_volume_slider_shows_on_the_music_screen_and_moves_the_volume()
+    public void The_volume_slider_shows_on_the_music_panel_and_moves_the_volume()
     {
         var music = Music();
         var window = new Window { Width = 800, Height = 700, Content = new MusicView { DataContext = music } };
@@ -638,10 +642,10 @@ public sealed class MusicTests : IDisposable
         _settings.AudioLatencyMs["Bluetooth box"] = 210;
         _settings.LastCalibratedAudioDevice = "Bluetooth box";
         var calibration = Calibration();
-        var music = Music(calibration);
-        await music.LoadAsync(_song);
-        await music.PlayWithLightsCommand.ExecuteAsync(null);
-        Assert.True(music.WithLights, music.Status);
+        var timeline = Timeline(Music(calibration));
+        await timeline.LoadMusicAsync(_song);
+        await timeline.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(timeline.IsOutputOn && timeline.IsPlaying, timeline.Status);
         Assert.True(_engine.IsRunning);
         Assert.Equal(0.04, _engine.LatencySeconds);
         Assert.Null(calibration.Hint);
@@ -663,10 +667,10 @@ public sealed class MusicTests : IDisposable
         Assert.Equal(0.04, _engine.LatencySeconds);
         Assert.Null(calibration.Hint);
 
-        await music.LeaveAsync(); // leaving pauses the music and switches the lights off
+        await timeline.LeaveAsync(); // leaving pauses the music and switches the lights off
         Assert.False(_engine.IsRunning);
         Assert.False(_player.IsPlaying);
-        Assert.False(music.WithLights);
+        Assert.False(timeline.IsOutputOn);
     }
 
     [Fact]
@@ -677,36 +681,19 @@ public sealed class MusicTests : IDisposable
             Name = name, Length = 60, Tracks = [new Track { Clips = [new Clip { Duration = 60, Content = new Solid { Color = color } }] }],
         };
         _workspace.SaveShow("Xmas", new Show { Timelines = [Of("Intro", new Rgb(1, 0, 0)), Of("Finale", new Rgb(0, 0, 1))] });
-        var music = Music();
-        Assert.False(music.HasTimelineChoice); // the built-in show has nothing to choose
-        music.SelectedShow = "Xmas";
-        Assert.Equal(["Intro", "Finale"], music.Timelines);
-        Assert.Equal("Intro", music.SelectedTimeline); // the first one unless another is picked
-        Assert.True(music.HasTimelineChoice);
+        var document = new ShowDocument(_workspace);
+        document.Open("Xmas");
+        var timeline = Timeline(Music(), document);
+        Assert.Equal(["Intro", "Finale"], timeline.Timelines.Select(t => t.Name));
+        Assert.Equal("Intro", timeline.SelectedTimeline!.Name); // the first one unless another is picked
 
-        music.SelectedTimeline = "Finale";
-        music.Refresh(); // coming back to the screen keeps the choice
-        Assert.Equal("Finale", music.SelectedTimeline);
-        await music.LoadAsync(_song);
-        await music.PlayWithLightsCommand.ExecuteAsync(null);
-        Assert.True(music.WithLights, music.Status);
+        timeline.SelectedTimeline = timeline.Timelines.Single(t => t.Name == "Finale");
+        await timeline.LoadMusicAsync(_song);
+        await timeline.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(timeline.IsOutputOn && timeline.IsPlaying, timeline.Status);
         await NextFrame();
         lock (_frames) Assert.Equal(new Rgb(0, 0, 1), _frames[^1][0]);
-        await music.LeaveAsync();
-    }
-
-    [Fact]
-    public async Task Lights_do_not_stay_on_when_the_music_cannot_start()
-    {
-        var music = Music();
-        await music.LoadAsync(_song);
-        _player.PlayFails = "No audio output.";
-        await music.PlayWithLightsCommand.ExecuteAsync(null);
-
-        Assert.False(music.WithLights);
-        Assert.False(music.IsPlaying);
-        Assert.False(_engine.IsRunning);
-        Assert.Equal("No audio output.", music.Status);
+        await timeline.LeaveAsync();
     }
 
     [Fact]
@@ -772,34 +759,15 @@ public sealed class MusicTests : IDisposable
         await music.LoadAsync(_song);
         int loads = _player.Loads;
 
-        await music.ToggleCalibrationCommand.ExecuteAsync(null);
+        await music.ToggleCalibrationCommand.ExecuteAsync("tree");
         Assert.True(music.Calibration.IsRunning, music.Calibration.Status);
         Assert.True(_player.Loop);
-        await music.ToggleCalibrationCommand.ExecuteAsync(null);
+        await music.ToggleCalibrationCommand.ExecuteAsync("tree");
 
         Assert.False(music.Calibration.IsRunning);
         Assert.False(_engine.IsRunning);
         Assert.Equal(loads + 2, _player.Loads); // the beeps, then the song again
         Assert.False(_player.Loop);
-    }
-
-    [AvaloniaFact]
-    public async Task The_view_shows_the_waveform_and_a_click_on_it_seeks()
-    {
-        var music = Music();
-        await music.LoadAsync(_song);
-        var window = new Window { Width = 800, Height = 700, Content = new MusicView { DataContext = music } };
-        window.Show();
-
-        var wave = window.GetVisualDescendants().OfType<WaveformView>().Single();
-        Assert.Same(music.Analysis!.WaveformPeaks, wave.Peaks);
-        Assert.Same(music.Analysis.Beats, wave.Beats);
-        Assert.Equal(10, wave.Duration, 1);
-
-        wave.SeekCommand!.Execute(4.0);
-        Assert.Equal(4, _player.PositionSeconds);
-        Assert.Equal(4, wave.Position);
-        window.Close();
     }
 
     [Fact]

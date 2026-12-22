@@ -26,7 +26,7 @@ public sealed partial class SceneViewModel(Scene scene, Action<Action>? edit = n
 /// previewed on an installation's real lights (through the app's <see cref="OutputEngine"/>) and/or in the 3D view.
 /// Nothing lights up before Play or Preview is pressed and Stop switches the lights off; no error leaves this class,
 /// they end up in <see cref="Status"/>.</summary>
-public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPage
+public sealed partial class EffectTestViewModel : PageViewModel
 {
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
@@ -47,7 +47,7 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
     private string? _loadedId; // the installation the editor shows
 
     /// <param name="time">Clock and <paramref name="post"/> (see <see cref="OutputEngine"/>) for playing in the 3D view only.</param>
-    /// <param name="document">The open show, shared with the Timeline screen; null gives this screen one of its own.</param>
+    /// <param name="document">The open show, shared with the timeline editor; null gives this one a show of its own.</param>
     public EffectTestViewModel(Workspace workspace, AppSettings settings, OutputEngine output, TimeProvider? time = null,
         Action<Action>? post = null, ShowDocument? document = null) : base("Effects")
     {
@@ -271,7 +271,14 @@ public sealed partial class EffectTestViewModel : PageViewModel, IInstallationPa
     public override void Entered()
     {
         Refresh();
-        // The Timeline screen edits the same show: read again what it may have changed.
+        SyncShow();
+    }
+
+    /// <summary>Reads again what the timeline part of the Show screen may have changed in the open show (it edits the
+    /// same one), and the names of the saved shows.</summary>
+    public void SyncShow()
+    {
+        RefreshShowNames();
         if (!ReferenceEquals(_show, _document.Show) || !_show.Scenes.SequenceEqual(Scenes.Select(s => s.Scene)) || !_show.Groups.SequenceEqual(Groups))
             SetShow(SelectedScene is { } scene ? Scenes.IndexOf(scene) : 0); // undo there brings new objects: the selection stays where it was
         else

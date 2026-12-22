@@ -67,7 +67,7 @@ public sealed class TopBarTests : IDisposable
         shell.NavigateCommand.Execute("Bake");
         Assert.Equal("b", shell.InstallationPage!.Selected!.Id);
         _ws.DeleteInstallation("b"); // as the Installations screen does: falls back to the first
-        shell.NavigateCommand.Execute("Effects");
+        shell.NavigateCommand.Execute("Show");
         Assert.Equal("a", shell.InstallationPage!.Selected!.Id);
         Assert.Equal("a", _settings.LastInstallationId); // and the next screens follow
         shell.NavigateCommand.Execute("Devices");
@@ -78,7 +78,7 @@ public sealed class TopBarTests : IDisposable
     public void Each_screen_shows_one_installation_picker_the_top_bars()
     {
         var (window, shell) = Show();
-        foreach (string title in (string[])["Scan", "Correct", "Effects", "Timeline", "Music", "Bake"])
+        foreach (string title in (string[])["Scan", "Correct", "Show", "Bake"])
         {
             shell.NavigateCommand.Execute(title);
             Dispatcher.UIThread.RunJobs();
@@ -97,7 +97,7 @@ public sealed class TopBarTests : IDisposable
     {
         var (window, shell) = Show();
         var scan = shell.Pages.OfType<ScanViewModel>().Single();
-        var effects = shell.Pages.OfType<EffectTestViewModel>().Single();
+        var effects = shell.ShowPage!.Effects;
         ComboBox Picker() => window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
         void Go(string title)
         {
@@ -112,14 +112,16 @@ public sealed class TopBarTests : IDisposable
         Assert.Equal("a", scan.Selected!.Id);
 
         _settings.LastInstallationId = "b"; // as the Installations screen's Scan button does
-        Go("Effects"); // from a screen that has "a" to one that takes "b"
+        Go("Show"); // from a screen that has "a" to one that takes "b"
         Assert.Equal("b", effects.Selected!.Id);
+        Assert.Equal("b", shell.ShowPage.Timeline.Selected!.Id); // both parts of the Show screen
         Assert.Equal(effects.Selected, Picker().SelectedItem);
         Assert.Equal("a", scan.Selected!.Id); // untouched until it is entered
 
         // Picked in the bar: the screen and the shared selection follow.
         Picker().SelectedItem = effects.Installations.Single(i => i.Id == "a");
         Assert.Equal("a", effects.Selected!.Id);
+        Assert.Equal("a", shell.ShowPage.Timeline.Selected!.Id);
         Assert.Equal("a", _settings.LastInstallationId);
         Go("Bake");
         Assert.Equal("a", shell.InstallationPage!.Selected!.Id);
@@ -131,7 +133,7 @@ public sealed class TopBarTests : IDisposable
     {
         var (window, shell) = Show();
         var showFile = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShowFile");
-        foreach (var (title, shown) in (ValueTuple<string, bool>[])[("Effects", true), ("Timeline", true), ("Bake", true), ("Devices", false), ("Scan", false), ("Settings", false)])
+        foreach (var (title, shown) in (ValueTuple<string, bool>[])[("Show", true), ("Bake", true), ("Devices", false), ("Scan", false), ("Settings", false)])
         {
             shell.NavigateCommand.Execute(title);
             Dispatcher.UIThread.RunJobs();
@@ -144,8 +146,8 @@ public sealed class TopBarTests : IDisposable
     public async Task The_show_file_in_the_top_bar_saves_and_opens_the_show_of_every_show_screen()
     {
         var (window, shell) = Show();
-        var timeline = shell.Pages.OfType<TimelineViewModel>().Single();
-        shell.NavigateCommand.Execute("Timeline");
+        var timeline = shell.ShowPage!.Timeline;
+        shell.NavigateCommand.Execute("Show");
         Dispatcher.UIThread.RunJobs();
         var bar = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShowFile");
         Button Named(string text) => bar.Children.OfType<Button>().Single(b => b.Content as string == text);
@@ -172,7 +174,7 @@ public sealed class TopBarTests : IDisposable
     public async Task What_save_and_open_did_or_why_they_failed_shows_in_the_top_bar_on_every_show_screen()
     {
         var (window, shell) = Show();
-        shell.NavigateCommand.Execute("Timeline");
+        shell.NavigateCommand.Execute("Show");
         Dispatcher.UIThread.RunJobs();
         var bar = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "ShowFile");
         Button Named(string text) => bar.Children.OfType<Button>().Single(b => b.Content as string == text);

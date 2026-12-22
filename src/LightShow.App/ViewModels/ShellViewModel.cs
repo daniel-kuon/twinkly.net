@@ -45,7 +45,7 @@ public sealed partial class ShellViewModel : ObservableObject
             document.OfferRestore();
         }
         Pages = [.. pages];
-        ShowFile = Pages.OfType<EffectTestViewModel>().FirstOrDefault();
+        ShowPage = Pages.OfType<ShowViewModel>().FirstOrDefault();
         foreach (var bake in Pages.OfType<BakeViewModel>())
             bake.PropertyChanged += (_, e) =>
             {
@@ -60,7 +60,7 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>Something the user should know whatever screen is showing, e.g. settings that could not be read.</summary>
     public string? Notice => _startup.Notice;
 
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShowFile))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasShowFile), nameof(IsShowPage))]
     public partial PageViewModel CurrentPage { get; set; }
 
     /// <summary>The current screen if it works on an installation: the top bar shows its selection. What is picked
@@ -70,11 +70,14 @@ public sealed partial class ShellViewModel : ObservableObject
     /// picker can be moved in steps, see <see cref="OnCurrentPageChanged"/>.</summary>
     [ObservableProperty] public partial ObservableCollection<InstallationChoice>? Installations { get; private set; }
 
+    /// <summary>The Show screen, for what the top bar has of it: the show's file and undo.</summary>
+    public ShowViewModel? ShowPage { get; }
     /// <summary>Name, Save, Open and New of the open show, for the top bar.</summary>
-    // ponytail: the Effects screen's show commands; the merged Show screen (Task 3) takes this over.
-    public EffectTestViewModel? ShowFile { get; }
+    public EffectTestViewModel? ShowFile => ShowPage?.Effects;
     /// <summary>The current screen works on the open show: the top bar shows <see cref="ShowFile"/>.</summary>
-    public bool HasShowFile => ShowFile != null && CurrentPage is EffectTestViewModel or TimelineViewModel or BakeViewModel;
+    public bool HasShowFile => ShowFile != null && CurrentPage is ShowViewModel or BakeViewModel;
+    /// <summary>The Show screen is showing: the top bar has Undo and Redo.</summary>
+    public bool IsShowPage => CurrentPage is ShowViewModel;
 
     /// <summary>False while a bake runs: New and Open would take the show away from under it.</summary>
     public bool CanChangeShow => !Pages.OfType<BakeViewModel>().Any(b => b.IsBusy);

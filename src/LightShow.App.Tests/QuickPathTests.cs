@@ -48,16 +48,17 @@ public sealed class QuickPathTests : IDisposable
         var ws = Workspace.Open(_root);
         ws.SaveInstallation("a", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", Leds, ColorFormat.Rgb)]));
         var shell = App.CreateShell(ws, new AppSettings());
-        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new Views.MainView { DataContext = shell } };
+        var window = new Avalonia.Controls.Window { Width = 1400, Height = 700, Content = new Views.MainView { DataContext = shell } }; // wide: the Show screen has its side panels open
         window.Show();
 
         shell.NavigateCommand.Execute("Scan");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<ScanView>());
 
-        shell.NavigateCommand.Execute("Effects");
+        shell.NavigateCommand.Execute("Show");
+        shell.ShowPage!.EditedScene = shell.ShowPage.Effects.Scenes[0];
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<EffectTestView>());
+        var view = Assert.Single(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<ShowView>());
         Assert.NotEmpty(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<Avalonia.Controls.Slider>());
     }
 

@@ -1,0 +1,362 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:views="using:LightShow.App.Views"
+             xmlns:fx="using:LightShow.Effects"
+             x:Class="LightShow.App.Pages.ShowView"
+             x:DataType="p:ShowViewModel">
+  <UserControl.KeyBindings>
+    <!-- A text box that has the focus keeps Ctrl+Z for its own text. Space, the arrows and Esc are in the code-behind. -->
+    <KeyBinding Gesture="Ctrl+Z" Command="{Binding UndoCommand}" />
+    <KeyBinding Gesture="Ctrl+Y" Command="{Binding RedoCommand}" />
+  </UserControl.KeyBindings>
+  <UserControl.Styles>
+    <Style Selector="Border#LeftPanel, Border#RightPanel">
+      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+    </Style>
+    <!-- The buttons that open the side panels: only where the panels are folded away. -->
+    <Style Selector="ToggleButton.panel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <!-- Narrow: the side panels fold away and open over the middle. -->
+    <ContainerQuery Name="ShowArea" Query="max-width:900">
+      <Style Selector="Border#LeftPanel, Border#RightPanel">
+        <Setter Property="IsVisible" Value="False" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="ZIndex" Value="1" />
+      </Style>
+      <Style Selector="Border#LeftPanel.open, Border#RightPanel.open">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="ToggleButton.panel">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+  </UserControl.Styles>
+
+  <DockPanel Container.Name="ShowArea" Container.Sizing="Width" IsEnabled="{Binding !IsSwitching}">
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               Classes="error" Margin="0,0,0,8" />
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" FontWeight="SemiBold" />
+    <Grid ColumnDefinitions="Auto,*,Auto">
+
+      <!-- Left: what to put into the show. Effects, scenes, groups. -->
+      <Border Name="LeftPanel" Grid.Column="0" Width="280" HorizontalAlignment="Left" Padding="0,0,12,0" Classes.open="{Binding LeftOpen}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <c:Help DockPanel.Dock="Right"
+                    Text="**Click**: play it on the lights while the list has the focus. **Double-click**: add it (a layer of the scene, or a clip at the playhead). **Drag** onto a track: a clip there." />
+            <TextBlock Classes="h" Text="Effects" Margin="0" />
+          </DockPanel>
+
+          <StackPanel Name="GroupsArea" DockPanel.Dock="Bottom" Spacing="6">
+            <DockPanel>
+              <c:Help DockPanel.Dock="Right" Text="A group is a piece of timeline to reuse. Its **copies** all follow it." />
+              <TextBlock Classes="h" Text="Groups" Margin="0,8,0,0" />
+            </DockPanel>
+            <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="p:GroupViewModel">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBox Text="{Binding Timeline.SelectedGroup.Name}" PlaceholderText="Group name"
+                     IsVisible="{Binding Timeline.SelectedGroup, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            <WrapPanel>
+              <Button Content="Group the selected clips" Command="{Binding Timeline.GroupSelectionCommand}" Margin="0,0,6,6" />
+              <Button Content="Place copy" Command="{Binding Timeline.PlaceCopyCommand}" Margin="0,0,6,6" />
+              <Button Content="Edit group" Command="{Binding Timeline.EditGroupCommand}" Margin="0,0,6,6" />
+            </WrapPanel>
+          </StackPanel>
+
+          <StackPanel DockPanel.Dock="Bottom" Spacing="6">
+            <DockPanel>
+              <c:Help DockPanel.Dock="Right"
+                      Text="A scene is a stack of layers. **Select** one to edit it here. **Place at playhead** copies its layers onto new tracks." />
+              <TextBlock Classes="h" Text="Scenes" Margin="0,8,0,0" />
+            </DockPanel>
+            <ListBox ItemsSource="{Binding Effects.Scenes}" SelectedItem="{Binding EditedScene}" MaxHeight="90">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="p:SceneViewModel">
+                  <TextBlock Text="{Binding Name}" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- Name, Remove and Place work on the scene that is edited: not offered while none is. -->
+            <TextBox Text="{Binding Effects.SelectedScene.Name}" PlaceholderText="Scene name" IsVisible="{Binding IsSceneMode}" />
+            <WrapPanel>
+              <Button Content="Add scene" Command="{Binding AddSceneCommand}" Margin="0,0,6,6" />
+              <Button Content="Remove" Command="{Binding Effects.RemoveSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
+              <Button Content="Place at playhead" Command="{Binding PlaceSceneCommand}" IsEnabled="{Binding IsSceneMode}" Margin="0,0,6,6" />
+            </WrapPanel>
+          </StackPanel>
+
+          <Button DockPanel.Dock="Bottom" Content="Add as layer" Command="{Binding Effects.AddLayerCommand}" IsVisible="{Binding IsSceneMode}"
+                  Classes="accent" Margin="0,6,0,0" />
+          <!-- A view of its own for each part's list: the one that goes ends its click preview. -->
+          <ContentControl Content="{Binding Library}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="p:EffectLibraryViewModel">
+                <p:EffectLibraryView AllowDrag="True" />
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+        </DockPanel>
+      </Border>
+
+      <!-- Middle: the lights, then the timeline with its music and the transport right above the lanes. -->
+      <Grid Grid.Column="1" RowDefinitions="*,Auto,Auto,Auto,Auto,Auto">
+        <c:PointCloudView Grid.Row="0" MinHeight="120" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}"
+                          Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" HandleDragCommand="{Binding MoveHandleCommand}" />
+
+        <StackPanel Grid.Row="1">
+          <Border IsVisible="{Binding Timeline.IsEditingGroup}" Background="#553377" Padding="8" Margin="0,6,0,0" CornerRadius="4">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Back to the timeline" Command="{Binding Timeline.CloseGroupCommand}" />
+              <TextBlock Text="{Binding Timeline.EditingTitle}" VerticalAlignment="Center" FontWeight="SemiBold" />
+            </DockPanel>
+          </Border>
+          <Border IsVisible="{Binding IsSceneMode}" Background="#335577" Padding="8" Margin="0,6,0,0" CornerRadius="4">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Back to the timeline" Command="{Binding EnterTimelineCommand}" />
+              <TextBlock VerticalAlignment="Center" FontWeight="SemiBold">
+                <Run Text="Editing scene '" /><Run Text="{Binding Effects.SelectedScene.Name}" /><Run Text="'" />
+              </TextBlock>
+            </DockPanel>
+          </Border>
+        </StackPanel>
+
+        <WrapPanel Name="TimelineBar" Grid.Row="2" Margin="0,6,0,0">
+          <ComboBox ItemsSource="{Binding Timeline.Timelines}" SelectedItem="{Binding Timeline.SelectedTimeline}" MinWidth="140" Margin="0,0,6,6"
+                    ToolTip.Tip="The timeline that is edited and played">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="fx:Timeline">
+                <TextBlock Text="{Binding Name}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Content="Add" Command="{Binding Timeline.AddTimelineCommand}" Margin="0,0,12,6" ToolTip.Tip="Add a timeline" />
+          <TextBlock Text="Length" VerticalAlignment="Center" Margin="0,0,6,6" />
+          <TextBox Text="{Binding Timeline.Length, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="72" Margin="0,0,0,6" />
+          <TextBlock Classes="unit" Text="s" Margin="4,0,12,6" />
+          <Button Content="Add clip" Command="{Binding Timeline.AddClipCommand}" Margin="0,0,6,6" />
+          <Button Content="Remove clips" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,12,6" />
+          <Button Content="Add track" Command="{Binding Timeline.AddTrackCommand}" Margin="0,0,6,6" />
+          <Button Content="Remove track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,6,6" />
+        </WrapPanel>
+
+        <DockPanel Name="MusicStrip" Grid.Row="3" Margin="0,0,0,6">
+          <TextBlock DockPanel.Dock="Left" Text="{Binding Timeline.MusicName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                     Width="150" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <Button DockPanel.Dock="Right" Content="Music…" Margin="8,0,0,0" ToolTip.Tip="The timeline's music, its volume and the delay of the speakers">
+            <Button.Flyout>
+              <Flyout Placement="TopEdgeAlignedRight" Opened="OnMusicOpened">
+                <StackPanel Spacing="8" Width="340">
+                  <WrapPanel>
+                    <Button Content="Choose music…" Command="{Binding Timeline.OpenMusicCommand}" Margin="0,0,6,6" />
+                    <Button Content="No music" Command="{Binding Timeline.RemoveMusicCommand}" Margin="0,0,6,6" />
+                    <Button Content="Add beat and spectrum tracks" Command="{Binding Timeline.AddMusicTracksCommand}" Margin="0,0,6,6"
+                            ToolTip.Tip="Two tracks over the whole length: the spectrum by height and a pulse on every beat" />
+                  </WrapPanel>
+                  <StackPanel Spacing="8" IsVisible="{Binding Music, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <views:MusicView DataContext="{Binding Music}" />
+                    <Button Content="{Binding Music.Calibration.StartText}" Command="{Binding ToggleCalibrationCommand}" />
+                  </StackPanel>
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <c:WaveformView Height="32" Peaks="{Binding Timeline.Music.WaveformPeaks}" Beats="{Binding Timeline.Music.Beats}"
+                          Duration="{Binding Timeline.Music.Duration}" Position="{Binding Timeline.Position}" SeekCommand="{Binding Timeline.SeekCommand}" />
+        </DockPanel>
+
+        <WrapPanel Name="Transport" Grid.Row="4">
+          <Button Content="|◀" Command="{Binding GoToStartCommand}" Margin="0,0,4,6" ToolTip.Tip="To the start" />
+          <Button Content="◀|" Command="{Binding StepBackCommand}" Margin="0,0,4,6" ToolTip.Tip="One frame back (Left)" />
+          <Button Content="{Binding PlayGlyph}" Command="{Binding PlayPauseCommand}" Classes="accent" MinWidth="48" Margin="0,0,4,6"
+                  ToolTip.Tip="Play or pause (Space)" />
+          <Button Content="|▶" Command="{Binding StepForwardCommand}" Margin="0,0,4,6" ToolTip.Tip="One frame forward (Right)" />
+          <Button Content="■" Command="{Binding StopCommand}" Margin="0,0,12,6" ToolTip.Tip="Stop: lights off" />
+          <TextBlock Classes="mono" Text="{Binding Timeline.TimeText}" VerticalAlignment="Center" Margin="0,0,8,6" />
+          <TextBlock Classes="hint" Text="{Binding Timeline.FrameText}" VerticalAlignment="Center" Margin="0,0,12,6" />
+          <CheckBox Content="Snap to beats" IsChecked="{Binding Timeline.SnapToBeats}" Margin="0,0,12,6" />
+          <CheckBox Content="Loop selection" IsChecked="{Binding Timeline.LoopSelection}" Margin="0,0,6,6"
+                    ToolTip.Tip="Draw a stretch in the lanes with the right mouse button: Play then repeats only that stretch." />
+          <TextBlock Classes="hint" Text="{Binding Timeline.LoopText}" IsVisible="{Binding Timeline.HasLoopRange}" VerticalAlignment="Center" Margin="0,0,12,6" />
+          <CheckBox Content="Real lights" IsChecked="{Binding OnLights}" Margin="0,0,12,6" />
+          <CheckBox Content="3D" IsChecked="{Binding In3D}" Margin="0,0,12,6" ToolTip.Tip="Show what plays in the view above" />
+          <TextBox Text="{Binding Fps, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="56" Margin="0,0,0,6"
+                   ToolTip.Tip="Frames per second, from the next start. A frame step is one of these." />
+          <TextBlock Classes="unit" Text="fps" Margin="4,0,8,6" />
+          <c:Help Margin="0,0,8,6"
+                  Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo." />
+          <ToggleButton Classes="panel" Content="Effects" IsChecked="{Binding LeftOpen}" Margin="0,0,6,6" />
+          <ToggleButton Classes="panel" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
+        </WrapPanel>
+
+        <ScrollViewer Name="LanesHost" Grid.Row="5" MaxHeight="300" MinHeight="120" HorizontalScrollBarVisibility="Disabled">
+          <c:TimelineLanes Timeline="{Binding Timeline}" />
+        </ScrollViewer>
+      </Grid>
+
+      <!-- Right: the properties of what is selected. The layers of the scene, or the track and clip of the timeline. -->
+      <Border Name="RightPanel" Grid.Column="2" Width="360" HorizontalAlignment="Right" Padding="12,0,0,0" Classes.open="{Binding RightOpen}">
+        <ScrollViewer>
+          <StackPanel Margin="0,0,12,0">
+            <StackPanel IsVisible="{Binding IsSceneMode}">
+              <StackPanel Spacing="6" DataContext="{Binding Effects}" x:DataType="p:EffectTestViewModel">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Classes="h" Text="Layers (bottom first)" Margin="0" />
+                  <c:Help Text="The scene's layers, drawn from the **bottom** up. **Preview** shows the selected layer alone; **▶** plays the whole scene." />
+                </StackPanel>
+                <ListBox ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}" MaxHeight="160">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="p:LayerViewModel">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <CheckBox IsChecked="{Binding Enabled}" MinWidth="0" />
+                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Blend}" VerticalAlignment="Center" Opacity="0.6" />
+                        <TextBlock Text="{Binding Priority, StringFormat='prio {0}'}" VerticalAlignment="Center" Opacity="0.6" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Content="Up" Command="{Binding MoveLayerCommand}" CommandParameter="1" />
+                  <Button Content="Down" Command="{Binding MoveLayerCommand}" CommandParameter="-1" />
+                  <Button Content="Remove" Command="{Binding RemoveLayerCommand}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Content="Preview" Command="{Binding PreviewCommand}" ToolTip.Tip="Show the selected layer (or group) alone" />
+                  <Button Content="Stop preview" Command="{Binding StopPreviewCommand}" />
+                  <CheckBox Content="Loop" IsChecked="{Binding Loop}" Margin="6,0,0,0" />
+                  <TextBox Text="{Binding PreviewSeconds, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Width="56" />
+                  <TextBlock Classes="unit" Text="s" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !!Groups.Count}">
+                  <CheckBox Content="Preview a group" IsChecked="{Binding PreviewGroup}" />
+                  <ComboBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" MinWidth="120">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="fx:GroupDefinition">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <ContentControl Content="{Binding SelectedLayer}">
+                  <ContentControl.ContentTemplate>
+                    <DataTemplate x:DataType="p:LayerViewModel">
+                      <p:LayerEditorView />
+                    </DataTemplate>
+                  </ContentControl.ContentTemplate>
+                </ContentControl>
+              </StackPanel>
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsTimelineMode}">
+              <StackPanel Spacing="6" DataContext="{Binding Timeline}" x:DataType="p:TimelineViewModel">
+                <StackPanel Spacing="6" IsVisible="{Binding SelectedTrack, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Classes="h" Text="Track" Margin="0" />
+                    <c:Help Text="Blend, priority, opacity, white light and masks below belong to the **track** and apply to all its clips." />
+                  </StackPanel>
+                  <TextBox Text="{Binding SelectedTrack.Name}" PlaceholderText="Track name" />
+                </StackPanel>
+
+                <StackPanel Spacing="6" IsVisible="{Binding SelectedClip, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Classes="h" Text="Clip" />
+                    <c:Help Margin="4,8,4,0" Text="Keyframe times of a parameter count from the **clip's start**." />
+                  </StackPanel>
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto,*,Auto" RowDefinitions="Auto,Auto">
+                    <TextBlock Text="Start" VerticalAlignment="Center" Margin="0,0,6,6" />
+                    <TextBox Grid.Column="1" Text="{Binding SelectedClip.Start, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Margin="0,0,0,6" />
+                    <TextBlock Grid.Column="2" Classes="unit" Text="s" Margin="4,0,12,6" />
+                    <TextBlock Grid.Column="3" Text="Length" VerticalAlignment="Center" Margin="0,0,6,6" />
+                    <TextBox Grid.Column="4" Text="{Binding SelectedClip.Duration, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" Margin="0,0,0,6" />
+                    <TextBlock Grid.Column="5" Classes="unit" Text="s" Margin="4,0,0,6" />
+                    <TextBlock Grid.Row="1" Text="Fade in" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding SelectedClip.FadeIn, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Classes="unit" Text="s" Margin="4,0,12,0" />
+                    <TextBlock Grid.Row="1" Grid.Column="3" Text="Fade out" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Grid.Row="1" Grid.Column="4" Text="{Binding SelectedClip.FadeOut, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+                    <TextBlock Grid.Row="1" Grid.Column="5" Classes="unit" Text="s" />
+                  </Grid>
+                </StackPanel>
+
+                <!-- A copy of a group -->
+                <StackPanel Spacing="6" IsVisible="{Binding IsCopySelected}">
+                  <TextBlock Classes="h" Text="{Binding CopyGroupName, StringFormat='Copy of {0}'}" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Longer or shorter than the group" VerticalAlignment="Center" />
+                    <ComboBox ItemsSource="{Binding TimeModes}" SelectedItem="{Binding CopyTimeMode}" Width="110" />
+                    <c:Help Text="**Loop** starts over, **Crop** goes dark, **Stretch** plays slower or faster to fit." />
+                  </StackPanel>
+                  <Button Content="Make independent" Command="{Binding MakeIndependentCommand}" />
+                  <TextBlock Text="Own values (ticked: this copy only)" IsVisible="{Binding !!Overrides.Count}" />
+                  <ItemsControl ItemsSource="{Binding Overrides}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="p:OverrideViewModel">
+                        <StackPanel>
+                          <CheckBox IsChecked="{Binding IsOverridden}" Content="{Binding Name}" />
+                          <ContentControl Content="{Binding Param}">
+                            <ContentControl.ContentTemplate>
+                              <DataTemplate x:DataType="p:ParamViewModel">
+                                <p:ParamEditorView />
+                              </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                          </ContentControl>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <StackPanel Spacing="4" IsVisible="{Binding UnknownOverrides, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <TextBlock Text="{Binding UnknownOverrides}" Classes="error" />
+                    <Button Content="Remove these values" Command="{Binding RemoveUnknownOverridesCommand}" />
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- What the edited group lets its copies set -->
+                <StackPanel Spacing="6" IsVisible="{Binding IsEditingGroup}">
+                  <TextBlock Classes="h" Text="Adjustable on copies" />
+                  <ItemsControl ItemsSource="{Binding Exposed}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="fx:ExposedParam">
+                        <DockPanel Margin="0,2">
+                          <Button DockPanel.Dock="Right" Content="Remove"
+                                  Command="{Binding $parent[ItemsControl].((p:TimelineViewModel)DataContext).UnexposeCommand}"
+                                  CommandParameter="{Binding}" />
+                          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                        </DockPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <DockPanel IsVisible="{Binding !!ExposableParams.Count}">
+                    <Button DockPanel.Dock="Right" Content="Make adjustable" Command="{Binding ExposeCommand}" Margin="6,0,0,0" />
+                    <ComboBox ItemsSource="{Binding ExposableParams}" SelectedItem="{Binding SelectedExposable}" HorizontalAlignment="Stretch">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                          <TextBlock Text="{Binding Converter={x:Static p:BallViewModel.ParamLabelConverter}}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                  </DockPanel>
+                </StackPanel>
+
+                <ContentControl Content="{Binding Editor}">
+                  <ContentControl.ContentTemplate>
+                    <DataTemplate x:DataType="p:LayerViewModel">
+                      <p:LayerEditorView />
+                    </DataTemplate>
+                  </ContentControl.ContentTemplate>
+                </ContentControl>
+              </StackPanel>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </DockPanel>
+</UserControl>

@@ -61,6 +61,7 @@ public sealed class TimelineTests : IDisposable
     private readonly AppSettings _settings = new();
     private readonly Workspace _ws;
     private readonly OutputEngine _engine;
+    private readonly ShowDocument _doc;
     private readonly TimelineViewModel _vm;
 
     public TimelineTests()
@@ -71,7 +72,8 @@ public sealed class TimelineTests : IDisposable
         _ws.SaveInstallation("a", inst);
         _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
         var music = new MusicViewModel(_ws, _settings, _player, _engine, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), null, a => a());
-        _vm = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a()) { Fps = Fps };
+        _doc = new ShowDocument(_ws); // saved and opened from the top bar, not by the timeline
+        _vm = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc) { Fps = Fps };
     }
 
     public void Dispose()
@@ -378,15 +380,14 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
-    public async Task Values_for_parameters_a_group_does_not_expose_are_reported_and_can_be_removed()
+    public void Values_for_parameters_a_group_does_not_expose_are_reported_and_can_be_removed()
     {
         var (first, _) = TwoCopies();
         var copy = (GroupInstanceEffect)first.Clip.Content;
         copy.Overrides["sparkle"] = new ConstantParam(1); // as a show edited by hand, or by an older release
         _vm.ShowName = "stale";
-        _vm.SaveShowCommand.Execute(null);
-        _vm.SelectedShowName = "stale";
-        await _vm.LoadShowCommand.ExecuteAsync(null);
+        _doc.Save();
+        _doc.Open("stale");
 
         Assert.Contains("'sparkle'", _vm.Notice);
         Assert.Equal(2, _vm.Clips.Count);
@@ -455,9 +456,8 @@ public sealed class TimelineTests : IDisposable
         const string remote = @"\\192.0.2.1\share\song.mp3"; // a test address nothing answers on: touching it would hang for seconds
         var show = new Show { Timelines = [new Timeline { Name = "T", Length = 5, MusicPath = remote, Tracks = [new Track()] }] };
         _ws.SaveShow("remote", show);
-        _vm.SelectedShowName = "remote";
         var sw = Stopwatch.StartNew();
-        await _vm.LoadShowCommand.ExecuteAsync(null);
+        _doc.Open("remote");
         await Until(() => _vm.Status.Contains("another computer"), "the refusal");
         Assert.Null(_vm.Analysis);
 
@@ -606,15 +606,16 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact]
-    public async Task The_Effects_and_Timeline_screens_edit_one_show_without_saving_in_between()
+    public async Task The_scene_and_timeline_parts_edit_one_show_without_saving_in_between()
     {
         var shell = App.CreateShell(_ws, _settings);
-        var effects = shell.Pages.OfType<EffectTestViewModel>().Single();
-        var timeline = shell.Pages.OfType<TimelineViewModel>().Single();
+        var show = shell.Pages.OfType<ShowViewModel>().Single();
+        var (effects, timeline) = (show.Effects, show.Timeline);
 
-        // A scene made on the Effects screen ...
-        shell.NavigateCommand.Execute("Effects");
+        // A scene made while a scene is edited ...
+        shell.NavigateCommand.Execute("Show");
         effects.AddSceneCommand.Execute(null);
+        show.EditedScene = effects.SelectedScene;
         effects.SelectedScene!.Name = "Glow";
         effects.SelectedEffect = effects.Effects.First(e => e.TypeName == "solid");
         effects.AddLayerCommand.Execute(null);
@@ -622,8 +623,8 @@ public sealed class TimelineTests : IDisposable
         effects.AddLayerCommand.Execute(null);
         effects.ShowName = "Shared";
 
-        // ... is there on the Timeline screen, to be placed and grouped.
-        shell.NavigateCommand.Execute("Timeline");
+        // ... is there on the timeline, to be placed and grouped.
+        await show.EnterTimelineCommand.ExecuteAsync(null);
         Assert.Equal("Shared", timeline.ShowName);
         timeline.SelectedScene = timeline.Scenes.Single(s => s.Name == "Glow");
         timeline.PlaceSceneCommand.Execute(null);
@@ -634,40 +635,39 @@ public sealed class TimelineTests : IDisposable
         Assert.NotSame(effects.SelectedLayer.Layer.Content, timeline.Clips[1].Clip.Content); // a copy
         timeline.GroupSelectionCommand.Execute(null);
 
-        // The group made there is there on the Effects screen, and the scene is still selected.
-        shell.NavigateCommand.Execute("Effects");
+        // The group made there is there for the scene, and the scene is still selected.
+        show.EditedScene = effects.SelectedScene;
         Assert.Equal("Group 1", Assert.Single(effects.Groups).Name);
         Assert.Equal("Glow", effects.SelectedScene.Name);
         Assert.Null(effects.Notice);
 
-        // The screens share one undo history: the Timeline screen takes back what was renamed on the Effects screen too.
+        // The parts share one undo history: the timeline takes back what was renamed in the scene too.
         effects.SelectedScene.Name = "Glow 2";
-        shell.NavigateCommand.Execute("Timeline");
+        await show.EnterTimelineCommand.ExecuteAsync(null);
         Assert.Contains(timeline.Scenes, s => s.Name == "Glow 2");
-        timeline.UndoCommand.Execute(null); // the name
+        show.UndoCommand.Execute(null); // the name
         Assert.Contains(timeline.Scenes, s => s.Name == "Glow");
+        Assert.Contains(effects.Scenes, s => s.Name == "Glow"); // and the scene list shows what came back
         Assert.True(Assert.Single(timeline.Clips).IsGroupCopy);
-        timeline.UndoCommand.Execute(null); // the group
+        show.UndoCommand.Execute(null); // the group
         Assert.Equal(2, timeline.Clips.Count);
-        timeline.UndoCommand.Execute(null); // the scene placed
+        show.UndoCommand.Execute(null); // the scene placed
         Assert.Empty(timeline.Clips);
 
-        // Saved on one screen, opened on the other; a new show is new on both.
-        timeline.RedoCommand.Execute(null);
-        timeline.SaveShowCommand.Execute(null);
+        // Saved, a new show is new for both parts, and the saved one comes back for both.
+        show.RedoCommand.Execute(null);
+        effects.SaveShowCommand.Execute(null);
         Assert.Contains("Shared", _ws.ShowNames());
-        await timeline.NewShowCommand.ExecuteAsync(null);
+        await effects.NewShowCommand.ExecuteAsync(null);
         Assert.Empty(timeline.Clips);
-        shell.NavigateCommand.Execute("Effects");
         Assert.Equal("Show 1", effects.ShowName);
         Assert.Equal("Scene 1", Assert.Single(effects.Scenes).Name);
         effects.SelectedShowName = "Shared";
         await effects.LoadShowCommand.ExecuteAsync(null);
         Assert.Equal(2, effects.Scenes.Count);
-        shell.NavigateCommand.Execute("Timeline");
         Assert.Equal("Shared", timeline.ShowName);
         Assert.Equal(2, timeline.Clips.Count);
-        Assert.False(timeline.CanUndo); // another show: its history is not this one's
+        Assert.False(show.CanUndo); // another show: its history is not this one's
         await shell.ShutdownAsync();
     }
 
@@ -675,10 +675,10 @@ public sealed class TimelineTests : IDisposable
     public void The_screen_renders_and_a_clip_is_dragged_and_resized_in_the_lanes()
     {
         var shell = App.CreateShell(_ws, _settings);
-        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
-        shell.NavigateCommand.Execute("Timeline");
+        shell.NavigateCommand.Execute("Show");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         vm.SelectedEffect = vm.Effects.First(e => e.TypeName == "solid");
@@ -988,10 +988,10 @@ public sealed class TimelineTests : IDisposable
     public void The_right_button_draws_the_loop_selection_and_an_effect_is_dragged_from_the_list_onto_a_track()
     {
         var shell = App.CreateShell(_ws, _settings);
-        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
-        shell.NavigateCommand.Execute("Timeline");
+        shell.NavigateCommand.Execute("Show");
         vm.AddTrackCommand.Execute(null);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
@@ -1014,7 +1014,7 @@ public sealed class TimelineTests : IDisposable
 
         // Esc in a text box is the text box's: the selection stays.
         var lanesFocus = window.FocusManager!.GetFocusedElement();
-        var name = window.GetVisualDescendants().OfType<TimelineView>().Single().GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().First(t => t.IsEffectivelyVisible);
+        var name = window.GetVisualDescendants().OfType<ShowView>().Single().GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().First(t => t.IsEffectivelyVisible);
         Assert.True(name.Focus());
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Assert.NotNull(vm.LoopRange);
@@ -1348,10 +1348,10 @@ public sealed class TimelineTests : IDisposable
     public void In_the_lanes_the_tilt_wheel_moves_the_playhead_and_the_main_wheel_still_scrolls_and_zooms()
     {
         var shell = App.CreateShell(_ws, _settings);
-        var vm = shell.Pages.OfType<TimelineViewModel>().Single();
+        var vm = shell.ShowPage!.Timeline;
         var window = new Avalonia.Controls.Window { Width = 1400, Height = 800, Content = new Views.MainView { DataContext = shell } };
         window.Show();
-        shell.NavigateCommand.Execute("Timeline");
+        shell.NavigateCommand.Execute("Show");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var lanes = window.GetVisualDescendants().OfType<TimelineLanes>().Single();
         Point In(double x, double y) => lanes.TranslatePoint(new Point(x, y), window)!.Value;

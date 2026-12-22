@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -9,38 +8,32 @@ using LightShow.Effects;
 
 namespace LightShow.App.ViewModels;
 
-/// <summary>Loads a piece of music, analyses it (once per file: the result is kept in the workspace's music folder
-/// under the file's hash), shows and plays it, and plays a show's lights in step with it. Also hosts the latency
-/// <see cref="Calibration"/>. No error leaves this class; they end up in <see cref="Status"/>.</summary>
-public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
+/// <summary>The music of the Show screen: loads a file and analyses it (once per file: the result is kept in the
+/// workspace's music folder under the file's hash), holds the player's volume and the live meters at the playhead, and
+/// hosts the latency <see cref="Calibration"/>. The timeline decides what plays. No error leaves this class; they end
+/// up in <see cref="Status"/>.</summary>
+public sealed partial class MusicViewModel : ObservableObject
 {
-    /// <summary>The choice in <see cref="Shows"/> that needs no saved show: the lights follow beat and spectrum.</summary>
-    public const string BuiltInShow = "Built-in: beat and spectrum";
-
     private readonly Workspace _workspace;
     private readonly AppSettings _settings;
     private readonly IAudioPlayer _player;
-    private readonly OutputEngine _output;
-    private readonly IFilePicker? _picker;
     private readonly Action<Action> _post;
     private readonly IAudioDecoder? _decoder;
     private string? _playPath; // what the player reads for FilePath: the file itself, or the WAV copy made of it
     private CancellationTokenSource? _loading;
-    private DispatcherTimer? _timer;
     private double _lastPosition;
-    private bool _connecting;
 
+    /// <param name="output">Not used any more (the timeline plays the lights); kept so that callers stay as they are.</param>
+    /// <param name="picker">Not used any more (the timeline picks its music).</param>
     /// <param name="post">Runs an action on the UI thread; tests pass a direct call.</param>
     /// <param name="decoder">Reads what the player cannot (m4a, aac, mp4); without it such files are refused.</param>
     public MusicViewModel(Workspace workspace, AppSettings settings, IAudioPlayer player, OutputEngine output,
-        CalibrationViewModel calibration, IFilePicker? picker = null, Action<Action>? post = null, IAudioDecoder? decoder = null) : base("Music")
+        CalibrationViewModel calibration, IFilePicker? picker = null, Action<Action>? post = null, IAudioDecoder? decoder = null)
     {
         _decoder = decoder;
         _workspace = workspace;
         _settings = settings;
         _player = player;
-        _output = output;
-        _picker = picker;
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
         Calibration = calibration;
         player.Volume = Volume / 100;
@@ -49,13 +42,6 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
             // The beeps took the player: give it the song back.
             if (e.PropertyName == nameof(CalibrationViewModel.IsRunning) && !calibration.IsRunning && FilePath != null) LoadPlayer();
         };
-        output.StatusChanged += () =>
-        {
-            if (!WithLights || _connecting) return; // another screen's output, or the engine stopping what played before
-            Status = output.StatusText;
-            if (output.Status == OutputStatus.Stopped) WithLights = false; // it stopped by itself
-        };
-        Refresh();
     }
 
     public CalibrationViewModel Calibration { get; }
@@ -77,34 +63,6 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         }
     }
 
-    public ObservableCollection<InstallationChoice> Installations { get; } = [];
-    [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
-    /// <summary><see cref="BuiltInShow"/> and the workspace's shows.</summary>
-    public ObservableCollection<string> Shows { get; } = [];
-    [ObservableProperty] public partial string? SelectedShow { get; set; }
-    /// <summary>The timelines of <see cref="SelectedShow"/> by name; empty for the built-in show.</summary>
-    public ObservableCollection<string> Timelines { get; } = [];
-    /// <summary>The timeline <see cref="PlayWithLightsCommand"/> plays; the show's first one unless another is picked.</summary>
-    [ObservableProperty] public partial string? SelectedTimeline { get; set; }
-    /// <summary>The show has more than one timeline to choose from.</summary>
-    [ObservableProperty] public partial bool HasTimelineChoice { get; private set; }
-
-    partial void OnSelectedShowChanged(string? value) => LoadTimelines();
-
-    private void LoadTimelines()
-    {
-        string? keep = SelectedTimeline;
-        Timelines.Clear();
-        if (SelectedShow is { } name && name != BuiltInShow)
-            try
-            {
-                foreach (var t in _workspace.LoadShow(name).Timelines) Timelines.Add(t.Name);
-            }
-            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { Status = e.Message; }
-        SelectedTimeline = keep != null && Timelines.Contains(keep) ? keep : Timelines.FirstOrDefault();
-        HasTimelineChoice = Timelines.Count > 1;
-    }
-
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FileName))] public partial string? FilePath { get; private set; }
     public string? FileName => Path.GetFileName(FilePath);
     [ObservableProperty] public partial MusicAnalysis? Analysis { get; private set; }
@@ -118,9 +76,6 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PlayText))] public partial bool IsPlaying { get; private set; }
     public string PlayText => IsPlaying ? "Pause" : "Play";
-    /// <summary>The lights follow the music (through the output engine).</summary>
-    [ObservableProperty] public partial bool WithLights { get; private set; }
-
     /// <summary>Seconds into the music, as of the last <see cref="Tick"/>.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(TimeText))] public partial double Position { get; private set; }
     public string TimeText => $"{TimeSpan.FromSeconds(Position):m\\:ss} / {TimeSpan.FromSeconds(Analysis?.Duration ?? 0):m\\:ss}";
@@ -134,52 +89,6 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
     /// <summary>Beats passed while playing since the file was loaded: every beat counts once, however rarely
     /// <see cref="Tick"/> runs.</summary>
     [ObservableProperty] public partial int BeatCount { get; private set; }
-
-    [RelayCommand]
-    public void Refresh()
-    {
-        string? current = Selected?.Id, show = SelectedShow;
-        Shows.Clear();
-        Shows.Add(BuiltInShow);
-        try
-        {
-            InstallationChoice.Reload(Installations, _workspace);
-            foreach (string name in _workspace.ShowNames()) Shows.Add(name);
-        }
-        catch (Exception e) { Status = e.Message; }
-        Selected = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
-        string now = show != null && Shows.Contains(show) ? show : BuiltInShow;
-        bool same = SelectedShow == now;
-        SelectedShow = now;
-        if (same) LoadTimelines(); // the show may have been edited on another screen
-    }
-
-    public override void Entered()
-    {
-        Refresh();
-        Calibration.RefreshDevice();
-        _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Tick());
-        _timer.Start();
-    }
-
-    /// <summary>Leaving the screen pauses the music, ends the calibration and switches off the lights this screen lit.</summary>
-    public override async Task LeaveAsync()
-    {
-        _timer?.Stop();
-        if (IsPlaying) PlayPause();
-        await Calibration.StopAsync();
-        await StopLights();
-    }
-
-    [RelayCommand]
-    private async Task Open()
-    {
-        try
-        {
-            if (_picker != null && await _picker.PickMusicAsync() is { } path) await LoadAsync(path);
-        }
-        catch (Exception e) { Status = e.Message; }
-    }
 
     /// <summary>Gives up the load that is under way. Takes effect between its steps; the analysis itself runs to its end.</summary>
     [RelayCommand]
@@ -331,8 +240,8 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         catch (Exception) { /* the next Tick tries again */ }
     }
 
-    /// <summary>Follows the player: playhead, meters, beats, the end of the song. Runs about 30 times a second while
-    /// the screen shows.</summary>
+    /// <summary>Follows the player: playhead, meters, beats, the end of the song. The timeline calls it about 30 times
+    /// a second while the Show screen shows.</summary>
     public void Tick()
     {
         if (FilePath == null || Calibration.IsRunning) return;
@@ -349,11 +258,7 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         if (Analysis != null) BeatCount += Analysis.BeatsBetween(_lastPosition, now).Count;
         _lastPosition = Position = now;
         UpdateMeters();
-        if (IsPlaying && !playing) // played to the end
-        {
-            IsPlaying = false;
-            _ = StopLights();
-        }
+        if (IsPlaying && !playing) IsPlaying = false; // played to the end
     }
 
     private void UpdateMeters()
@@ -363,64 +268,10 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         (Bass, Mid, Treble, Level, BeatPulse) = (m.Bass, m.Mid, m.Treble, m.Level, m.BeatPulse);
     }
 
-    /// <summary>Plays the music from where it is, with the chosen show on the chosen installation's lights.</summary>
+    /// <summary>Starts the latency calibration on the installation with this id (the music pauses), or stops it.
+    /// The Show screen stops what it plays first.</summary>
     [RelayCommand]
-    private async Task PlayWithLights()
-    {
-        if (WithLights) return;
-        if (Analysis is not { } analysis || FilePath == null)
-        {
-            Status = "Open a music file first.";
-            return;
-        }
-        await Calibration.StopAsync();
-        WithLights = _connecting = true;
-        try
-        {
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
-            var inst = _workspace.LoadInstallation(choice.Id);
-            var (show, timeline) = ShowToPlay(analysis);
-            Status = "Connecting…";
-            await _output.StartAsync(inst, show, owner: Title);
-            if (!WithLights) // stopped or left while connecting
-            {
-                await _output.StopAsync();
-                return;
-            }
-            Calibration.RefreshDevice(); // the delay of the device the sound comes out of now
-            _output.Play(timeline, _player, analysis);
-            _settings.LastInstallationId = choice.Id;
-            if (!IsPlaying) PlayPause();
-            if (!IsPlaying) throw new InvalidOperationException(Status); // the music did not start; PlayPause said why
-            Status = _output.StatusText;
-        }
-        catch (Exception e)
-        {
-            WithLights = false;
-            await _output.StopAsync();
-            Status = e.Message;
-        }
-        finally
-        {
-            _connecting = false;
-        }
-    }
-
-    /// <summary>Switches off the lights this screen lit; the music plays on. Does nothing while this screen's lights
-    /// are not on, so it never stops what another screen plays.</summary>
-    [RelayCommand]
-    private async Task StopLights()
-    {
-        if (!WithLights) return;
-        WithLights = false;
-        await _output.StopAsync();
-        Status = _output.StatusText;
-    }
-
-    /// <summary>Starts the latency calibration on the chosen installation (the music pauses, this screen's show
-    /// ends), or stops it.</summary>
-    [RelayCommand]
-    private async Task ToggleCalibration()
+    private async Task ToggleCalibration(string? installationId)
     {
         if (Calibration.IsRunning)
         {
@@ -429,27 +280,11 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         }
         try
         {
-            if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
-            var inst = _workspace.LoadInstallation(choice.Id);
+            if (installationId == null) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
+            var inst = _workspace.LoadInstallation(installationId);
             if (IsPlaying) PlayPause();
-            WithLights = false; // the calibration takes the engine over; starting it stops what played
             await Calibration.StartAsync(inst);
         }
         catch (Exception e) { Status = e.Message; }
-    }
-
-    /// <summary>The saved show with its <see cref="SelectedTimeline"/> (its first one if that is not in it), or the built-in show.</summary>
-    private (Show, Timeline) ShowToPlay(MusicAnalysis analysis)
-    {
-        if (SelectedShow is { } name && name != BuiltInShow)
-        {
-            var show = _workspace.LoadShow(name);
-            return show.Timelines.Count > 0
-                ? (show, show.Timelines.Find(t => t.Name == SelectedTimeline) ?? show.Timelines[0])
-                : throw new InvalidOperationException($"The show '{name}' has no timeline.");
-        }
-        double length = Math.Max(analysis.Duration, 1);
-        var builtIn = new Timeline { Name = BuiltInShow, Length = length, Tracks = [.. TimelineViewModel.MusicTracks(length)] };
-        return (new Show { Timelines = [builtIn] }, builtIn);
     }
 }

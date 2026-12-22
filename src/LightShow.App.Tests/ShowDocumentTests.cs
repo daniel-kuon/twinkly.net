@@ -67,7 +67,7 @@ public sealed class ShowDocumentTests : IDisposable
         _timeline.AddTrackCommand.Execute(null);
         Assert.True(_doc.IsDirty);
 
-        await _timeline.NewShowCommand.ExecuteAsync(null);
+        await _effects.NewShowCommand.ExecuteAsync(null);
         Assert.Contains("not saved", _doc.ConfirmText);
         Assert.Equal("Kept", _doc.Name); // nothing happened yet
         _doc.DismissCommand.Execute(null);

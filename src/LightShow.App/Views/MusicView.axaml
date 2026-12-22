@@ -4,76 +4,54 @@
              xmlns:controls="using:LightShow.App.Controls"
              x:Class="LightShow.App.Views.MusicView"
              x:DataType="vm:MusicViewModel">
-  <ScrollViewer>
-    <StackPanel Spacing="10">
-      <TextBlock Text="{Binding Title}" FontSize="24" />
+  <!-- The panel behind the Show screen's "Music…" button: how the load goes, the volume, the meters at the playhead
+       and the latency calibration. The song itself is chosen for the timeline, and the Show screen starts the calibration. -->
+  <StackPanel Spacing="8">
+    <DockPanel IsVisible="{Binding IsBusy}">
+      <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCommand}" Margin="8,0,0,0" />
+      <ProgressBar Value="{Binding Progress}" Maximum="1" IsIndeterminate="{Binding ProgressUnknown}" VerticalAlignment="Center" />
+    </DockPanel>
+    <TextBlock Classes="hint" Text="{Binding Status}" />
+    <controls:MusicVolumeView />
 
-      <WrapPanel>
-        <Button Content="Open music…" Command="{Binding OpenCommand}" Margin="0,0,8,8" />
-        <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,8,8" />
-        <TextBlock Text="{Binding FileName}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,8" />
-      </WrapPanel>
-      <ProgressBar Value="{Binding Progress}" Maximum="1" IsIndeterminate="{Binding ProgressUnknown}" IsVisible="{Binding IsBusy}" />
-      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+    <!-- Live meters at the playhead -->
+    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+      <Grid.Styles>
+        <Style Selector="TextBlock">
+          <Setter Property="Margin" Value="0,0,12,4" />
+        </Style>
+        <Style Selector="ProgressBar">
+          <Setter Property="Maximum" Value="1" />
+          <Setter Property="MinWidth" Value="200" />
+          <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+      </Grid.Styles>
+      <TextBlock Grid.Row="0" Text="Bass" />
+      <ProgressBar Grid.Row="0" Grid.Column="1" Value="{Binding Bass}" />
+      <TextBlock Grid.Row="1" Text="Mid" />
+      <ProgressBar Grid.Row="1" Grid.Column="1" Value="{Binding Mid}" />
+      <TextBlock Grid.Row="2" Text="Treble" />
+      <ProgressBar Grid.Row="2" Grid.Column="1" Value="{Binding Treble}" />
+      <TextBlock Grid.Row="3" Text="Level" />
+      <ProgressBar Grid.Row="3" Grid.Column="1" Value="{Binding Level}" />
+      <TextBlock Grid.Row="4" Text="Beat" />
+      <ProgressBar Grid.Row="4" Grid.Column="1" Value="{Binding BeatPulse}" />
+    </Grid>
 
-      <controls:WaveformView Height="140" Peaks="{Binding Analysis.WaveformPeaks}" Beats="{Binding Analysis.Beats}"
-                             Duration="{Binding Analysis.Duration}" Position="{Binding Position}" SeekCommand="{Binding SeekCommand}" />
-      <WrapPanel>
-        <Button Content="{Binding PlayText}" Command="{Binding PlayPauseCommand}" MinWidth="80" Margin="0,0,12,8" />
-        <TextBlock Text="{Binding TimeText}" VerticalAlignment="Center" Margin="0,0,12,8" />
-        <controls:MusicVolumeView Margin="0,0,12,8" />
-      </WrapPanel>
-
-      <!-- Live meters at the playhead -->
-      <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" MaxWidth="480" HorizontalAlignment="Left">
-        <Grid.Styles>
-          <Style Selector="TextBlock">
-            <Setter Property="Margin" Value="0,0,12,4" />
-          </Style>
-          <Style Selector="ProgressBar">
-            <Setter Property="Maximum" Value="1" />
-            <Setter Property="MinWidth" Value="240" />
-            <Setter Property="Margin" Value="0,0,0,4" />
-          </Style>
-        </Grid.Styles>
-        <TextBlock Grid.Row="0" Text="Bass" />
-        <ProgressBar Grid.Row="0" Grid.Column="1" Value="{Binding Bass}" />
-        <TextBlock Grid.Row="1" Text="Mid" />
-        <ProgressBar Grid.Row="1" Grid.Column="1" Value="{Binding Mid}" />
-        <TextBlock Grid.Row="2" Text="Treble" />
-        <ProgressBar Grid.Row="2" Grid.Column="1" Value="{Binding Treble}" />
-        <TextBlock Grid.Row="3" Text="Level" />
-        <ProgressBar Grid.Row="3" Grid.Column="1" Value="{Binding Level}" />
-        <TextBlock Grid.Row="4" Text="Beat" />
-        <ProgressBar Grid.Row="4" Grid.Column="1" Value="{Binding BeatPulse}" />
-      </Grid>
-
-      <TextBlock Text="Lights" FontSize="18" Margin="0,8,0,0" />
-      <WrapPanel>
-        <ComboBox ItemsSource="{Binding Shows}" SelectedItem="{Binding SelectedShow}" MinWidth="200" Margin="0,0,8,8" />
-        <ComboBox ItemsSource="{Binding Timelines}" SelectedItem="{Binding SelectedTimeline}" IsVisible="{Binding HasTimelineChoice}"
-                  ToolTip.Tip="The timeline of the show to play" MinWidth="160" Margin="0,0,8,8" />
-        <Button Content="Play with lights" Command="{Binding PlayWithLightsCommand}" Margin="0,0,8,8" />
-        <Button Content="Lights off" Command="{Binding StopLightsCommand}" IsEnabled="{Binding WithLights}" Margin="0,0,8,8" />
-      </WrapPanel>
-
-      <TextBlock Text="Latency calibration" FontSize="18" Margin="0,8,0,0" />
-      <StackPanel DataContext="{Binding Calibration}" Spacing="8">
-        <TextBlock TextWrapping="Wrap"
-                   Text="The speakers play a high and a low beep in turn; the lights of the installation chosen above go on with the high beep and off with the low one. Move the slider until light and sound agree, then save. The value is kept for each audio output." />
-        <TextBlock Text="{Binding DeviceName, StringFormat='Audio output: {0}'}" />
-        <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" Foreground="OrangeRed" />
-        <WrapPanel>
-          <Slider Minimum="-500" Maximum="500" Value="{Binding OffsetMs}" Width="320" Margin="0,0,12,0" />
-          <TextBox Text="{Binding OffsetMs, Converter={x:Static controls:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="64" VerticalAlignment="Center" Margin="0,0,4,0" />
-          <TextBlock Text="ms" VerticalAlignment="Center" />
-        </WrapPanel>
-        <WrapPanel>
-          <Button Content="{Binding StartText}" Command="{Binding $parent[UserControl].((vm:MusicViewModel)DataContext).ToggleCalibrationCommand}" Margin="0,0,8,8" />
-          <Button Content="Save for this output" Command="{Binding SaveCommand}" Margin="0,0,8,8" />
-        </WrapPanel>
-        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
-      </StackPanel>
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Classes="h" Text="Latency calibration" Margin="0" />
+      <controls:Help Text="The speakers play a **high** and a **low** beep in turn; the lights of the installation go **on** with the high beep and **off** with the low one. Move the slider until light and sound agree, then save. The value is kept for each audio output." />
     </StackPanel>
-  </ScrollViewer>
+    <StackPanel DataContext="{Binding Calibration}" Spacing="8">
+      <TextBlock Text="{Binding DeviceName, StringFormat='Audio output: {0}'}" />
+      <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" Classes="error" />
+      <StackPanel Orientation="Horizontal">
+        <Slider Minimum="-500" Maximum="500" Value="{Binding OffsetMs}" Width="220" Margin="0,0,12,0" />
+        <TextBox Text="{Binding OffsetMs, Converter={x:Static controls:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="64" VerticalAlignment="Center" />
+        <TextBlock Classes="unit" Text="ms" />
+      </StackPanel>
+      <Button Content="Save for this output" Command="{Binding SaveCommand}" />
+      <TextBlock Classes="hint" Text="{Binding Status}" />
+    </StackPanel>
+  </StackPanel>
 </UserControl>

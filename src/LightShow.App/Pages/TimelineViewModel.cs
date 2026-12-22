@@ -176,7 +176,7 @@ public sealed partial class OverrideViewModel : ObservableObject
 /// Plays on an installation's real lights and/or in the 3D view through the <see cref="OutputEngine"/>, in step with
 /// the music if the timeline has one and by a clock of its own otherwise. No error leaves this class; they end up
 /// in <see cref="Status"/>.</summary>
-public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
+public sealed partial class TimelineViewModel : PageViewModel
 {
     public const double MinClipSeconds = 0.05;
     private static readonly Dictionary<Type, string> EffectNames = EffectRegistry.All.ToDictionary(i => i.Create().GetType(), i => i.DisplayName);
@@ -275,8 +275,6 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
 
     public ObservableCollection<InstallationChoice> Installations { get; } = [];
     [ObservableProperty] public partial InstallationChoice? Selected { get; set; }
-    public ObservableCollection<string> ShowNames { get; } = [];
-    [ObservableProperty] public partial string? SelectedShowName { get; set; }
     /// <summary>The name the show is saved under.</summary>
     [ObservableProperty] public partial string ShowName { get; set; } = "";
     /// <summary>What the show refers to that is not there (groups, adjustable parameters); null if all is.</summary>
@@ -519,12 +517,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     public void Refresh()
     {
         string? current = Selected?.Id;
-        ShowNames.Clear();
-        try
-        {
-            InstallationChoice.Reload(Installations, _workspace);
-            foreach (string name in _document.SavedNames()) ShowNames.Add(name);
-        }
+        try { InstallationChoice.Reload(Installations, _workspace); }
         catch (Exception e) { Status = e.Message; }
         var now = InstallationChoice.Pick(Installations, _settings.LastInstallationId, current);
         bool same = Selected == now;
@@ -536,17 +529,30 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     {
         _away = false;
         Refresh();
-        // The Effects screen edits the same show: read again what it may have changed.
-        if (!ReferenceEquals(_show, _document.Show) || !_show.Timelines.SequenceEqual(Timelines) || !_show.Groups.SequenceEqual(Groups.Select(g => g.Definition))) SetShow();
+        SyncShow();
+        _ = AttachMusic(); // the calibration or a scene's music may have left another sound in the player
+        _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Tick());
+        _timer.Start();
+    }
+
+    /// <summary>Reads again what the scene part of the Show screen may have changed in the open show (it edits the
+    /// same one). Undo there brings new objects: the timeline that was selected and the playhead stay where they were.</summary>
+    public void SyncShow()
+    {
+        if (!ReferenceEquals(_show, _document.Show) || !_show.Timelines.SequenceEqual(Timelines) || !_show.Groups.SequenceEqual(Groups.Select(g => g.Definition)))
+        {
+            int at = SelectedTimeline is { } selected ? Timelines.IndexOf(selected) : 0;
+            double position = Position;
+            SetShow();
+            if (at > 0 && at < Timelines.Count) SelectedTimeline = Timelines[at];
+            Seek(position);
+        }
         else
         {
             ShowName = _document.Name;
             RebuildScenes();
             Validate();
         }
-        _ = AttachMusic(); // the Music screen may have put another song into the player
-        _timer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, (_, _) => Tick());
-        _timer.Start();
     }
 
     /// <summary>Leaving the screen stops playback and switches off the lights this screen lit.</summary>
@@ -578,41 +584,6 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     }
 
     // ----- show, timelines -----
-
-    /// <summary>Asks first if the open show has unsaved changes (<see cref="ShowDocument.ConfirmText"/>).</summary>
-    [RelayCommand]
-    private Task NewShow() => _document.Discarding("Start a new show anyway?", async () =>
-    {
-        await Stop();
-        _document.New(); // comes back through SetShow
-    });
-
-    /// <summary>Asks first if the open show has unsaved changes.</summary>
-    [RelayCommand]
-    private Task LoadShow() => SelectedShowName is not { } name ? Task.CompletedTask : _document.Discarding($"Open '{name}' anyway?", async () =>
-    {
-        await Stop();
-        try
-        {
-            Status = $"Opened '{name}'.";
-            _document.Open(name); // comes back through SetShow, which may have more to say, e.g. about the timeline's music
-        }
-        catch (Exception e) { Status = e.Message; }
-    });
-
-    /// <summary>Asks first if that would replace another saved show.</summary>
-    [RelayCommand]
-    private Task SaveShow() => _document.Overwriting(() =>
-    {
-        try
-        {
-            _document.Save();
-            if (!ShowNames.Contains(ShowName.Trim())) ShowNames.Add(ShowName.Trim());
-            Status = $"Saved '{ShowName.Trim()}'.";
-        }
-        catch (Exception e) { Status = e.Message; }
-        return Task.CompletedTask;
-    });
 
     partial void OnShowNameChanged(string value) => _document.Name = value ?? "";
 

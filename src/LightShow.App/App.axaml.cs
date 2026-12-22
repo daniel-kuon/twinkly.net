@@ -85,11 +85,14 @@ public partial class App : Application
                 s.GetRequiredService<DeviceSession>(), s.GetRequiredService<OutputEngine>()))
             .AddSingleton<PageViewModel>(s => new CorrectionViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 s.GetRequiredService<DeviceSession>(), s.GetService<ICameraSource>()))
-            .AddSingleton<PageViewModel>(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+            // The two parts of the Show screen, on one open show.
+            .AddSingleton(s => new EffectTestViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 document: s.GetRequiredService<ShowDocument>()))
-            .AddSingleton<PageViewModel>(s => new TimelineViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
+            .AddSingleton(s => new TimelineViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<OutputEngine>(),
                 s.GetRequiredService<MusicViewModel>(), s.GetRequiredService<IAudioPlayer>(), s.GetRequiredService<IFilePicker>(),
                 document: s.GetRequiredService<ShowDocument>()))
+            .AddSingleton<PageViewModel>(s => new ShowViewModel(s.GetRequiredService<EffectTestViewModel>(), s.GetRequiredService<TimelineViewModel>(),
+                s.GetRequiredService<MusicViewModel>()))
             .AddSingleton<IAudioPlayer, SoundFlowAudioPlayer>() // loads nothing native before its first use
             .AddSingleton<IFilePicker, StorageFilePicker>()
             .AddSingleton<CalibrationViewModel>(s => new CalibrationViewModel(workspace, s.GetRequiredService<AppSettings>(),
@@ -97,7 +100,6 @@ public partial class App : Application
             .AddSingleton<MusicViewModel>(s => new MusicViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<IAudioPlayer>(),
                 s.GetRequiredService<OutputEngine>(), s.GetRequiredService<CalibrationViewModel>(), s.GetRequiredService<IFilePicker>(),
                 decoder: s.GetService<IAudioDecoder>())) // registered by the platform head
-            .AddSingleton<PageViewModel>(s => s.GetRequiredService<MusicViewModel>())
             .AddSingleton<BakeService>()
             .AddSingleton<PageViewModel>(s => new BakeViewModel(workspace, s.GetRequiredService<AppSettings>(), s.GetRequiredService<BakeService>(), s.GetService<IFilePicker>(),
                 s.GetRequiredService<ShowDocument>()))

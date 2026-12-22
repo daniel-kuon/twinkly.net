@@ -64,6 +64,12 @@
             <TextBlock Name="ShowFileError" Classes="error" Text="{Binding ShowFile.ShowFileError}" VerticalAlignment="Center" MaxWidth="420"
                        IsVisible="{Binding ShowFile.ShowFileError, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
           </StackPanel>
+          <StackPanel Name="UndoBar" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding IsShowPage}">
+            <Button Content="Undo" Command="{Binding ShowPage.UndoCommand}" IsEnabled="{Binding ShowPage.CanUndo, FallbackValue=False}"
+                    ToolTip.Tip="Undo (Ctrl+Z), up to 50 steps" />
+            <Button Content="Redo" Command="{Binding ShowPage.RedoCommand}" IsEnabled="{Binding ShowPage.CanRedo, FallbackValue=False}"
+                    ToolTip.Tip="Redo (Ctrl+Y)" />
+          </StackPanel>
         </WrapPanel>
       </DockPanel>
     </Border>
@@ -174,17 +180,11 @@
         <DataTemplate x:DataType="pages:CorrectionViewModel">
           <pages:CorrectionView />
         </DataTemplate>
-        <DataTemplate x:DataType="pages:EffectTestViewModel">
-          <pages:EffectTestView />
+        <DataTemplate x:DataType="pages:ShowViewModel">
+          <pages:ShowView />
         </DataTemplate>
         <DataTemplate x:DataType="pages:BakeViewModel">
           <pages:BakeView />
-        </DataTemplate>
-        <DataTemplate x:DataType="pages:TimelineViewModel">
-          <pages:TimelineView />
-        </DataTemplate>
-        <DataTemplate x:DataType="vm:MusicViewModel">
-          <views:MusicView />
         </DataTemplate>
         <DataTemplate x:DataType="vm:PageViewModel">
           <StackPanel Spacing="12">

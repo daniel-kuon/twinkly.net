@@ -1,0 +1,537 @@
+using System.Diagnostics;
+using System.Numerics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using LightShow.App.Controls;
+using LightShow.App.Pages;
+using LightShow.App.Platform;
+using LightShow.App.ViewModels;
+using LightShow.App.Views;
+using LightShow.Core;
+using LightShow.Effects;
+using Microsoft.Extensions.Time.Testing;
+
+namespace LightShow.App.Tests;
+
+/// <summary>The Show screen: effects, scenes, groups, the music strip, the transport and the lanes on one page, over
+/// the scene editor and the timeline editor as its two parts.</summary>
+public sealed class ShowTests : IDisposable
+{
+    private const int Leds = 8;
+
+    /// <summary>Plays nothing; the test says where the music is.</summary>
+    private sealed class FakeAudioPlayer : IAudioPlayer
+    {
+        public double PositionSeconds { get; set; }
+        public double DurationSeconds => 10;
+        public double Volume { get; set; } = 1;
+        public bool IsPlaying { get; set; }
+        public string? OutputDeviceName => "Speakers";
+        public event Action? DeviceChanged { add { } remove { } }
+
+        public void Load(Stream audio, bool loop = false)
+        {
+            audio.Dispose();
+            (IsPlaying, PositionSeconds) = (false, 0);
+        }
+
+        public void Play() => IsPlaying = true;
+        public void Pause() => IsPlaying = false;
+        public void Seek(double seconds) => PositionSeconds = seconds;
+
+        public (float[] Mono, int SampleRate) DecodeMono(Stream audio, Action<double>? progress = null, CancellationToken ct = default)
+        {
+            const int rate = 22050;
+            var mono = new float[rate * 10];
+            for (int click = rate / 4; click < mono.Length; click += rate / 2)
+                for (int i = 0; i < 400; i++)
+                    mono[click + i] = MathF.Sin(i * 0.5f) * (1 - i / 400f);
+            return (mono, rate);
+        }
+
+        public void Dispose() { }
+    }
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "lightshow-show-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeTimeProvider _time = new();
+    private readonly VirtualDevice _device = new("dev", Leds);
+    private readonly FakeAudioPlayer _player = new();
+    private readonly AppSettings _settings = new();
+    private readonly Workspace _ws;
+    private readonly OutputEngine _engine;
+    private readonly ShowDocument _doc;
+    private readonly ShowViewModel _show;
+
+    public ShowTests()
+    {
+        _ws = Workspace.Open(_root);
+        var inst = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", Leds, ColorFormat.Rgb)]);
+        for (int i = 0; i < Leds; i++) inst.Leds[i].Position = new Vector3(i % 2 * 2, i / 2 % 2 * 4, i / 4);
+        _ws.SaveInstallation("a", inst);
+        _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
+        _doc = new ShowDocument(_ws, _time, a => a());
+        var music = new MusicViewModel(_ws, _settings, _player, _engine, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), null, a => a());
+        var effects = new EffectTestViewModel(_ws, _settings, _engine, _time, a => a(), _doc);
+        var timeline = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc);
+        _show = new ShowViewModel(effects, timeline, music);
+    }
+
+    public void Dispose()
+    {
+        _show.LeaveAsync().Wait(TimeSpan.FromSeconds(10));
+        _engine.StopAsync().Wait(TimeSpan.FromSeconds(10));
+        try { Directory.Delete(_root, true); }
+        catch (IOException) { }
+    }
+
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "Timed out waiting for: " + what);
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private static T Named<T>(Visual root, string name) where T : Control =>
+        root.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+
+    private (Window Window, ShowView View) Open(double width)
+    {
+        var view = new ShowView { DataContext = _show };
+        var window = new Window { Width = width, Height = 800, Content = view };
+        window.Show();
+        _show.Entered();
+        Dispatcher.UIThread.RunJobs();
+        return (window, view);
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_parts_switches_off_what_the_other_part_lit()
+    {
+        var show = _show;
+        show.Entered();
+        Assert.Equal(ShowMode.Timeline, show.Mode);
+        show.EditedScene = show.Effects.Scenes[0];
+        Assert.Equal(ShowMode.Scene, show.Mode);
+        Assert.Same(show.Effects.Library, show.Library);
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        await show.PlayPauseCommand.ExecuteAsync(null); // plays the scene
+        Assert.True(show.Effects.IsPlaying && _engine.IsRunning, show.Status);
+
+        await show.EnterTimelineCommand.ExecuteAsync(null);
+        Assert.False(show.Effects.IsPlaying);
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+        Assert.Equal(ShowMode.Timeline, show.Mode);
+        Assert.Same(show.Timeline.Library, show.Library);
+        Assert.Null(show.EditedScene);
+        Assert.False(show.IsSwitching);
+    }
+
+    [AvaloniaFact]
+    public async Task Entering_scene_mode_switches_off_what_the_timeline_lit()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null); // the timeline
+        Assert.True(show.Timeline.IsOutputOn && _engine.IsRunning, show.Status);
+
+        show.EditedScene = show.Effects.Scenes[0];
+        Assert.False(show.Timeline.IsOutputOn);
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+        Assert.Same(show.Effects.Scenes[0], show.EditedScene);
+    }
+
+    [Fact]
+    public void Undo_in_one_part_refreshes_the_other()
+    {
+        var show = _show;
+        show.EditedScene = show.Effects.Scenes[0];
+        show.Effects.SelectedScene!.Name = "Glow";
+        show.EnterTimelineCommand.Execute(null);
+        Assert.True(show.CanUndo);
+        show.UndoCommand.Execute(null);
+        Assert.Equal("Scene 1", show.Effects.Scenes[0].Name);
+        Assert.Contains(show.Effects.Scenes[0].Scene, _doc.Show.Scenes); // not a stale object
+        Assert.False(show.CanUndo);
+        Assert.True(show.CanRedo);
+
+        // And the other way round: a track added on the timeline, taken back while a scene is edited.
+        show.Timeline.AddTrackCommand.Execute(null);
+        Assert.Equal(2, show.Timeline.Tracks.Count);
+        show.EditedScene = show.Effects.Scenes[0];
+        show.UndoCommand.Execute(null);
+        Assert.Single(show.Timeline.Tracks);
+        Assert.Same(_doc.Show.Timelines[0].Tracks[0], show.Timeline.Tracks[0].Track);
+    }
+
+    [Fact]
+    public void The_view_shows_the_active_parts_lights_and_handles()
+    {
+        var show = _show;
+        Assert.NotNull(show.Positions);
+        Assert.Same(show.Timeline.Positions, show.Positions);
+        Assert.Null(show.Handles);
+
+        show.EditedScene = show.Effects.Scenes[0];
+        show.Effects.SelectedEffect = show.Effects.Effects.First(e => e.TypeName == "sphere");
+        show.Effects.AddLayerCommand.Execute(null);
+        Assert.Same(show.Effects.Positions, show.Positions);
+        Assert.NotNull(show.Handles);
+        Assert.Equal(show.Effects.Handles, show.Handles);
+        Assert.Equal(1f, show.Handles![0].Position.X); // the middle of the 2 m
+
+        show.MoveHandleCommand.Execute(new HandleDrag(0, new Vector3(0.5f, 1f, 0.25f), true, true));
+        Assert.Equal(0.25f, ((ConstantParam)show.Effects.SelectedLayer!.Layer.Content.Params["x"]).Value);
+        Assert.Equal(0.5f, show.Handles![0].Position.X);
+    }
+
+    [AvaloniaFact]
+    public async Task The_transport_follows_the_part()
+    {
+        var show = _show;
+        show.Entered();
+        Assert.True(show.StepForwardCommand.CanExecute(null) && show.StepBackCommand.CanExecute(null) && show.GoToStartCommand.CanExecute(null));
+        show.StepForwardCommand.Execute(null);
+        Assert.Equal(show.Timeline.FrameSeconds, show.Timeline.Position, 9);
+        show.StepForwardCommand.Execute(null);
+        show.StepBackCommand.Execute(null);
+        Assert.Equal(show.Timeline.FrameSeconds, show.Timeline.Position, 9);
+        show.GoToStartCommand.Execute(null);
+        Assert.Equal(0, show.Timeline.Position);
+        Assert.False(_engine.IsRunning); // steps start no output
+
+        show.EditedScene = show.Effects.Scenes[0];
+        await Until(() => !show.IsSwitching, "the timeline to be left");
+        Assert.False(show.StepForwardCommand.CanExecute(null) || show.StepBackCommand.CanExecute(null) || show.GoToStartCommand.CanExecute(null));
+        Assert.Equal("▶", show.PlayGlyph);
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(show.IsPlaying, show.Status);
+        Assert.Equal("❚❚", show.PlayGlyph);
+        await show.PlayPauseCommand.ExecuteAsync(null); // in scene mode the same button stops
+        Assert.False(show.IsPlaying);
+        Assert.True(_device.IsOff);
+
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_engine.IsRunning, show.Status);
+        await show.StopCommand.ExecuteAsync(null);
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+        Assert.Equal("▶", show.PlayGlyph);
+    }
+
+    [AvaloniaFact]
+    public async Task Place_at_playhead_puts_the_edited_scene_on_the_timeline()
+    {
+        var show = _show;
+        show.Entered();
+        show.Timeline.SeekCommand.Execute(2.0);
+        show.EditedScene = show.Effects.Scenes[0];
+        show.Effects.SelectedScene!.Name = "Glow";
+        show.Effects.AddLayerCommand.Execute(null); // the second layer
+        Assert.Equal(2, show.Effects.Layers.Count);
+
+        await show.PlaceSceneCommand.ExecuteAsync(null);
+        Assert.Equal(ShowMode.Timeline, show.Mode);
+        Assert.Equal(2, show.Timeline.Clips.Count);
+        Assert.All(show.Timeline.Clips, c => Assert.Equal(show.Timeline.Position, c.Start));
+        Assert.Equal(2, show.Timeline.Position);
+        Assert.Contains("Glow", show.Status);
+    }
+
+    [Fact]
+    public void Adding_a_scene_edits_it()
+    {
+        _show.AddSceneCommand.Execute(null);
+        Assert.Equal(ShowMode.Scene, _show.Mode);
+        Assert.Equal(2, _show.Effects.Scenes.Count);
+        Assert.Same(_show.Effects.Scenes[1], _show.EditedScene);
+    }
+
+    [Fact]
+    public void Where_to_play_is_set_for_both_parts()
+    {
+        var show = _show;
+        var raised = new List<string?>();
+        show.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        show.OnLights = false;
+        show.In3D = false;
+        show.Fps = 20;
+        Assert.False(show.Effects.OnLights || show.Timeline.OnLights || show.OnLights);
+        Assert.False(show.Effects.In3D || show.Timeline.In3D || show.In3D);
+        Assert.Equal((20, 20, 20), (show.Effects.Fps, show.Timeline.Fps, show.Fps));
+        Assert.Contains(nameof(show.OnLights), raised);
+        Assert.Contains(nameof(show.Fps), raised);
+    }
+
+    [AvaloniaFact]
+    public async Task Leaving_the_page_stops_both_parts_and_the_calibration()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(show.Timeline.IsOutputOn && _engine.IsRunning, show.Status);
+        await show.LeaveAsync();
+        Assert.False(_engine.IsRunning);
+        Assert.False(show.Timeline.IsOutputOn);
+        Assert.True(_device.IsOff);
+
+        show.Entered();
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.True(show.Music!.Calibration.IsRunning, show.Music.Calibration.Status);
+        await show.LeaveAsync();
+        Assert.False(show.Music.Calibration.IsRunning);
+        Assert.False(_engine.IsRunning);
+    }
+
+    [AvaloniaFact]
+    public async Task Calibration_from_the_music_flyout_stops_playback_first()
+    {
+        var show = _show;
+        show.Entered();
+        await show.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(show.Timeline.IsOutputOn, show.Status);
+
+        await show.ToggleCalibrationCommand.ExecuteAsync(null);
+        Assert.False(show.Timeline.IsOutputOn);
+        Assert.False(show.Timeline.IsPlaying);
+        Assert.True(show.Music!.Calibration.IsRunning, show.Music.Calibration.Status);
+
+        await show.PlayPauseCommand.ExecuteAsync(null); // and Play ends the calibration: one thing drives the lights
+        Assert.False(show.Music.Calibration.IsRunning);
+        Assert.True(show.Timeline.IsOutputOn, show.Status);
+    }
+
+    [AvaloniaFact]
+    public void Without_an_installation_the_calibration_says_what_to_do()
+    {
+        _ws.DeleteInstallation("a");
+        _show.Entered();
+        Assert.Null(_show.Selected);
+        _show.ToggleCalibrationCommand.Execute(null);
+        Assert.False(_show.Music!.Calibration.IsRunning);
+        Assert.Equal("Pick an installation first (create one on the Installations screen).", _show.Music.Status);
+    }
+
+    [Fact]
+    public void The_status_line_shows_what_was_said_last()
+    {
+        var show = _show;
+        Assert.Equal(show.Timeline.Status, show.Status);
+        show.Effects.SaveShowCommand.Execute(null);
+        Assert.StartsWith("Saved", show.Status);
+        show.Timeline.GroupSelectionCommand.Execute(null); // nothing is selected: it says so
+        Assert.StartsWith("Select the clips", show.Status);
+        Assert.Equal(show.Timeline.Status, show.Status);
+    }
+
+    [AvaloniaFact]
+    public void The_page_has_the_active_parts_installation()
+    {
+        var b = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", Leds, ColorFormat.Rgb)]);
+        _ws.SaveInstallation("b", b);
+        var show = _show;
+        show.Entered();
+        var raised = new List<string?>();
+        show.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        Assert.Equal("a", show.Selected!.Id);
+        show.Selected = show.Installations.Single(i => i.Id == "b");
+        Assert.Equal("b", show.Timeline.Selected!.Id);
+        Assert.Contains(nameof(IInstallationPage.Selected), raised); // the shell shares it on this
+    }
+
+    [AvaloniaFact]
+    public void The_show_screen_renders_with_the_transport_right_above_the_lanes()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+
+        var view = Assert.Single(window.GetVisualDescendants().OfType<ShowView>());
+        Assert.Single(view.GetVisualDescendants().OfType<PointCloudView>());
+        Assert.Single(view.GetVisualDescendants().OfType<TimelineLanes>());
+        Assert.Single(view.GetVisualDescendants().OfType<EffectLibraryView>());
+        Control transport = Named<Control>(view, "Transport"), lanes = Named<Control>(view, "LanesHost");
+        Assert.Equal(Grid.GetRow(transport) + 1, Grid.GetRow(lanes));
+        Assert.Same(transport.Parent, lanes.Parent);
+        Assert.Equal(["|◀", "◀|", "▶", "|▶", "■"], transport.GetVisualDescendants().OfType<Button>().Where(b => b.GetType() == typeof(Button)).Select(b => b.Content as string));
+        Assert.True(Named<Control>(view, "LeftPanel").IsEffectivelyVisible && Named<Control>(view, "RightPanel").IsEffectivelyVisible);
+        Assert.True(transport.Bounds.Bottom <= lanes.Bounds.Top + 0.5);
+
+        // The help marker of the lanes stands at the end of the transport, not a paragraph across the screen.
+        var help = transport.GetVisualDescendants().OfType<Help>().Single();
+        Assert.Contains("**Space** play or pause", help.Text);
+        Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text?.StartsWith("Top band") == true);
+    }
+
+    [AvaloniaFact]
+    public void Show_keys_move_the_playhead_only_outside_text_boxes()
+    {
+        var (window, view) = Open(1400);
+        var timeline = _show.Timeline;
+        var lanes = view.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        Assert.True(lanes.Focus());
+
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        Assert.Equal(timeline.FrameSeconds, timeline.Position, 9);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+        Assert.Equal(timeline.FrameSeconds + 1, timeline.Position, 9); // no beats: a second
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+        window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+        Assert.Equal(0, timeline.Position, 9);
+
+        // In a text box the keys are the text box's.
+        var search = view.GetVisualDescendants().OfType<EffectLibraryView>().Single().GetVisualDescendants().OfType<TextBox>().First();
+        Assert.True(search.Focus());
+        timeline.SetLoopRange(2, 5);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, timeline.Position);
+        Assert.False(_show.IsPlaying || timeline.IsOutputOn);
+        Assert.NotNull(timeline.LoopRange);
+
+        // Esc in the lanes clears the loop selection.
+        Assert.True(lanes.Focus());
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Assert.Null(timeline.LoopRange);
+
+        // While a scene is edited there is no playhead to step.
+        _show.EditedScene = _show.Effects.Scenes[0];
+        Dispatcher.UIThread.RunJobs();
+        Named<Control>(view, "Transport").GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyEnabled).Focus();
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        Assert.Equal(0, timeline.Position);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_press_in_the_lanes_ends_scene_editing()
+    {
+        var (window, view) = Open(1400);
+        _show.EditedScene = _show.Effects.Scenes[0];
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ShowMode.Scene, _show.Mode);
+        var lanes = view.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        var at = lanes.TranslatePoint(new Point(200, 70), window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ShowMode.Timeline, _show.Mode);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_right_panel_shows_the_layers_of_a_scene_or_the_clip_of_the_timeline()
+    {
+        var (window, view) = Open(1400);
+        List<string?> Headings() => [.. Named<Control>(view, "RightPanel").GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible && t.Classes.Contains("h")).Select(t => t.Text)];
+        _show.Timeline.AddClipCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("Clip", Headings());
+        Assert.DoesNotContain("Layers (bottom first)", Headings());
+
+        _show.EditedScene = _show.Effects.Scenes[0];
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains("Layers (bottom first)", Headings());
+        Assert.DoesNotContain("Clip", Headings());
+        Assert.Single(view.GetVisualDescendants().OfType<LayerEditorView>(), e => e.IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_narrow_window_keeps_the_panels_behind_buttons()
+    {
+        var (window, view) = Open(600);
+        Control left = Named<Control>(view, "LeftPanel"), right = Named<Control>(view, "RightPanel");
+        Assert.False(left.IsEffectivelyVisible);
+        Assert.False(right.IsEffectivelyVisible);
+        Assert.True(view.GetVisualDescendants().OfType<TimelineLanes>().Single().IsEffectivelyVisible);
+        var toggles = Named<Control>(view, "Transport").GetVisualDescendants().OfType<ToggleButton>().Where(t => t is not CheckBox).ToList();
+        Assert.Equal(["Effects", "Properties"], toggles.Select(t => t.Content as string));
+        Assert.All(toggles, t => Assert.True(t.IsEffectivelyVisible));
+
+        _show.LeftOpen = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(left.IsEffectivelyVisible);
+        Assert.False(right.IsEffectivelyVisible);
+        _show.RightOpen = true; // one at a time: they would cover each other
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(_show.LeftOpen);
+        Assert.True(right.IsEffectivelyVisible);
+        Assert.False(left.IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_wide_window_has_no_panel_buttons()
+    {
+        var (window, view) = Open(1400);
+        var toggles = Named<Control>(view, "Transport").GetVisualDescendants().OfType<ToggleButton>().Where(t => t is not CheckBox).ToList();
+        Assert.Equal(2, toggles.Count);
+        Assert.All(toggles, t => Assert.False(t.IsEffectivelyVisible));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task The_music_strip_waveform_seeks_the_timeline()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _show.Timeline.LoadMusicAsync(song);
+        Assert.NotNull(_show.Timeline.Music);
+        var (window, view) = Open(1400);
+
+        var strip = Named<Control>(view, "MusicStrip");
+        var wave = strip.GetVisualDescendants().OfType<WaveformView>().Single();
+        Assert.Same(_show.Timeline.Music!.WaveformPeaks, wave.Peaks);
+        Assert.Same(_show.Timeline.Music.Beats, wave.Beats);
+        Assert.Contains(strip.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "song.wav");
+
+        wave.SeekCommand!.Execute(4.0);
+        Assert.Equal(4, _show.Timeline.Position);
+        Assert.Equal(4, _player.PositionSeconds);
+        Assert.Equal(4, wave.Position);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_top_bar_has_undo_on_the_show_page_only()
+    {
+        var shell = App.CreateShell(_ws, _settings);
+        var window = new Window { Width = 1400, Height = 800, Content = new MainView { DataContext = shell } };
+        window.Show();
+        var bar = Named<StackPanel>(window, "UndoBar");
+        Button Undo() => bar.Children.OfType<Button>().First();
+
+        shell.NavigateCommand.Execute("Show");
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(bar.IsEffectivelyVisible);
+        Assert.False(Undo().IsEffectivelyEnabled);
+        shell.ShowPage!.Effects.AddLayerCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Undo().IsEffectivelyEnabled);
+        Undo().Command!.Execute(null);
+        Assert.Single(shell.ShowPage.Effects.Layers);
+        Assert.Equal("Undo (Ctrl+Z), up to 50 steps", ToolTip.GetTip(Undo()));
+
+        shell.NavigateCommand.Execute("Bake");
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(bar.IsEffectivelyVisible);
+        Assert.True(shell.HasShowFile);
+    }
+}
