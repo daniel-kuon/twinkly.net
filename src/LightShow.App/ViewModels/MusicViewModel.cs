@@ -318,6 +318,19 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
         catch (Exception e) { Status = e.Message; }
     }
 
+    /// <summary>Takes the player's place as it is, after something else moved it (the timeline's playhead): the
+    /// beats skipped over do not count.</summary>
+    public void Resync()
+    {
+        if (FilePath == null || Calibration.IsRunning) return;
+        try
+        {
+            _lastPosition = Position = _player.PositionSeconds;
+            UpdateMeters();
+        }
+        catch (Exception) { /* the next Tick tries again */ }
+    }
+
     /// <summary>Follows the player: playhead, meters, beats, the end of the song. Runs about 30 times a second while
     /// the screen shows.</summary>
     public void Tick()

@@ -1401,6 +1401,7 @@ public sealed class TimelineTests : IDisposable
         Assert.Equal("0:00.00", TimelineViewModel.Clock(0));
         Assert.Equal("1:01.50", TimelineViewModel.Clock(61.5));
         Assert.Equal("1:00.00", TimelineViewModel.Clock(59.999));
+        Assert.Equal("1:00.00", TimelineViewModel.Clock(59.996));
         Assert.Equal("10:00.00", TimelineViewModel.Clock(600));
     }
 
@@ -1523,5 +1524,78 @@ public sealed class TimelineTests : IDisposable
         Assert.False(_vm.IsOutputOn);
         Assert.False(_engine.IsRunning);
         Assert.Equal("No audio output.", _vm.Status);
+    }
+
+    [Fact]
+    public void Frame_steps_land_on_whole_frames()
+    {
+        _vm.Length = 10;
+        _vm.SeekCommand.Execute(1.1); // a click between two frames
+        _vm.StepFrame(1);
+        Assert.Equal(1.25, _vm.Position, 9);
+        _vm.SeekCommand.Execute(1.1);
+        _vm.StepFrame(-1);
+        Assert.Equal(1.0, _vm.Position, 9); // the start of the frame it was in
+
+        _vm.SeekCommand.Execute(0.0);
+        _vm.Fps = 30;
+        for (int i = 0; i < 100; i++) _vm.StepFrame(1);
+        Assert.Equal(100, _vm.FrameNumber);
+        for (int i = 0; i < 100; i++) _vm.StepFrame(-1);
+        Assert.Equal(0, _vm.FrameNumber);
+        Assert.Equal(0, _vm.Position);
+
+        _vm.Fps = double.NaN;
+        Assert.True(double.IsFinite(_vm.FrameSeconds));
+        _vm.StepFrame(1);
+        Assert.Equal(_vm.FrameSeconds, _vm.Position, 9);
+    }
+
+    [Fact]
+    public async Task Frame_steps_at_the_ends_pause_and_hold_the_frame()
+    {
+        _vm.Length = 10;
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _vm.StepFrame(-1); // at 0, playing
+        Assert.False(_vm.IsPlaying);
+        Assert.Equal(0, _vm.Position);
+
+        _vm.SeekCommand.Execute(_vm.Length);
+        _vm.StepFrame(1);
+        Assert.Equal(_vm.Length, _vm.Position);
+        Assert.True(_vm.IsOutputOn);
+        Assert.True(_engine.IsRunning);
+    }
+
+    [Fact]
+    public async Task Steps_while_playing_start_from_where_the_playback_is_now()
+    {
+        _vm.Length = 10;
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _time.Advance(TimeSpan.FromSeconds(1)); // no tick since: the playhead shown is still at 0
+        _vm.StepFrame(1);
+        Assert.Equal(1.25, _vm.Position, 6);
+        await _vm.StopCommand.ExecuteAsync(null);
+
+        var beats = await Song();
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        _player.PositionSeconds = 3.1;
+        _vm.StepBeat(1);
+        Assert.Equal(beats.First(b => b > 3.1 + 1e-6), _vm.Position);
+    }
+
+    [Fact]
+    public async Task Beats_skipped_by_moving_the_playhead_do_not_count()
+    {
+        await Song();
+        _vm.Tick();
+        int before = _vm.MusicPlayer!.BeatCount;
+        _vm.SeekCommand.Execute(5.0);
+        _vm.Tick();
+        _vm.StepBeat(4);
+        _vm.Tick();
+        Assert.Equal(before, _vm.MusicPlayer.BeatCount);
+        Assert.Equal(_vm.Position, _vm.MusicPlayer.Position);
     }
 }

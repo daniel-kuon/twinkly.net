@@ -358,7 +358,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     }
 
     /// <summary>How long one frame of <see cref="Fps"/> lasts, in seconds.</summary>
-    public double FrameSeconds => 1 / Math.Clamp(Fps, 1, 60);
+    public double FrameSeconds => 1 / Math.Clamp(double.IsFinite(Fps) ? Fps : 15, 1, 60);
     /// <summary>The frame the playhead is in, counted from 0.</summary>
     public int FrameNumber => (int)Math.Floor(Position / FrameSeconds + 1e-6);
     public string FrameText => $"frame {FrameNumber}";
@@ -1488,13 +1488,27 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     /// the output on the lights hold that frame; it starts no output.</summary>
     public void StepFrame(int frames)
     {
-        if (IsPlaying) Pause();
-        Seek(Position + frames * FrameSeconds);
+        if (IsPlaying)
+        {
+            Pause();
+            CatchUp();
+        }
+        // Onto the frame grid: back from between two frames goes to the start of the frame the playhead is in.
+        if (frames < 0 && Position - FrameNumber * FrameSeconds > 1e-6) frames++;
+        Seek((FrameNumber + frames) * FrameSeconds);
+    }
+
+    /// <summary>Brings <see cref="Position"/> to where playback is now: it is as old as the last <see cref="Tick"/>.</summary>
+    private void CatchUp()
+    {
+        try { Position = Math.Clamp(Now, 0, Length); }
+        catch (Exception) { /* the player is gone: the last known place stands */ }
     }
 
     private void Step(double notches, bool byBeats, double seconds)
     {
         if (notches == 0 || !double.IsFinite(notches)) return;
+        if (IsPlaying) CatchUp();
         if (!byBeats || Music is not { Beats: { Length: > 0 } beats })
         {
             Seek(Position + notches * seconds);
@@ -1530,6 +1544,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
         }
         catch (Exception e) { Status = e.Message; }
         Position = seconds;
+        _music?.Resync(); // the beats skipped over do not count
     }
 
     /// <summary>Follows the clock: the playhead, the end of the loop selection (where playback starts over at its
