@@ -393,10 +393,10 @@ transport row open them over the middle, **Close** in the panel shuts them again
 The screen edits either the **timeline** (the usual state) or one **scene**. Selecting a scene under **Scenes**
 switches to it: a blue line "Editing scene '…'" appears above the timeline's bar, the right panel shows the scene's
 layers, and ▶ plays the scene. **Back to the timeline** on that line returns. Switching stops what the other one
+lit.
+
 A third thing it can edit is a **designed effect** (green line "Designing '…': every use follows."), see
 [Designed effects](#designed-effects-my-effects).
-
-lit.
 
 ### The show file, autosave and undo
 
@@ -663,11 +663,12 @@ own values of a group copy) colors what you type and offers the names you can us
 - **List of names**: while you type a name, the names that start with it open under the box, each with what it
   is: `clamp(x, lo, hi)  x kept between lo and hi`. **↑ ↓** pick, **Enter** or **Tab** (or a tap) puts the name
   in, a function with its opening bracket; **Esc** closes the list. Typing on narrows it.
-- **Ctrl+Space** lists every name the box knows, with the one that fits the word at the caret picked. A parameter
+- **Ctrl+Space** (or **Alt+↓**) lists every name the box knows, with the one that fits the word at the caret picked. A parameter
   formula knows `t`, the music inputs, the functions and `pi`; an Expression box also knows the per-LED variables;
   inside the designer both list the effect's parameters first.
 - While the list is closed, every key does what it does in any text box. While it is open, the keys above belong
-  to the list: Enter takes the name and does nothing else.
+  to the list: Enter takes the name and does nothing else. Only when the name is fully typed already (`t`, with
+  `tan` and `treble` still listed) Enter closes the list and is the usual Enter.
 
 #### Effects with more to say
 

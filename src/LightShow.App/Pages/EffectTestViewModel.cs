@@ -567,7 +567,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
         if (ReferenceEquals(design, EditedDesign)) return;
         if (design != null) _document.Quiet(() => design.Layers ??= []); // a design built in code without a list: never the scene's layers in its place
         _ctx.Design = design;
-        Designer = design == null ? null : new DesignerViewModel(design, _show, (joins, change) => Operation(joins, () => Edit(change)), DesignChanged, _ctx.Palettes);
+        Designer = design == null ? null : new DesignerViewModel(design, _show, (joins, change) => Operation(joins, () => Edit(change)), DesignChanged, _ctx.Palettes, DescriptionsChanged);
         EditedDesign = design;
         RebuildLayers();
         Library.Reload();
@@ -577,13 +577,19 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <param name="names">The parameters' names or types changed: the layer editors show their formulas (and what is wrong with them) again.</param>
     private void DesignChanged(bool names)
     {
-        _ctx.ForgetCatalogs(); // one new list of names for all the formula boxes, here and not while a formula is typed
-        if (names) RebuildLayers();
-        else
+        if (names)
         {
-            foreach (var layer in Layers) layer.UseCatalogs(); // a description shows in the boxes' lists
-            Library.Reload();
+            _ctx.ForgetCatalogs(); // one new list of names for all the formula boxes, here and not while a formula is typed
+            RebuildLayers();
         }
+        else Library.Reload();
+    }
+
+    /// <summary>A parameter's label or description was set: the formula boxes show it in their lists.</summary>
+    private void DescriptionsChanged()
+    {
+        _ctx.ForgetCatalogs();
+        foreach (var layer in Layers) layer.UseCatalogs();
     }
 
     /// <summary>After undo or another show: the designer goes on with the design of the same id among the new objects,

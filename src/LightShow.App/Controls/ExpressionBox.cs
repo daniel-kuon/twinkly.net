@@ -6,14 +6,16 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.Utilities;
 using LightShow.Effects;
 
 namespace LightShow.App.Controls;
 
 /// <summary>A text box for one formula: the names are colored by what they are (<see cref="ExpressionPresenter"/>), and a
-/// list of the names that fit opens under it while a name is typed; Ctrl+Space lists them all. Up/Down pick, Enter, Tab
-/// or a tap accept, Esc closes. While the list is closed every key is the text box's as usual. Its template is in
+/// list of the names that fit opens under it while a name is typed; Ctrl+Space or Alt+Down lists them all. Up/Down pick,
+/// Enter, Tab or a tap accept, Esc closes. While the list is closed every key is the text box's as usual. Its template is in
 /// App.axaml.</summary>
 public class ExpressionBox : TextBox
 {
@@ -26,12 +28,16 @@ public class ExpressionBox : TextBox
     private ExpressionPresenter? _presenter;
     private bool _accepting;
     private bool _ctrlSpace; // Ctrl+Space is down: the space it may type is not text
+    private bool _typing;    // the text box is handling a key or text: a change of the text now is the user's
+    private bool _pasting;   // a paste was asked for: the clipboard's text arrives later
+    private bool _pending;   // the list is to be looked at again once the edit is through
 
     public ExpressionBox()
     {
         Classes.Add("mono");
         // Before the text box, and before anything that takes Enter as "commit": the keys of an open list never get there.
         AddHandler(KeyDownEvent, OnListKey, RoutingStrategies.Tunnel);
+        AddHandler(PastingFromClipboardEvent, (_, _) => _pasting = true);
     }
 
     public ExpressionCatalog? Catalog
@@ -73,28 +79,30 @@ public class ExpressionBox : TextBox
             _presenter?.Recolor();
             Close();
         }
-        // What is typed arrives as a new text, whatever it was typed with (keys, a soft keyboard, paste).
-        else if (change.Property == TextProperty && IsFocused && !_accepting)
-            Suggest(EditEnd(change.GetOldValue<string?>() ?? "", change.GetNewValue<string?>() ?? ""));
-        else if (change.Property == CaretIndexProperty && IsCompletionOpen && !_accepting)
-            Suggest(CaretIndex);
+        // What the user types arrives as a new text, whatever it was typed with (keys, a soft keyboard, paste). A text
+        // set from outside (a binding, undo of the show) opens nothing.
+        else if (change.Property == TextProperty && (_typing || _pasting) && IsFocused && !_accepting)
+        {
+            _pasting = false;
+            if (_pending) return;
+            _pending = true;
+            // Once the edit is through: the text box moves the caret only after the text. Before the next key (input
+            // comes after normal jobs).
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_pending) return;
+                _pending = false;
+                if (IsFocused) Suggest();
+            });
+        }
+        else if (change.Property == CaretIndexProperty && IsCompletionOpen && !_accepting && !_pending)
+            Suggest();
     }
 
-    /// <summary>Where the caret is after an edit that made <paramref name="now"/> of <paramref name="old"/>: behind what
-    /// changed. Not CaretIndex: the text box moves that only after the text.</summary>
-    private static int EditEnd(string old, string now)
+    /// <summary>Lists the names that start with the word left of the caret; none, or only that very word: closes the list.</summary>
+    private void Suggest()
     {
-        int most = Math.Min(old.Length, now.Length), same = 0, tail = 0;
-        while (same < most && old[same] == now[same]) same++;
-        while (tail < most - same && old[^(tail + 1)] == now[^(tail + 1)]) tail++;
-        return now.Length - tail;
-    }
-
-    /// <summary>Lists the names that start with the word left of <paramref name="caret"/>; none, or only that very word:
-    /// closes the list.</summary>
-    private void Suggest(int caret)
-    {
-        string prefix = ExpressionCatalog.WordAt(Text ?? "", caret).Prefix;
+        string prefix = ExpressionCatalog.WordAt(Text ?? "", CaretIndex).Prefix;
         var fits = prefix.Length == 0 ? [] : Names.Complete(prefix);
         if (fits.Count == 0 || (fits.Count == 1 && fits[0].Name == prefix)) Close();
         else Open(fits, 0);
@@ -109,39 +117,59 @@ public class ExpressionBox : TextBox
         _popup.IsOpen = true;
     }
 
+    /// <summary>Lists every name, with the first that starts with the word at the caret picked.</summary>
+    private void OpenAll()
+    {
+        _pending = false;
+        string prefix = ExpressionCatalog.WordAt(Text ?? "", CaretIndex).Prefix;
+        var all = Names.Names;
+        int first = prefix.Length == 0 ? 0 : all.TakeWhile(n => !n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Count();
+        Open(all, first < all.Count ? first : 0);
+    }
+
     private void Close()
     {
+        _pending = false;
         Completions = [];
         if (_popup != null) _popup.IsOpen = false;
         if (_list != null) _list.ItemsSource = null;
     }
 
-    private void Accept()
+    /// <summary>Puts the picked name in place of the word at the caret, as an edit of the text box (its own undo takes
+    /// it back), and closes the list.</summary>
+    /// <returns>False if nothing was picked or the name is there already as it would be put: the text is as it was.</returns>
+    private bool Accept()
     {
-        if (SelectedCompletion is { } name)
-        {
-            _accepting = true;
-            try
-            {
-                var (text, caret) = ExpressionCatalog.Accept(Text ?? "", CaretIndex, name);
-                SetCurrentValue(TextProperty, text);
-                SetCurrentValue(CaretIndexProperty, caret);
-            }
-            finally { _accepting = false; }
-        }
+        var name = SelectedCompletion;
         Close();
+        string old = Text ?? "";
+        if (name == null) return false;
+        var (text, caret) = ExpressionCatalog.Accept(old, CaretIndex, name);
+        if (text == old && caret == CaretIndex) return false;
+        // What Accept replaced: from where the name starts to where the old text goes on.
+        int start = caret - name.Insert.Length, end = old.Length - (text.Length - caret);
+        _accepting = true;
+        try
+        {
+            SetCurrentValue(CaretIndexProperty, end);
+            SetCurrentValue(SelectionStartProperty, start);
+            SetCurrentValue(SelectionEndProperty, end);
+            SelectedText = name.Insert;
+        }
+        finally { _accepting = false; }
+        return true;
     }
 
     private void OnListKey(object? sender, KeyEventArgs e)
     {
         _ctrlSpace = false;
-        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control)
+        _pasting = false;
+        // Alt+Down as on a drop-down: for keyboards where Ctrl+Space is taken (it switches the input language on some).
+        bool ctrlSpace = e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control;
+        if (ctrlSpace || (e.Key == Key.Down && e.KeyModifiers == KeyModifiers.Alt))
         {
-            _ctrlSpace = true;
-            string prefix = ExpressionCatalog.WordAt(Text ?? "", CaretIndex).Prefix;
-            var all = Names.Names;
-            int first = prefix.Length == 0 ? 0 : all.TakeWhile(n => !n.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).Count();
-            Open(all, first < all.Count ? first : 0);
+            _ctrlSpace = ctrlSpace;
+            OpenAll();
             e.Handled = true;
             return;
         }
@@ -152,7 +180,8 @@ public class ExpressionBox : TextBox
                 _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + (e.Key == Key.Up ? -1 : 1), 0, Completions.Count - 1);
                 break;
             case Key.Enter or Key.Tab:
-                Accept();
+                // Enter on a name that is fully there already is the Enter of a text box: it commits at once.
+                if (!Accept() && e.Key == Key.Enter) return;
                 break;
             case Key.Escape:
                 Close();
@@ -161,6 +190,13 @@ public class ExpressionBox : TextBox
                 return;
         }
         e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        _typing = true;
+        try { base.OnKeyDown(e); }
+        finally { _typing = false; }
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
@@ -177,7 +213,9 @@ public class ExpressionBox : TextBox
             e.Handled = true;
             return;
         }
-        base.OnTextInput(e);
+        _typing = true;
+        try { base.OnTextInput(e); }
+        finally { _typing = false; }
     }
 
     protected override void OnLostFocus(FocusChangedEventArgs e)
@@ -191,9 +229,18 @@ public class ExpressionBox : TextBox
 /// Expr…Brush resources of App.axaml); operators keep the text's color. Caret, selection and input are the text box's own.</summary>
 public class ExpressionPresenter : TextPresenter
 {
+    private static readonly (TokenKind Kind, string Key)[] BrushKeys =
+    [
+        (TokenKind.Number, "ExprNumberBrush"), (TokenKind.Variable, "ExprVariableBrush"), (TokenKind.Music, "ExprMusicBrush"),
+        (TokenKind.Function, "ExprFunctionBrush"), (TokenKind.Parameter, "ExprParameterBrush"), (TokenKind.Constant, "ExprConstantBrush"),
+        (TokenKind.Unknown, "ExprErrorBrush"), (TokenKind.Error, "ExprErrorBrush"),
+    ];
+
     private IReadOnlyList<ExprToken> _tokens = [];
     private string? _tokenized;
     private ExpressionCatalog? _catalog;
+    private readonly Dictionary<TokenKind, IBrush> _brushes = [];
+    private ThemeVariant? _brushesOf; // the theme _brushes were looked up for
 
     /// <summary>The catalogue changed: the same text may read differently now.</summary>
     public void Recolor() => InvalidateTextLayout();
@@ -202,36 +249,47 @@ public class ExpressionPresenter : TextPresenter
     {
         string? text = Text;
         // ponytail: colors only for what the box is (one line from the left; then no width is needed to lay it out) and
-        // while nothing else styles the text (a composition, a password, a selection color). Otherwise the plain text.
+        // while nothing else styles the text (a composition, a password). Otherwise the plain text.
         if (TemplatedParent is not ExpressionBox box || string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(PreeditText)
             || (PasswordChar != default && !RevealPassword) || TextWrapping != TextWrapping.NoWrap
-            || TextAlignment is not (TextAlignment.Left or TextAlignment.Start) || FlowDirection != FlowDirection.LeftToRight
-            || (SelectionForegroundBrush != null && SelectionStart != SelectionEnd))
+            || TextAlignment is not (TextAlignment.Left or TextAlignment.Start) || FlowDirection != FlowDirection.LeftToRight)
             return base.CreateTextLayout();
 
         var catalog = box.Catalog ?? ExpressionCatalog.Formula;
         // Only a new text or catalogue is read again: the layout is also made anew when the caret or the selection moves.
         if (text != _tokenized || catalog != _catalog) (_tokens, _tokenized, _catalog) = (catalog.Tokenize(text), text, catalog);
 
+        // The brushes are looked up once per theme, not per token and layout.
+        if (_brushesOf != ActualThemeVariant)
+        {
+            _brushes.Clear();
+            foreach (var (kind, key) in BrushKeys)
+                if (this.TryFindResource(key, ActualThemeVariant, out object? found) && found is IBrush brush) _brushes[kind] = brush;
+            _brushesOf = ActualThemeVariant;
+        }
+
         var typeface = new Typeface(FontFamily, FontStyle, FontWeight, FontStretch, FontVariations);
-        var looks = new List<ValueSpan<TextRunProperties>>(_tokens.Count);
+        var looks = new List<ValueSpan<TextRunProperties>>(_tokens.Count + 2);
+        // Selected text in the selection's own color, if the theme has one: the names outside it keep theirs.
+        int from = Math.Min(SelectionStart, SelectionEnd), to = Math.Max(SelectionStart, SelectionEnd);
+        if (SelectionForegroundBrush == null || !ShowSelectionHighlight) to = from;
         foreach (var token in _tokens)
         {
-            bool wrong = token.Kind is TokenKind.Unknown or TokenKind.Error;
-            string? key = token.Kind switch
+            if (!_brushes.TryGetValue(token.Kind, out var brush)) continue;
+            var look = new GenericTextRunProperties(typeface, FontSize,
+                token.Kind is TokenKind.Unknown or TokenKind.Error ? TextDecorations.Underline : null, brush, fontFeatures: FontFeatures);
+            int start = token.Start, end = token.Start + token.Length;
+            if (to <= start || from >= end || from == to) looks.Add(new(start, end - start, look));
+            else
             {
-                TokenKind.Number => "ExprNumberBrush",
-                TokenKind.Variable => "ExprVariableBrush",
-                TokenKind.Music => "ExprMusicBrush",
-                TokenKind.Function => "ExprFunctionBrush",
-                TokenKind.Parameter => "ExprParameterBrush",
-                TokenKind.Constant => "ExprConstantBrush",
-                TokenKind.Unknown or TokenKind.Error => "ExprErrorBrush",
-                _ => null,
-            };
-            if (key == null || !this.TryFindResource(key, ActualThemeVariant, out object? found) || found is not IBrush brush) continue;
-            looks.Add(new(token.Start, token.Length, new GenericTextRunProperties(typeface, FontSize,
-                wrong ? TextDecorations.Underline : null, brush, fontFeatures: FontFeatures)));
+                if (start < from) looks.Add(new(start, from - start, look));
+                if (end > to) looks.Add(new(to, end - to, look));
+            }
+        }
+        if (from < to)
+        {
+            looks.Add(new(from, to - from, new GenericTextRunProperties(typeface, FontSize, foregroundBrush: SelectionForegroundBrush, fontFeatures: FontFeatures)));
+            looks.Sort((a, b) => a.Start.CompareTo(b.Start));
         }
         return new TextLayout(text, typeface, FontSize, Foreground, TextAlignment, TextWrapping, null, null, FlowDirection,
             double.PositiveInfinity, double.PositiveInfinity, LineHeight, LetterSpacing, 0, FontFeatures, looks);

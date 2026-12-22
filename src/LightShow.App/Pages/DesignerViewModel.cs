@@ -15,12 +15,13 @@ public sealed partial class DesignParamViewModel : ObservableObject
     private readonly Show _show;
     private readonly Action<object?, Action> _operation;
     private readonly Action<bool> _changed;
+    private readonly Action? _described;
     private readonly bool _loading = true;
 
     public DesignParamViewModel(DesignParam param, DesignedEffect design, Show show, Action<object?, Action> operation, Action<bool> changed,
-        IReadOnlyList<PaletteChoice> palettes)
+        IReadOnlyList<PaletteChoice> palettes, Action? described = null)
     {
-        (_param, _design, _show, _operation, _changed) = (param, design, show, operation, changed);
+        (_param, _design, _show, _operation, _changed, _described) = (param, design, show, operation, changed, described);
         (Name, Label, Description, Type, Unit) = (param.Name ?? "", param.Label ?? "", param.Description ?? "", param.Type, param.Unit ?? "");
         (Default, Min, Max, Step) = (Math.Round(param.Default, 5), Math.Round(param.Min, 5), Math.Round(param.Max, 5), Math.Round(param.Step, 5));
         Palettes = [.. palettes.Append(new PaletteChoice(param.Palette ?? "", [])).DistinctBy(p => p.Name)];
@@ -61,11 +62,13 @@ public sealed partial class DesignParamViewModel : ObservableObject
     [ObservableProperty] public partial string Description { get; set; }
     partial void OnDescriptionChanged(string value) => Describe(() => _param.Description = value ?? "", nameof(Description));
 
-    /// <summary>Stores what the formula boxes show beside the parameter's name in their lists, and has them read it again.</summary>
+    /// <summary>Stores what the formula boxes show beside the parameter's name in their lists (the description, or the
+    /// label while there is none), and has them read it again. The view sets both when the box is left or Enter is
+    /// pressed, not per key.</summary>
     private void Describe(Action change, string what)
     {
         Store(change, what);
-        if (!_loading) _changed(false);
+        if (!_loading) _described?.Invoke();
     }
 
     public IReadOnlyList<DesignParamType> Types { get; } = Enum.GetValues<DesignParamType>();
@@ -163,6 +166,7 @@ public sealed partial class DesignerViewModel : ObservableObject
     private readonly Show _show;
     private readonly Action<object?, Action> _operation;
     private readonly Action<bool> _changed;
+    private readonly Action? _described;
     private readonly IReadOnlyList<PaletteChoice> _palettes;
     private readonly bool _loading = true;
 
@@ -171,9 +175,12 @@ public sealed partial class DesignerViewModel : ObservableObject
     /// <param name="changed">Called after a change: with true if names or types of parameters changed (the formulas
     /// of the layers are to be shown again), with false if the effect list is to be read again.</param>
     /// <param name="palettes">The palettes a palette parameter's default is picked from.</param>
-    public DesignerViewModel(DesignedEffect design, Show show, Action<object?, Action> operation, Action<bool> changed, IReadOnlyList<PaletteChoice> palettes)
+    /// <param name="described">Called after the label or the description of a parameter changed: the formula boxes
+    /// list them. Nothing else follows those.</param>
+    public DesignerViewModel(DesignedEffect design, Show show, Action<object?, Action> operation, Action<bool> changed, IReadOnlyList<PaletteChoice> palettes,
+        Action? described = null)
     {
-        (_design, _show, _operation, _changed, _palettes) = (design, show, operation, changed, palettes);
+        (_design, _show, _operation, _changed, _palettes, _described) = (design, show, operation, changed, palettes, described);
         (Name, Description) = (design.Name ?? "", design.Description ?? "");
         design.Params ??= [];
         foreach (var p in design.Params.Where(p => p != null)) Params.Add(Item(p));
@@ -207,7 +214,7 @@ public sealed partial class DesignerViewModel : ObservableObject
 
     public ObservableCollection<DesignParamViewModel> Params { get; } = [];
 
-    private DesignParamViewModel Item(DesignParam p) => new(p, _design, _show, _operation, _changed, _palettes);
+    private DesignParamViewModel Item(DesignParam p) => new(p, _design, _show, _operation, _changed, _palettes, _described);
 
     /// <summary>Adds a parameter of that type, named "value", "color" or "palette", or the first free of "value2", "value3", …</summary>
     [RelayCommand(CanExecute = nameof(CanAddParam))]

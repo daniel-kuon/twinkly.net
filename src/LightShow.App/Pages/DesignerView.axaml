@@ -26,8 +26,9 @@
               <c:Help Grid.Column="1" Margin="4,0,8,0"
                       Text="Used in formulas: **speed**, or for a color **tint.r**, **tint.g**, **tint.b**. Letters and digits, starting with a letter." />
               <ComboBox Grid.Column="2" ItemsSource="{Binding Types}" SelectedItem="{Binding Type}" HorizontalAlignment="Stretch" ToolTip.Tip="What kind of value it is" />
-              <TextBox Grid.Column="3" Text="{Binding Label}" PlaceholderText="Label" Margin="6,0" ToolTip.Tip="The name the uses show; empty shows the name" />
-              <TextBox Grid.Column="4" Text="{Binding Description}" PlaceholderText="Description" ToolTip.Tip="Shown as the help of the parameter on the uses" />
+              <TextBox Grid.Column="3" Text="{Binding Label, UpdateSourceTrigger=LostFocus}" PlaceholderText="Label" Margin="6,0" ToolTip.Tip="The name the uses show; empty shows the name" />
+              <TextBox Name="ParamDescription" Grid.Column="4" Text="{Binding Description, UpdateSourceTrigger=LostFocus}" PlaceholderText="Description"
+                       ToolTip.Tip="Shown as the help of the parameter on the uses, and beside its name in the list of a formula box" />
               <Button Grid.Column="5" Classes="icon" Content="✕" Margin="6,0,0,0" ToolTip.Tip="Remove the parameter"
                       Command="{Binding $parent[ItemsControl].((p:DesignerViewModel)DataContext).RemoveParamCommand}" CommandParameter="{Binding}" />
             </Grid>
