@@ -416,6 +416,63 @@ public sealed class DevicesTests : IDisposable
         gate.SetResult();
     }
 
+    /// <summary>A device with a solid-color path whose frame sends can be made to never return.</summary>
+    private sealed class SolidHanging(VirtualDevice inner) : ILightDevice, ISolidColorOutput
+    {
+        public volatile Task? SendGate;
+        public int Hanging, OffCalls, SolidColors;
+        public string Id => inner.Id;
+        public string Name => inner.Name;
+        public int PixelCount => inner.PixelCount;
+        public ColorFormat ColorFormat => inner.ColorFormat;
+        public DeviceCapabilities Capabilities => inner.Capabilities;
+        public Task ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
+        public async Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
+        {
+            if (SendGate is not { } gate) return;
+            Interlocked.Increment(ref Hanging);
+            await gate.ConfigureAwait(false);
+        }
+        public Task SetSolidColorAsync(Rgb color, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref SolidColors);
+            return Task.CompletedTask;
+        }
+        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
+        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
+        public Task SetOffAsync(CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref OffCalls);
+            return Task.CompletedTask;
+        }
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task The_frame_rate_test_starts_no_new_output_on_a_device_that_hangs_in_a_send()
+    {
+        var gate = new TaskCompletionSource();
+        var hung = new SolidHanging(new VirtualDevice("ff", Leds));
+        var test = new FrameRateTestViewModel(hung, Tree, _ => { }, _time);
+        Assert.Null(test.Levels[^1].Fraction); // the last level flashes in solid color: it needs an output of its own
+        await test.StartCommand.ExecuteAsync(null);
+        for (int i = 0; i < test.Levels.Count - 2; i++) await test.SkipLevelCommand.ExecuteAsync(null);
+        hung.SendGate = gate.Task; // from here on a frame never returns, whatever its token says
+        while (Volatile.Read(ref hung.Hanging) == 0)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1, Ct);
+        }
+
+        await Advance(test.SkipLevelCommand.ExecuteAsync(null), TimeSpan.FromSeconds(1)); // on to the solid level
+
+        Assert.Equal("'Tree' is still busy sending; its lights may still be on.", test.Notice);
+        Assert.False(test.IsRunning);
+        Assert.Equal(0, Volatile.Read(ref hung.SolidColors)); // nothing was sent over the send that hangs
+        Assert.Equal(0, Volatile.Read(ref hung.OffCalls));
+        gate.SetResult();
+    }
+
     private static readonly DeviceInfo Wall = new("bb", "virtual", "10.0.0.2", "Wall", 20, ColorFormat.Rgb);
 
     private async Task Advance(Task running, TimeSpan step)

@@ -319,6 +319,40 @@ public sealed class OutputEngineTests
     }
 
     [Fact]
+    public async Task What_is_said_about_hung_devices_is_added_to_an_earlier_failure_and_clipped()
+    {
+        string[] ids = [new string('a', 30), new string('b', 30)];
+        Flaky[] bad = [.. ids.Select(id => new Flaky(new VirtualDevice(id, Leds)))];
+        var deaf = new Flaky(new VirtualDevice("deaf", Leds));
+        foreach (var d in bad.Append(deaf)) _net[d.Id] = d;
+        using var hold = new ManualResetEventSlim();
+        _engine.StatusChanged += () => { if (_engine.Status == OutputStatus.Reconnecting) hold.Wait(TimeSpan.FromSeconds(10)); };
+        await Start();
+        _engine.Play(TestPattern.Chase);
+        await Step();
+        await Until(() => bad.All(d => d.Inner.SentFrames.Count > 0), "the devices to be lit");
+
+        foreach (var d in bad) d.Down = true;
+        await StepUntil(() => _engine.Status == OutputStatus.Reconnecting, "reconnecting");
+        var gate = new TaskCompletionSource();
+        foreach (var d in bad) d.SendGate = gate.Task;
+        await StepUntil(() => bad.All(d => Volatile.Read(ref d.Hanging) > 0), "both to hang in a send");
+        hold.Set();
+        await StepUntil(() => bad.All(d => d.Connects > 1), "the old outputs to be given up");
+        deaf.OffFails = true; // and a third one cannot be switched off
+
+        await _engine.StopAsync();
+
+        Assert.All(bad, d => Assert.Equal(0, Volatile.Read(ref d.OffCalls)));
+        string text = _engine.StatusText;
+        Assert.StartsWith("The lights could not be switched off: no answer '", text); // the earlier failure stays
+        Assert.Contains(text[49], "ab");
+        Assert.Equal(120, text.Length);
+        Assert.EndsWith("…", text);
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task A_timeline_shows_its_first_frame_while_the_latency_puts_it_before_the_start()
     {
         await Start();
@@ -437,7 +471,7 @@ public sealed class OutputEngineTests
     /// <summary>A device without a solid-color path that can be switched to not answering.</summary>
     private sealed class Flaky(VirtualDevice inner) : ILightDevice
     {
-        public volatile bool Down;
+        public volatile bool Down, OffFails;
         /// <summary>While set, a send does not return before it completes, whatever its token says.</summary>
         public volatile Task? SendGate;
         public int Connects, Hanging, OffCalls;
@@ -469,7 +503,7 @@ public sealed class OutputEngineTests
         public Task SetOffAsync(CancellationToken ct = default)
         {
             Interlocked.Increment(ref OffCalls);
-            return Try(() => inner.SetOffAsync(ct));
+            return OffFails ? Task.FromException(new IOException("no answer")) : Try(() => inner.SetOffAsync(ct));
         }
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }

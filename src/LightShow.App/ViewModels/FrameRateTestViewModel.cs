@@ -215,6 +215,12 @@ public sealed partial class FrameRateTestViewModel : ObservableObject
             int stops = _stops;
             if (output != null) await output.DisposeAsync();
             if (stops != _stops) return; // stopped meanwhile
+            if (output is { Abandoned: true }) // still inside a send that would not end: a new output would send over it
+            {
+                await StopAsync();
+                Notice = NetText.OneLine($"'{NetText.OneLine(DeviceName, 40)}' is still busy sending; its lights may still be on.", 120, "…");
+                return;
+            }
             output = new DeviceOutput(_device, FrameCostModel.Unlimited, mode, _time); // unlimited: the test sets the rate
             output.Error += (id, e) =>
             {

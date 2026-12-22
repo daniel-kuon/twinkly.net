@@ -447,21 +447,54 @@ public sealed class TopBarTests : IDisposable
     [Fact]
     public async Task Turn_off_switches_the_lights_off_even_if_the_screen_hangs_while_stopping()
     {
-        var device = new VirtualDevice("dev-a", 8);
+        var gate = new TaskCompletionSource();
+        var device = new FlakyDevice(new VirtualDevice("dev-a", 8)) { OffGate = gate.Task }; // slow to switch off
         var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
         var page = new SlowPage("A"); // never done leaving
         var startup = new StartupInfo();
         var shell = new ShellViewModel([page], startup, engine) { LeaveWait = TimeSpan.FromMilliseconds(50) };
         await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: TestContext.Current.CancellationToken, owner: "a test");
 
-        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        for (int i = 0; i < 1000 && shell.LightsOn; i++) await Task.Delay(5, TestContext.Current.CancellationToken);
+        var off = shell.TurnOffCommand.ExecuteAsync(null);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (Volatile.Read(ref device.OffCalls) == 0) // the screen got its 50 ms; now the output is stopping
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), "The output was never stopped.");
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+        await Task.Delay(200, TestContext.Current.CancellationToken); // well past LeaveWait
+        Assert.Equal(1, page.Entries); // not entered again while the lights are still going off
+        Assert.True(shell.IsLeaving);
 
+        gate.SetResult();
+        await off.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.False(shell.LightsOn);
-        Assert.True(device.IsOff);
+        Assert.True(device.Inner.IsOff);
+        Assert.Equal(2, page.Entries);
         Assert.Contains("'A' is taking long to stop", startup.Notice);
         Assert.False(shell.IsLeaving);
         page.Left.SetResult();
+    }
+
+    [Fact]
+    public async Task A_shutdown_that_cannot_wait_can_be_followed_by_another_in_the_same_process()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var device = new FlakyDevice(new VirtualDevice("dev-a", 8));
+        var session = new DeviceSession((_, _) => device);
+        await session.ConnectAsync("virtual", "x", ct: ct);
+        var page = new SlowPage("A");
+        var shell = new ShellViewModel([page], new StartupInfo(), new OutputEngine(session, post: a => a()), session: session);
+
+        shell.ShutdownNow(TimeSpan.FromSeconds(2)); // Android: the activity is finished
+        Assert.Equal(1, Volatile.Read(ref device.OffCalls));
+        Assert.True(shell.IsClosing); // the screen is still stopping
+        page.Left.SetResult();
+        await Until(() => !shell.IsClosing, "the shutdown to complete"); // the activity may be started again: usable
+        Assert.True(shell.CanInteract);
+
+        shell.ShutdownNow(TimeSpan.FromSeconds(2)); // finished again in the same process
+        Assert.Equal(2, Volatile.Read(ref device.OffCalls));
     }
 
     [Fact]

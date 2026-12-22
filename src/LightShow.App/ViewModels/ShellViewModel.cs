@@ -159,14 +159,16 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>The screen that was left stops first; only then the new one is entered, so their device commands
     /// never overlap.</summary>
-    /// <param name="stopOutput">The live output is stopped as well, once <paramref name="old"/> has stopped.</param>
+    /// <param name="stopOutput">The live output is stopped as well, once <paramref name="old"/> has stopped (or has
+    /// had <see cref="LeaveWait"/> to); <paramref name="now"/> is entered when the output has.</param>
     private async Task SwitchAsync(PageViewModel? old, PageViewModel now, bool stopOutput = false)
     {
         var all = _leaving = Task.WhenAll(_leaving, Leave(old, stopOutput)); // also one that was left before and is not done yet
         if (!all.IsCompleted)
         {
             IsLeaving = true;
-            try { await all.WaitAsync(LeaveWait); }
+            // With stopOutput the leave bounds the screen itself, and the output's stop is bounded by the engine.
+            try { await all.WaitAsync(stopOutput ? Timeout.InfiniteTimeSpan : LeaveWait); }
             catch (TimeoutException)
             {
                 // A screen that hangs while stopping (a device that does not answer) must not lock the app. What it
@@ -174,7 +176,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 if (_leaving == all)
                 {
                     _leaving = Task.CompletedTask;
-                    _startup.Notice = $"'{old?.Title}' is taking long to stop what it was doing. If the lights are still on, wait a moment before using them here.";
+                    _startup.Notice = SlowToStop(old);
                 }
             }
             if (_leaving != all && _leaving != Task.CompletedTask) return; // left again meanwhile: that switch goes on from here
@@ -193,17 +195,22 @@ public sealed partial class ShellViewModel : ObservableObject
         (now as InstallationsViewModel)?.Refresh();
     }
 
+    private static string SlowToStop(PageViewModel? page) =>
+        $"'{page?.Title}' is taking long to stop what it was doing. If the lights are still on, wait a moment before using them here.";
+
     private async Task Leave(PageViewModel? page, bool stopOutput = false)
     {
         var left = Quiet();
-        if (stopOutput && _output != null)
+        if (!stopOutput || _output == null)
         {
-            // The screen first, so that it stops in its own order. One that hangs does not keep the lights on.
-            try { await left.WaitAsync(LeaveWait); }
-            catch (TimeoutException) { }
-            await _output.StopAsync(); // never throws
+            await left;
+            return;
         }
-        await left;
+        // The screen first, so that it stops in its own order. One that hangs does not keep the lights on, and is
+        // not waited for any longer: what it still holds, it holds through the hardware lease.
+        try { await left.WaitAsync(LeaveWait); }
+        catch (TimeoutException) { _startup.Notice = SlowToStop(page); }
+        await _output.StopAsync(); // never throws
 
         async Task Quiet()
         {
@@ -238,10 +245,11 @@ public sealed partial class ShellViewModel : ObservableObject
         LightsOffNow(limit);
 
         // Android keeps the process, and with it this shell, when the activity is finished and started again.
+        // So the next finish shuts down again, lights off included.
         async Task ReopenAsync(Task shutdown)
         {
             await shutdown;
-            IsClosing = false;
+            (IsClosing, _shutDown) = (false, false);
         }
     }
 

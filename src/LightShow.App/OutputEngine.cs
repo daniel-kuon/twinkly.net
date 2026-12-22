@@ -307,7 +307,8 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
     private string Play(Run run, ITimer timer)
     {
         var frame = new Rgb[run.Inst.Leds.Count];
-        string end = "Stopped. The lights are off.";
+        const string off = "Stopped. The lights are off.";
+        string end = off;
         using (timer)
         {
             WaitHandle[] wake = [run.Stop.Token.WaitHandle, run.Tick];
@@ -364,8 +365,9 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             Task.WaitAll([.. failed.Select(id => TurnOffAsync(id))]);
         }
         catch (Exception) { /* TurnOffAsync does not throw; a device that throws synchronously might */ }
-        if (hung.Length > 0)
-            end = "The lights could not be switched off: " + string.Join(" ", hung.Select(id => $"'{id}' did not stop sending in time; its lights may still be on."));
+        if (hung.Length > 0) // added to what went wrong before, if anything did
+            end = NetText.OneLine((end == off ? "The lights could not be switched off:" : end) + " "
+                                  + string.Join(" ", hung.Select(id => $"'{id}' did not stop sending in time; its lights may still be on.")), 120, "…");
         return end;
     }
 

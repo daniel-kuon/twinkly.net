@@ -756,9 +756,12 @@ public sealed class ShowTests : IDisposable
             if (e.PropertyName == nameof(shell.CanPickInstallation)) raised.Add(shell.CanPickInstallation);
         };
 
+        var gate = new TaskCompletionSource();
+        _slow.OffGate = gate.Task; // the timeline's lights are still going off while this is looked at
         show.EditedScene = show.Effects.Scenes[0];
         Assert.True(show.IsSwitching);
         Assert.False(shell.CanPickInstallation);
+        gate.SetResult();
         await Until(() => !show.IsSwitching, "the timeline to be left");
         Assert.True(shell.CanPickInstallation);
         Assert.Equal([false, true], raised);
@@ -771,12 +774,15 @@ public sealed class ShowTests : IDisposable
         var show = _show;
         show.Entered();
         await show.PlayPauseCommand.ExecuteAsync(null);
+        var gate = new TaskCompletionSource();
+        _slow.OffGate = gate.Task; // the timeline's lights are still going off while this is looked at
         show.EditedScene = show.Effects.Scenes[0];
         Assert.True(show.IsSwitching);
         _ = show.LeaveAsync(); // to another screen and back at once
         _ws.SaveInstallation("b", _ws.LoadInstallation("a"));
         show.Entered();
         Assert.Single(show.Installations); // nothing is read yet: the timeline's lights are still going off
+        gate.SetResult();
 
         await Until(() => !show.IsSwitching, "the timeline to be left");
         Assert.Equal(2, show.Installations.Count);
