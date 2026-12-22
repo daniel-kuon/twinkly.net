@@ -137,6 +137,10 @@ public class ExpressionCatalogTests
         Assert.Equal(("1 + speed", 9), ExpressionCatalog.Accept("1 + ", 4, speed));        // nothing typed yet (Ctrl+Space)
         Assert.Equal(("sin(t)", 4), ExpressionCatalog.Accept("si(t)", 2, sin));            // no second bracket
         Assert.Equal(("speed", 5), ExpressionCatalog.Accept("", 7, speed));
+        var tintR = Named("tint.r");
+        Assert.Equal(("tint.r + 1", 6), ExpressionCatalog.Accept("tint.g + 1", 2, tintR));   // the caret inside a dotted name: all of it
+        Assert.Equal(("tint.r + 1", 6), ExpressionCatalog.Accept("tint.g + 1", 5, tintR));
+        Assert.Equal(("speed.5", 5), ExpressionCatalog.Accept("sp.5", 2, speed));            // a point that starts no member stays
     }
 
     [Fact]
@@ -161,6 +165,33 @@ public class ExpressionCatalogTests
     }
 
     [Fact]
+    public void A_formula_parameter_knows_the_design_parameters_but_no_led_variables()
+    {
+        var formula = ExpressionCatalog.For(false, [new() { Name = "speed" }, new() { Name = "tint", Type = DesignParamType.Color }]);
+        Assert.Equal(
+            [TokenKind.Variable, TokenKind.Operator, TokenKind.Parameter, TokenKind.Operator, TokenKind.Parameter, TokenKind.Operator,
+                TokenKind.Unknown, TokenKind.Operator, TokenKind.Music, TokenKind.Operator, TokenKind.Function, TokenKind.Operator,
+                TokenKind.Unknown, TokenKind.Operator],
+            formula.Tokenize("t * speed + tint.g + x + bass + sin(h)").Select(k => k.Kind));
+        foreach (string led in (string[])["x", "y", "z", "r", "a", "h", "i", "b"])
+            Assert.Equal([TokenKind.Unknown], ExpressionCatalog.Formula.Tokenize(led).Select(k => k.Kind));
+        Assert.Equal([TokenKind.Variable], ExpressionCatalog.Formula.Tokenize("t").Select(k => k.Kind));
+    }
+
+    [Fact]
+    public void Text_beyond_the_longest_formula_is_one_error()
+    {
+        string longest = string.Join("+", Enumerable.Repeat("1", ExpressionCompiler.MaxLength / 2)) + "+"; // 4096 characters
+        Assert.Equal(ExpressionCompiler.MaxLength, longest.Length);
+        var tokens = c.Tokenize(longest + new string('1', 1_000_000));
+        Assert.Equal(ExpressionCompiler.MaxLength + 1, tokens.Count);
+        Assert.Equal(new ExprToken(ExpressionCompiler.MaxLength, 1_000_000, TokenKind.Error), tokens[^1]);
+        Assert.DoesNotContain(TokenKind.Error, tokens.SkipLast(1).Select(k => k.Kind));
+        Assert.DoesNotContain(TokenKind.Error, c.Tokenize(longest + "1").SkipLast(1).Select(k => k.Kind));
+        Assert.Equal(new ExprToken(ExpressionCompiler.MaxLength - 1, 1, TokenKind.Error), c.Tokenize(longest)[^1]); // fits: the compiler's word
+    }
+
+    [Fact]
     public void Tokens_mark_where_a_formula_breaks()
     {
         var star = ExpressionCatalog.Formula.Tokenize("1 + * 2").Single(k => k.Start == 4);
@@ -181,7 +212,7 @@ public class ExpressionCatalogTests
         Assert.Equal([TokenKind.Error], Kinds(c, "1.2.3"));
         Assert.Equal([TokenKind.Unknown], Kinds(c, "Speed"));                                                  // names are case-sensitive
         Assert.Equal([TokenKind.Unknown], Kinds(ExpressionCatalog.PerLed, "speed"));                           // no design, no parameter
-        Assert.Equal([TokenKind.Variable], Kinds(ExpressionCatalog.Formula, "x"));                             // not offered there, but it compiles (as 0): no red
+        Assert.Equal([TokenKind.Unknown], Kinds(ExpressionCatalog.Formula, "x"));                              // reads 0 in a formula parameter: not a name there
         Assert.DoesNotContain(TokenKind.Error, Kinds(c, "clamp(sin(t * speed) ^ 2, 0, tint.r) >= -pi % 3"));
     }
 }

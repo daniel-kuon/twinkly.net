@@ -17,6 +17,8 @@ public sealed class ExpressionCatalog
 {
     private const string Operators = "+-*/%^(),<>=!";
 
+    // A description of a function the compiler does not have throws here, on first use of the catalogue (see Function);
+    // a function of the compiler without a description fails ExpressionCatalogTests.Every_name_of_the_language_is_listed.
     private static readonly ExpressionName[] BuiltIn =
     [
         Plain("x", ExpressionNameKind.Variable, "Position across, 0..1 of the bounding box"),
@@ -80,8 +82,8 @@ public sealed class ExpressionCatalog
         // Formula parameters are worked out once per frame, not per LED: only t and the music are worth offering there.
         names.AddRange(BuiltIn.Where(n => perLed || n.Kind != ExpressionNameKind.Variable || n.Name == Time));
         Names = names;
-        // Every built-in name colors as what it is, also one a formula parameter is not offered: it compiles there (as 0).
-        foreach (var n in BuiltIn) _kinds[n.Name] = Enum.Parse<TokenKind>(n.Kind.ToString());
+        // Only the listed names have a color: x in a formula parameter compiles, but reads 0 there, so it shows as unknown.
+        foreach (var n in names) _kinds[n.Name] = TokenOf(n.Kind);
 
         // Only what the compiler would read as this parameter: a name it reads whole, no built-in (those win), the first of a name.
         void Add(string name, string description)
@@ -115,11 +117,15 @@ public sealed class ExpressionCatalog
 
     /// <summary>The colored parts of <paramref name="text"/>, in order; blanks are in none. A name this catalogue's formulas
     /// cannot read is <see cref="TokenKind.Unknown"/>, a character the language has no use for <see cref="TokenKind.Error"/>,
-    /// and so is the part the compiler stops at (the last one if it stops at the end), unless that is an unknown name.</summary>
+    /// and so is the part the compiler stops at (the last one if it stops at the end), unless that is an unknown name.
+    /// What lies beyond <see cref="ExpressionCompiler.MaxLength"/> is one <see cref="TokenKind.Error"/>: the compiler
+    /// takes no longer text, and the list stays short whatever is pasted.</summary>
     public IReadOnlyList<ExprToken> Tokenize(string? text)
     {
         if (text == null) return [];
         var tokens = new List<ExprToken>();
+        int length = text.Length;
+        if (length > ExpressionCompiler.MaxLength) text = text[..ExpressionCompiler.MaxLength];
         for (int pos = 0; pos < text.Length;)
         {
             char c = text[pos];
@@ -148,7 +154,8 @@ public sealed class ExpressionCatalog
             tokens.Add(new(start, pos - start, kind));
         }
 
-        if (ExpressionCompiler.Check(text, Scope) is { } error)
+        if (length > text.Length) tokens.Add(new(text.Length, length - text.Length, TokenKind.Error));
+        else if (ExpressionCompiler.Check(text, Scope) is { } error)
         {
             // The token the position is in; between tokens or at the end, the one before.
             int at = tokens.FindLastIndex(k => k.Start <= error.Position);
@@ -167,16 +174,27 @@ public sealed class ExpressionCatalog
         return start < caret && char.IsAsciiLetter(text[start]) ? (start, text[start..caret]) : (caret, "");
     }
 
-    /// <summary>Puts <paramref name="name"/> in place of the word at <paramref name="caret"/> (<see cref="WordAt"/> plus the
-    /// letters and digits right of the caret). The caret ends up behind what was put in.</summary>
+    /// <summary>Puts <paramref name="name"/> in place of the word at <paramref name="caret"/>: <see cref="WordAt"/> plus the
+    /// letters and digits right of the caret, and the rest of a dotted name the caret is in (<c>ti|nt.g</c>). The caret
+    /// ends up behind what was put in.</summary>
     public static (string Text, int Caret) Accept(string text, int caret, ExpressionName name)
     {
         caret = Math.Clamp(caret, 0, text.Length);
         int start = WordAt(text, caret).Start, end = caret;
         while (end < text.Length && char.IsAsciiLetterOrDigit(text[end])) end++;
+        end = Math.Max(end, ExpressionCompiler.NameEnd(text, start));
         if (name.Insert.EndsWith('(') && end < text.Length && text[end] == '(') end++; // renaming a call: no second bracket
         return (text[..start] + name.Insert + text[end..], start + name.Insert.Length);
     }
+
+    private static TokenKind TokenOf(ExpressionNameKind kind) => kind switch
+    {
+        ExpressionNameKind.Parameter => TokenKind.Parameter,
+        ExpressionNameKind.Variable => TokenKind.Variable,
+        ExpressionNameKind.Music => TokenKind.Music,
+        ExpressionNameKind.Function => TokenKind.Function,
+        _ => TokenKind.Constant,
+    };
 
     private static ExpressionName Plain(string name, ExpressionNameKind kind, string description) => new(name, kind, name, description, name);
 
