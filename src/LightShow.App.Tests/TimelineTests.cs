@@ -1385,4 +1385,143 @@ public sealed class TimelineTests : IDisposable
         window.MouseUp(In(60, 10), MouseButton.Left);
         Assert.Equal(200 / 60.0 - 200 / 75.0 + 80 / 60.0 + 1, vm.Position, 3); // where the zoom and the wheel left the view, plus 60 pixels
     }
+
+    private async Task<double[]> Song()
+    {
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        Assert.True(_vm.Analysis!.Beats.Length > 5, _vm.Status);
+        return _vm.Analysis.Beats;
+    }
+
+    [Fact]
+    public void The_clock_shows_minutes_seconds_and_hundredths()
+    {
+        Assert.Equal("0:00.00", TimelineViewModel.Clock(0));
+        Assert.Equal("1:01.50", TimelineViewModel.Clock(61.5));
+        Assert.Equal("1:00.00", TimelineViewModel.Clock(59.999));
+        Assert.Equal("10:00.00", TimelineViewModel.Clock(600));
+    }
+
+    [Fact]
+    public async Task A_frame_step_pauses_moves_one_frame_and_the_lights_hold_it()
+    {
+        _vm.Length = 10;
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        _time.Advance(TimeSpan.FromSeconds(1)); _vm.Tick();
+        _vm.StepFrame(1);
+        Assert.False(_vm.IsPlaying);
+        Assert.True(_vm.IsOutputOn);
+        Assert.True(_engine.IsRunning);
+        Assert.Equal(1.25, _vm.Position, 6);
+        Assert.Equal(5, _vm.FrameNumber);
+        Assert.Equal("frame 5", _vm.FrameText);
+        Assert.Equal("0:01.25 / 0:10.00", _vm.TimeText);
+        _time.Advance(TimeSpan.FromSeconds(1)); _vm.Tick();
+        Assert.Equal(1.25, _vm.Position, 6); // held
+        _vm.StepFrame(-1);
+        Assert.Equal(1.0, _vm.Position, 6);
+    }
+
+    [Fact]
+    public void Frame_steps_stop_at_the_ends_and_start_no_output()
+    {
+        _vm.StepFrame(-1);
+        Assert.Equal(0, _vm.Position);
+        _vm.SeekCommand.Execute(_vm.Length - 0.1);
+        _vm.StepFrame(1);
+        Assert.Equal(_vm.Length, _vm.Position);
+        Assert.False(_vm.IsOutputOn);
+    }
+
+    [Fact]
+    public void The_frame_number_follows_the_frame_rate()
+    {
+        var raised = new List<string?>();
+        _vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        _vm.Length = 10;
+        _vm.SeekCommand.Execute(1.0);
+        Assert.Equal(4, _vm.FrameNumber);
+        Assert.Contains(nameof(TimelineViewModel.FrameText), raised);
+        raised.Clear();
+        _vm.Fps = 10;
+        Assert.Equal(0.1, _vm.FrameSeconds, 9);
+        Assert.Equal(10, _vm.FrameNumber);
+        Assert.Contains(nameof(TimelineViewModel.FrameNumber), raised);
+        Assert.Contains(nameof(TimelineViewModel.FrameText), raised);
+    }
+
+    [Fact]
+    public async Task Shift_steps_go_from_beat_to_beat_or_by_a_second()
+    {
+        _vm.Length = 10;
+        _vm.StepBeat(1);
+        Assert.Equal(1, _vm.Position);
+        _vm.StepBeat(-1);
+        Assert.Equal(0, _vm.Position);
+
+        var beats = await Song();
+        _vm.SnapToBeats = false; // the snap switch is for the wheel
+        _vm.SeekCommand.Execute(0.3);
+        _vm.StepBeat(1);
+        Assert.Equal(beats.First(b => b > 0.3 + 1e-6), _vm.Position);
+
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        double from = _vm.Position;
+        _vm.StepBeat(1);
+        Assert.True(_vm.IsPlaying);
+        Assert.Equal(beats.First(b => b > from + 1e-6), _vm.Position);
+    }
+
+    [Fact]
+    public async Task The_music_meters_follow_the_timelines_playback()
+    {
+        await Song();
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(_vm.IsPlaying, _vm.Status);
+        _player.PositionSeconds = 2;
+        _vm.Tick();
+        Assert.Equal(2, _vm.MusicPlayer!.Position);
+        Assert.Equal((double)_vm.MusicPlayer.Analysis!.At(2).Level, _vm.MusicPlayer.Level);
+        Assert.Equal((double)_vm.MusicPlayer.Analysis.At(2).Bass, _vm.MusicPlayer.Bass);
+    }
+
+    [Fact]
+    public async Task Beat_and_spectrum_tracks_are_added_in_one_step()
+    {
+        Assert.False(_vm.HasMusic);
+        Assert.False(_vm.AddMusicTracksCommand.CanExecute(null));
+        await Song();
+        Assert.True(_vm.AddMusicTracksCommand.CanExecute(null));
+        int before = _vm.Current!.Tracks.Count;
+
+        _vm.AddMusicTracksCommand.Execute(null);
+        var tracks = _vm.Current.Tracks;
+        Assert.Equal(before + 2, tracks.Count);
+        Assert.Equal(before + 2, _vm.Tracks.Count);
+        Assert.Equal(["Spectrum", "Beat"], tracks.Skip(before).Select(t => t.Name));
+        Clip spectrum = tracks[^2].Clips.Single(), beat = tracks[^1].Clips.Single();
+        Assert.IsType<SpectrumByHeight>(spectrum.Content);
+        Assert.IsType<BeatPulse>(beat.Content);
+        Assert.Equal(_vm.Length, spectrum.Duration);
+        Assert.Equal(_vm.Length, beat.Duration);
+        Assert.Equal(BlendMode.Add, tracks[^1].Blend);
+
+        _vm.UndoCommand.Execute(null);
+        Assert.Equal(before, _vm.Current!.Tracks.Count);
+    }
+
+    [Fact]
+    public async Task When_the_music_cannot_start_the_lights_do_not_stay_on()
+    {
+        await Song();
+        _player.PlayFails = "No audio output.";
+        await _vm.PlayPauseCommand.ExecuteAsync(null);
+
+        Assert.False(_vm.IsPlaying);
+        Assert.False(_vm.IsOutputOn);
+        Assert.False(_engine.IsRunning);
+        Assert.Equal("No audio output.", _vm.Status);
+    }
 }

@@ -436,16 +436,7 @@ public sealed partial class MusicViewModel : PageViewModel, IInstallationPage
                 : throw new InvalidOperationException($"The show '{name}' has no timeline.");
         }
         double length = Math.Max(analysis.Duration, 1);
-        var builtIn = new Timeline
-        {
-            Name = BuiltInShow,
-            Length = length,
-            Tracks =
-            [
-                new Track { Clips = [new Clip { Duration = length, Content = new SpectrumByHeight() }] },
-                new Track { Blend = BlendMode.Add, Clips = [new Clip { Duration = length, Content = new BeatPulse { Params = { ["floor"] = new ConstantParam(0) } } }] },
-            ],
-        };
+        var builtIn = new Timeline { Name = BuiltInShow, Length = length, Tracks = [.. TimelineViewModel.MusicTracks(length)] };
         return (new Show { Timelines = [builtIn] }, builtIn);
     }
 }

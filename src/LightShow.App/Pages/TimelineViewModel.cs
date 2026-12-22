@@ -286,7 +286,8 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     public ObservableCollection<Timeline> Timelines { get; } = [];
     [ObservableProperty] public partial Timeline? SelectedTimeline { get; set; }
     /// <summary>The group whose content is being edited in place of the timeline; null while the timeline is.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEditingGroup), nameof(EditingTitle), nameof(Music))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsEditingGroup), nameof(EditingTitle), nameof(Music), nameof(HasMusic)),
+     NotifyCanExecuteChangedFor(nameof(AddMusicTracksCommand))]
     public partial GroupDefinition? EditingGroup { get; private set; }
     public bool IsEditingGroup => EditingGroup != null;
     public string EditingTitle => EditingGroup is { } g ? $"Editing group '{g.Name}': every copy follows." : "";
@@ -335,16 +336,32 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     /// <summary>Pixels per second in the lanes.</summary>
     [ObservableProperty] public partial double Zoom { get; set; } = 60;
     /// <summary>The timeline's music; null without music and while a group is edited.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(Music))] public partial MusicAnalysis? Analysis { get; private set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(Music), nameof(HasMusic)), NotifyCanExecuteChangedFor(nameof(AddMusicTracksCommand))]
+    public partial MusicAnalysis? Analysis { get; private set; }
     /// <summary>The music whose waveform and beats belong to what the lanes show; a group has none.</summary>
     public MusicAnalysis? Music => EditingGroup == null ? Analysis : null;
+    public bool HasMusic => Music != null;
     /// <summary>The music screen's model, for what both screens share (the volume); null where no music plays.</summary>
     public MusicViewModel? MusicPlayer => _music;
     public string MusicName => SelectedTimeline?.MusicPath is { } path ? Path.GetFileName(path) : "No music";
 
     /// <summary>The playhead, in seconds.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(TimeText))] public partial double Position { get; private set; }
-    public string TimeText => $"{Position:0.00} / {Length:0.00} s";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(TimeText), nameof(FrameNumber), nameof(FrameText))]
+    public partial double Position { get; private set; }
+    public string TimeText => $"{Clock(Position)} / {Clock(Length)}";
+
+    /// <summary>Minutes, seconds and hundredths (<c>m:ss.ff</c>), always with a point: a time code, not an entered number.</summary>
+    public static string Clock(double seconds)
+    {
+        long hundredths = double.IsFinite(seconds) ? (long)Math.Round(Math.Max(seconds, 0) * 100) : 0;
+        return $"{hundredths / 6000}:{hundredths / 100 % 60:00}.{hundredths % 100:00}"; // whole numbers: the same in every culture
+    }
+
+    /// <summary>How long one frame of <see cref="Fps"/> lasts, in seconds.</summary>
+    public double FrameSeconds => 1 / Math.Clamp(Fps, 1, 60);
+    /// <summary>The frame the playhead is in, counted from 0.</summary>
+    public int FrameNumber => (int)Math.Floor(Position / FrameSeconds + 1e-6);
+    public string FrameText => $"frame {FrameNumber}";
     /// <summary>The playhead is moving.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PlayText))] public partial bool IsPlaying { get; private set; }
     public string PlayText => IsPlaying ? "Pause" : "Play";
@@ -355,7 +372,8 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     /// <summary>Show what plays in the 3D view. With <see cref="OnLights"/> off nothing is sent to the lights.</summary>
     [ObservableProperty] public partial bool In3D { get; set; } = true;
     /// <summary>Frames per second rendered; applies from the next start.</summary>
-    [ObservableProperty] public partial double Fps { get; set; } = 15;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FrameSeconds), nameof(FrameNumber), nameof(FrameText))]
+    public partial double Fps { get; set; } = 15;
     [ObservableProperty] public partial IReadOnlyList<Vector3>? Positions { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<Rgb>? Colors { get; private set; }
     public CoordinateUnit DisplayUnit => _settings.DisplayUnit;
@@ -933,6 +951,24 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
         SelectTrack(Tracks.Count - 1);
     });
 
+    /// <summary>The lights follow the music: the spectrum by height, with a pulse on every beat added on top.</summary>
+    public static IReadOnlyList<Track> MusicTracks(double length) =>
+    [
+        new Track { Name = "Spectrum", Clips = [new Clip { Duration = length, Content = new SpectrumByHeight() }] },
+        new Track { Name = "Beat", Blend = BlendMode.Add, Clips = [new Clip { Duration = length, Content = new BeatPulse { Params = { ["floor"] = new ConstantParam(0) } } }] },
+    ];
+
+    /// <summary>Adds <see cref="MusicTracks"/> over the whole length, as one undo step.</summary>
+    [RelayCommand(CanExecute = nameof(HasMusic))]
+    private void AddMusicTracks() => Operation(null, () =>
+    {
+        if (Current is not { } current) return;
+        var tracks = MusicTracks(Length);
+        Edit(() => current.Tracks.AddRange(tracks));
+        Rebuild();
+        SelectTrack(Tracks.Count - 1);
+    });
+
     /// <summary>Removes the selected track with its clips.</summary>
     [RelayCommand]
     private void RemoveTrack() => Operation(null, () =>
@@ -1383,6 +1419,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
             _listed = null;
             _active.StopPreview();
         }
+        bool wasOn = IsOutputOn;
         if (Current == null || !await EnsureStarted()) return;
         try
         {
@@ -1395,7 +1432,11 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
             else _clock.Play();
             IsPlaying = true;
         }
-        catch (Exception e) { Status = e.Message; }
+        catch (Exception e)
+        {
+            if (!wasOn) await Stop(); // this press switched the lights on for music that did not start: off again
+            Status = e.Message;
+        }
     }
 
     private void Pause()
@@ -1437,12 +1478,26 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     /// <summary>Moves the playhead by <paramref name="notches"/> steps of the tilt wheel, forwards if positive: from
     /// beat to beat (the very start counts as one) when the music has beats and <see cref="SnapToBeats"/> is on, else
     /// by <see cref="WheelStepSeconds"/> each.</summary>
-    public void StepPlayhead(double notches)
+    public void StepPlayhead(double notches) => Step(notches, SnapToBeats, WheelStepSeconds);
+
+    /// <summary>Shift+arrow: from beat to beat whenever the music has beats (the snap switch is for the wheel), else
+    /// by <see cref="KeyStepSeconds"/> each. Playback goes on from there.</summary>
+    public void StepBeat(int beats) => Step(beats, true, KeyStepSeconds);
+
+    /// <summary>Pauses and moves the playhead by whole frames of <see cref="Fps"/>, no further than the ends. With
+    /// the output on the lights hold that frame; it starts no output.</summary>
+    public void StepFrame(int frames)
+    {
+        if (IsPlaying) Pause();
+        Seek(Position + frames * FrameSeconds);
+    }
+
+    private void Step(double notches, bool byBeats, double seconds)
     {
         if (notches == 0 || !double.IsFinite(notches)) return;
-        if (!SnapToBeats || Music is not { Beats: { Length: > 0 } beats })
+        if (!byBeats || Music is not { Beats: { Length: > 0 } beats })
         {
-            Seek(Position + notches * WheelStepSeconds);
+            Seek(Position + notches * seconds);
             return;
         }
         const double same = 1e-6; // closer than this the playhead is on the beat
@@ -1460,6 +1515,8 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
 
     /// <summary>One notch of the tilt wheel without beats to go by.</summary>
     public const double WheelStepSeconds = 0.25;
+    /// <summary>One Shift+arrow step without beats to go by.</summary>
+    public const double KeyStepSeconds = 1;
 
     /// <summary>Moves the playhead; the music and the lights follow.</summary>
     [RelayCommand]
@@ -1479,6 +1536,7 @@ public sealed partial class TimelineViewModel : PageViewModel, IInstallationPage
     /// beginning), and the end of the timeline (or of the music), where playback stops and the lights go off. Runs about 30 times a second while the screen shows.</summary>
     public void Tick()
     {
+        _music?.Tick(); // its meters and beat count follow what plays here
         if (!IsPlaying) return;
         double now;
         bool ended;
