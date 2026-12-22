@@ -268,7 +268,7 @@ public sealed partial class TwinklyDevice(string address, HttpClient http, ILogg
         if (!_profile.NewMovieApi)
             return new MovieSpace(Capabilities.MovieCapacityFrames, 0, 1);
         var list = await _api.GetAsync<MoviesReply>("movies", ct);
-        return new MovieSpace(list.AvailableFrames, list.Movies.Count, list.Max);
+        return new MovieSpace(Math.Max(0, list.AvailableFrames), list.Movies.Count, Math.Max(0, list.Max));
     }
 
     /// <summary>Switches the device off and deletes ALL its movies (DELETE <c>movies</c>, xled-docs "Delete movies"),
@@ -286,7 +286,9 @@ public sealed partial class TwinklyDevice(string address, HttpClient http, ILogg
     }
 
     /// <summary>The movies stored on the device. Only reads (GET); changes nothing on the device.</summary>
-    /// <remarks><see cref="DeviceMovieInfo.MovieId"/> is the movie's <c>unique_id</c>: it stays the same when the device
+    /// <remarks>What the device says is not trusted: names, ids and formats come as one line of at most 64 characters,
+    /// negative counts as 0 and a frame rate as at most 1000.
+    /// <see cref="DeviceMovieInfo.MovieId"/> is the movie's <c>unique_id</c>: it stays the same when the device
     /// renumbers its list. A movie without one is listed under its numeric <c>id</c>. Firmware without the movie list (before 2.5.6) holds one unnamed movie, listed as "current".</remarks>
     public async Task<IReadOnlyList<DeviceMovieInfo>> ListMoviesAsync(CancellationToken ct = default)
     {
@@ -297,7 +299,8 @@ public sealed partial class TwinklyDevice(string address, HttpClient http, ILogg
         {
             var list = await _api.GetAsync<MoviesReply>("movies", ct);
             return [.. list.Movies.Select(m => new DeviceMovieInfo(
-                string.IsNullOrEmpty(m.UniqueId) ? m.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) : m.UniqueId, m.Name, m.Fps, m.LedsPerFrame, m.FramesNumber, m.DescriptorType))];
+                string.IsNullOrEmpty(m.UniqueId) ? m.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) : NetText.OneLine(m.UniqueId, 64),
+                NetText.OneLine(m.Name, 64), Math.Clamp(m.Fps, 0, 1000), Math.Max(0, m.LedsPerFrame), Math.Max(0, m.FramesNumber), NetText.OneLine(m.DescriptorType, 64)))];
         }
 
         // Unverified on old firmware (none at hand); the reply shape is the one fw 2.11.0 gives for the same call.
@@ -305,7 +308,7 @@ public sealed partial class TwinklyDevice(string address, HttpClient http, ILogg
         if (config.FramesNumber <= 0)
             return [];
         int fps = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(1, config.FrameDelay)));
-        return [new DeviceMovieInfo("current", "current", fps, config.LedsNumber, config.FramesNumber, $"{ColorFormat.ToString().ToLowerInvariant()}_raw")];
+        return [new DeviceMovieInfo("current", "current", fps, Math.Max(0, config.LedsNumber), config.FramesNumber, $"{ColorFormat.ToString().ToLowerInvariant()}_raw")];
     }
 
     /// <summary>Always null: Twinkly firmware has no call that gives stored movie frames back.</summary>

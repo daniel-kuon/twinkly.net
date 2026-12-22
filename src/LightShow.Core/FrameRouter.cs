@@ -85,20 +85,27 @@ public sealed class FrameRouter : IAsyncDisposable
     /// overlap, and a late frame could light it again after the switch-off.</summary>
     /// <exception cref="TimeoutException">With <paramref name="turnOff"/>: a device did not stop sending (it is named;
     /// its lights may still be on, the others are off), or one did not switch off within
-    /// <see cref="DeviceOutput.StopGrace"/>. Other failures to switch off are thrown as they are and come first. The
-    /// outputs are stopped either way.</exception>
+    /// <see cref="DeviceOutput.StopGrace"/>. Other failures to switch off are thrown as they are, unless a device did
+    /// not stop sending: then that is said first and the failure is the inner exception. The outputs are stopped
+    /// either way.</exception>
     public async Task StopAsync(bool turnOff = true)
     {
         await Task.WhenAll(_devices.Select(d => d.Output.DisposeAsync().AsTask())).ConfigureAwait(false);
         if (!turnOff) return;
 
-        using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
-        await Task.WhenAll(_lightDevices.Where(d => !Outputs[d.Key].Abandoned).Select(d => d.Value.SetOffAsync(timeout.Token)))
-            .WaitAsync(DeviceOutput.StopGrace, _time).ConfigureAwait(false); // also for a device that ignores the token
-
-        string[] abandoned = [.. Outputs.Where(o => o.Value.Abandoned).Select(o => o.Key)];
-        if (abandoned.Length > 0)
-            throw new TimeoutException(string.Join(" ", abandoned.Select(id => $"'{id}' did not stop sending in time; its lights may still be on.")));
+        string hung = string.Join(" ", Outputs.Where(o => o.Value.Abandoned).Select(o => $"'{o.Key}' did not stop sending in time; its lights may still be on."));
+        try
+        {
+            using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
+            await Task.WhenAll(_lightDevices.Where(d => !Outputs[d.Key].Abandoned).Select(d => d.Value.SetOffAsync(timeout.Token)))
+                .WaitAsync(DeviceOutput.StopGrace, _time).ConfigureAwait(false); // also for a device that ignores the token
+        }
+        catch (Exception e) when (hung != "")
+        {
+            throw new TimeoutException($"{hung} Switching the other lights off failed: {e.Message}", e);
+        }
+        if (hung != "")
+            throw new TimeoutException(hung);
     }
 
     /// <summary>Stops the outputs; the devices stay as they are and stay open.</summary>

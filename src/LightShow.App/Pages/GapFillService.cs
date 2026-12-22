@@ -279,16 +279,20 @@ public sealed class GapFillService
         }
 
         /// <summary>Lights off (never throws), camera unlocked. A switch-off that fails is tried once more with more
-        /// patience; if that fails too, <see cref="TakeOffWarning"/> says so.</summary>
+        /// patience; if that fails too, <see cref="TakeOffWarning"/> says so. A device still inside a send that would
+        /// not end is not called again (the two calls would overlap); that is said as well.</summary>
         public async Task EndAsync()
         {
             try { await _router.StopAsync(turnOff: true); }
-            catch (Exception)
+            catch (Exception stop)
             {
+                bool Hung(string id) => _router.Outputs.TryGetValue(id, out var output) && output.Abandoned;
                 try
                 {
                     using var timeout = new CancellationTokenSource(s.OffRetryLimit);
-                    await Task.WhenAll(devices.Values.Select(d => d.SetOffAsync(timeout.Token))).WaitAsync(s.OffRetryLimit); // also for a device that ignores the token
+                    await Task.WhenAll(devices.Where(d => !Hung(d.Key)).Select(d => d.Value.SetOffAsync(timeout.Token))).WaitAsync(s.OffRetryLimit); // also for a device that ignores the token
+                    if (devices.Keys.Where(Hung).ToArray() is { Length: > 0 } hung)
+                        throw new TimeoutException(string.Join(" ", hung.Select(id => $"'{id}' did not stop sending in time; its lights may still be on.")), stop);
                 }
                 catch (Exception e)
                 {
@@ -305,7 +309,7 @@ public sealed class GapFillService
             var lit = Rgb.White * Math.Clamp(s.Brightness, 0.02f, 1f);
             for (int i = 0; i < _frame.Length; i++) _frame[i] = on(i) ? lit : Rgb.Black;
             await _router.SendAsync(_frame, ct);
-            await Task.WhenAll(_router.Outputs.Values.Select(o => o.WhenIdleAsync()));
+            await Task.WhenAll(_router.Outputs.Values.Select(o => o.WhenIdleAsync())).WaitAsync(ct); // a send that hangs must not make the pass deaf to Cancel
             if (_router.Outputs.Values.FirstOrDefault(o => o.LastError != null) is { } failed)
                 throw new IOException($"Sending to the lights failed: {failed.LastError!.Message}", failed.LastError);
         }

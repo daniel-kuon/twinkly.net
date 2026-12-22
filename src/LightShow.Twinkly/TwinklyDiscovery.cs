@@ -70,12 +70,12 @@ public sealed class TwinklyDiscovery : IDeviceDiscovery
         device = null;
         if (reply.Length < 6 || !reply.Slice(4, 2).SequenceEqual("OK"u8))
             return false;
-        string address = $"{reply[3]}.{reply[2]}.{reply[1]}.{reply[0]}";
-        if (address != from.ToString())
+        var named = new IPAddress([reply[3], reply[2], reply[1], reply[0]]);
+        if (!named.Equals(from.IsIPv4MappedToIPv6 ? from.MapToIPv4() : from))
             return false;
 
         string name = NetText.OneLine(Encoding.UTF8.GetString(reply[6..]).TrimEnd('\0'), 64).Trim();
-        device = new DiscoveredDevice(Driver, address, name);
+        device = new DiscoveredDevice(Driver, named.ToString(), name);
         return true;
     }
 }

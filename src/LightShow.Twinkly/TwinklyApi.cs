@@ -140,11 +140,25 @@ internal sealed class TwinklyApi(string address, HttpClient http)
         if (token is not null)
             request.Headers.Add("X-Auth-Token", token);
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-        await response.Content.LoadIntoBufferAsync(MaxReplyBytes, ct); // HttpRequestException for a longer reply
-        var reply = await response.Content.ReadFromJsonAsync<T>(Json, ct)
-            ?? throw new HttpRequestException($"Twinkly {path}: empty reply.");
+        // One deadline for the whole call. HttpClient's own timeout ends with the headers here (ResponseHeadersRead),
+        // so a body that trickles in or stops would otherwise never end.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (http.Timeout != Timeout.InfiniteTimeSpan)
+            deadline.CancelAfter(http.Timeout);
+        T? reply;
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            response.EnsureSuccessStatusCode();
+            await response.Content.LoadIntoBufferAsync(MaxReplyBytes, deadline.Token); // HttpRequestException for a longer reply
+            reply = await response.Content.ReadFromJsonAsync<T>(Json, deadline.Token);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Twinkly {path}: no complete reply within {http.Timeout.TotalSeconds:0.#} s.", e);
+        }
+        if (reply is null)
+            throw new HttpRequestException($"Twinkly {path}: empty reply.");
         if (reply.Code != OkCode)
             throw new HttpRequestException($"Twinkly {path}: device returned code {reply.Code}.");
         return reply;

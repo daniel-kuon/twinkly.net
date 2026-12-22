@@ -166,6 +166,28 @@ public sealed class GapFillTests : IDisposable
     }
 
     [Fact]
+    public async Task Lights_that_hang_in_a_send_are_not_switched_off_over_it_and_that_is_said()
+    {
+        var rig = Rig.Wall();
+        var service = Fast;
+        var gate = new TaskCompletionSource();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var pass = service.FillAsync(rig.Inst, rig.Devices, rig.Camera(), new Dictionary<int, List<LedRay>>(), s =>
+        {
+            if (s.StartsWith("Looking for LED 3 ")) rig.Lights.SendGate = gate.Task;
+        }, cancel.Token);
+        await rig.Lights.Hung.WaitAsync(Ct);
+        cancel.Cancel();
+
+        // Real time: the router waits twice DeviceOutput.StopGrace for the send.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pass.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        Assert.Equal(0, Volatile.Read(ref rig.Lights.OffCalls)); // not while it is inside the send
+        Assert.Contains("may still be on", service.TakeOffWarning());
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task Correct_screen_says_when_the_lights_may_still_be_on()
     {
         var rig = Rig.Wall();

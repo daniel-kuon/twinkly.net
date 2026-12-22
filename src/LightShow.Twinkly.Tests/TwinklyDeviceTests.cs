@@ -24,6 +24,8 @@ public class TwinklyDeviceTests
         public string? Mac { get; set; }
         public string? DeviceName { get; set; }
         public int? Leds { get; set; }
+        /// <summary>The gestalt's headers arrive, its body never does.</summary>
+        public bool StallGestaltBody { get; set; }
         /// <summary>Applied to the gestalt JSON last.</summary>
         public Func<string, string>? EditGestalt { get; set; }
 
@@ -49,6 +51,9 @@ public class TwinklyDeviceTests
             if (path == "/xled/v1/led/mode" && ModeUnauthorized-- > 0)
                 return new HttpResponseMessage(HttpStatusCode.Unauthorized);
 
+            if (path == "/xled/v1/gestalt" && StallGestaltBody)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) };
+
             string json = path switch
             {
                 "/xled/v1/login" => $$"""{"authentication_token":"{{Convert.ToBase64String([0, 0, 0, 0, 0, 0, 0, (byte)Logins])}}","authentication_token_expires_in":14400,"challenge-response":"abc","code":1000}""",
@@ -59,6 +64,45 @@ public class TwinklyDeviceTests
             };
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
         }
+    }
+
+    /// <summary>A reply body that never comes; reading ends only with the token.</summary>
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task A_reply_whose_body_never_comes_times_out()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var http = new HttpClient(new FakeTwinkly { StallGestaltBody = true }) { Timeout = TimeSpan.FromMilliseconds(200) };
+        await using var device = new TwinklyDevice("192.0.2.1", http);
+
+        var e = await Assert.ThrowsAsync<TimeoutException>(() => device.ConnectAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
+        Assert.Contains("gestalt", e.Message);
+
+        // The caller's own cancellation stays a cancellation.
+        http = new HttpClient(new FakeTwinkly { StallGestaltBody = true }) { Timeout = Timeout.InfiniteTimeSpan };
+        await using var other = new TwinklyDevice("192.0.2.1", http);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cancel.CancelAfter(100);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => other.ConnectAsync(cancel.Token).WaitAsync(TimeSpan.FromSeconds(10), ct));
     }
 
     private static async Task<(TwinklyDevice Device, FakeTwinkly Fake)> ConnectAsync(int gestaltUnauthorized = 0)
@@ -392,6 +436,9 @@ public class TwinklyDeviceTests
     {
         byte[] reply = [63, 178, 168, 192, (byte)'O', (byte)'K', .. "Twinkly_DAEBBD"u8, 0];
         Assert.False(TwinklyDiscovery.TryParseReply(reply, IPAddress.Parse("192.168.178.99"), out _));
+        Assert.False(TwinklyDiscovery.TryParseReply(reply, IPAddress.Parse("fe80::1"), out _));
+        Assert.True(TwinklyDiscovery.TryParseReply(reply, IPAddress.Parse("::ffff:192.168.178.63"), out var mapped)); // the same host, as a dual-mode socket names it
+        Assert.Equal("192.168.178.63", mapped.Address);
 
         byte[] loud = [63, 178, 168, 192, (byte)'O', (byte)'K', .. Encoding.UTF8.GetBytes("N\n" + new string('n', 200)), 0];
         Assert.True(TwinklyDiscovery.TryParseReply(loud, IPAddress.Parse("192.168.178.63"), out var device));

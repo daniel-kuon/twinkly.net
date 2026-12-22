@@ -61,6 +61,24 @@ public class MovieDownloadTests
     }
 
     [Fact]
+    public async Task ListMovies_cleans_and_caps_what_the_device_says()
+    {
+        var (device, fake) = await ConnectAsync();
+        string longText = new string('x', 10000);
+        fake.MoviesJson = $$"""{"movies":[{"id":7,"name":"a\u202Eb\n{{longText}}","unique_id":"u\n{{longText}}","descriptor_type":"d\n{{longText}}","leds_per_frame":-400,"frames_number":-3,"fps":-12},{"id":8,"name":"Fast","unique_id":"F","descriptor_type":"rgb_raw","leds_per_frame":400,"frames_number":1,"fps":2000000000}],"available_frames":-1,"max":-55,"code":1000}""";
+
+        var movies = await device.ListMoviesAsync(Ct);
+
+        Assert.Equal(2, movies.Count);
+        Assert.Equal("a b " + new string('x', 60), movies[0].Name);
+        Assert.Equal("u " + new string('x', 62), movies[0].MovieId);
+        Assert.Equal("d " + new string('x', 62), movies[0].ByteFormat);
+        Assert.Equal((0, 0, 0), (movies[0].Fps, movies[0].LedsPerFrame, movies[0].FrameCount));
+        Assert.Equal(new DeviceMovieInfo("F", "Fast", 1000, 400, 1, "rgb_raw"), movies[1]);
+        Assert.Equal(new MovieSpace(0, 2, 0), await device.GetMovieSpaceAsync(Ct));
+    }
+
+    [Fact]
     public async Task ListMovies_WithoutUniqueId_UsesTheNumericId()
     {
         var (device, fake) = await ConnectAsync();

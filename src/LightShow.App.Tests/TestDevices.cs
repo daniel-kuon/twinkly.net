@@ -188,6 +188,10 @@ internal sealed class Troubled(VirtualDevice inner) : ILightDevice
     public volatile bool SendFails;
     /// <summary>This many switch-offs fail before one works.</summary>
     public int OffFailures;
+    /// <summary>While set, a send does not return before it completes, whatever its token says.</summary>
+    public volatile Task? SendGate;
+    public SemaphoreSlim Hung { get; } = new(0);
+    public int OffCalls;
     public string Id => inner.Id;
     public string Name => inner.Name;
     public int PixelCount => inner.PixelCount;
@@ -195,10 +199,18 @@ internal sealed class Troubled(VirtualDevice inner) : ILightDevice
     public DeviceCapabilities Capabilities => inner.Capabilities;
     public Task ConnectAsync(CancellationToken ct = default) => inner.ConnectAsync(ct);
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>
-        SendFails ? Task.FromException(new IOException("no answer")) : inner.SendFrameAsync(frame, ct);
+        SendFails ? Task.FromException(new IOException("no answer")) : SendGate is { } gate ? HangAsync(gate) : inner.SendFrameAsync(frame, ct);
+    private async Task HangAsync(Task gate)
+    {
+        Hung.Release();
+        await gate.ConfigureAwait(false);
+    }
     public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
     public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
-    public Task SetOffAsync(CancellationToken ct = default) =>
-        Interlocked.Decrement(ref OffFailures) >= 0 ? Task.FromException(new IOException("no answer")) : inner.SetOffAsync(ct);
+    public Task SetOffAsync(CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref OffCalls);
+        return Interlocked.Decrement(ref OffFailures) >= 0 ? Task.FromException(new IOException("no answer")) : inner.SetOffAsync(ct);
+    }
     public ValueTask DisposeAsync() => inner.DisposeAsync();
 }
