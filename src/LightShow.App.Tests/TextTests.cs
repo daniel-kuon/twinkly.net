@@ -78,10 +78,10 @@ public sealed class TextTests
     {
         var texts = Elements().SelectMany(e => new[] { "Text", "Content", "PlaceholderText" }.Select(n => Literal(e.Element, n))).OfType<string>().ToHashSet();
         string[] gone = ["Capture stop", "Remove last stop", "Unsaved stops", "Real lights", "Place copy", "Edit group", "Edit design…", "Group the selected clips",
-            "Preview a group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show."];
+            "Preview a group", "Preview a device group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show."];
         string[] there = ["Capture this view", "Stop capture", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop fixing", "Stop baking", "Stop copying",
             "Stop loading", "Delete effect…", "Delete the effect", "Edit effect…", "Clip groups", "Delete preset", "Keep it", "Delete it", "Continue setup", "Meters",
-            "Percent of the installation", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
+            "Percent of the installation", "Preview a clip group", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
         Assert.Equal("", string.Join(", ", gone.Where(texts.Contains)));
         Assert.Equal("", string.Join(", ", there.Where(t => !texts.Contains(t))));
         Assert.Contains(Elements(), e => Literal(e.Element, "Content") == "Delete the effect" && e.Element.Attribute("IsEnabled")?.Value == "{Binding Effects.IsDesignUnused}"); // off while clips or layers use it
@@ -112,7 +112,7 @@ public sealed class TextTests
     {
         string docs = Path.GetFullPath(Path.Combine(App, "..", "..", "docs"));
         string[] old = ["Capture stop", "Remove last stop", "Unsaved stops", "2 Correct", "Step 2: Correct", "Real lights off", "Place copy", "Edit group",
-            "Preview a group", "Edit design", "Designing '", "Saved in", "Keep** (", "fw "];
+            "Preview a group", "Preview a device group", "Edit design", "Designing '", "Saved in", "Keep** (", "fw "];
         foreach (string file in new[] { "USER-GUIDE.md", "QUICKSTART.md" })
         {
             string text = File.ReadAllText(Path.Combine(docs, file));

@@ -264,7 +264,7 @@
                 </StackPanel>
                 <StackPanel IsVisible="{Binding EditedDesign, Converter={x:Static ObjectConverters.IsNull}}">
                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !!Groups.Count}">
-                  <CheckBox Content="Preview a device group" IsChecked="{Binding PreviewGroup}" />
+                  <CheckBox Content="Preview a clip group" IsChecked="{Binding PreviewGroup}" />
                   <ComboBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" MinWidth="120">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="fx:GroupDefinition">

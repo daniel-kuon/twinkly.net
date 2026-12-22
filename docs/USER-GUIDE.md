@@ -566,7 +566,7 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
   **Down** reorder, **Remove** deletes.
 - **Preview** shows the selected layer alone for the number of seconds beside **Loop**: looping until **Stop
   preview** if Loop is ticked, once per press if not. If the scene was playing it continues afterwards.
-  **Preview a device group** (shown when the show has groups) previews the picked group for its own length.
+  **Preview a clip group** (shown when the show has groups) previews the picked group for its own length.
 - **Place at playhead** puts the scene onto the timeline at the playhead, 4 s long, each switched-on layer as a
   clip on a new track, and shows the timeline. The clips are copies; later changes to the scene do not reach them.
 - Music-bound parameters get no music in a scene: playing a scene and Preview treat the music as silent, so such a
