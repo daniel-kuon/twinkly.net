@@ -15,6 +15,10 @@ public interface ILightDevice : IAsyncDisposable
     int PixelCount { get; }
     ColorFormat ColorFormat { get; }
     DeviceCapabilities Capabilities { get; }
+    /// <summary>The controller's firmware version, if the driver knows it. As the controller sent it: clip it before showing.</summary>
+    string? Firmware => null;
+    /// <summary>One line (at most 120 characters) when the driver does not know this firmware; null if it does.</summary>
+    string? FirmwareNote => null;
 
     Task ConnectAsync(CancellationToken ct = default);
     /// <summary>

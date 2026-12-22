@@ -37,6 +37,10 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     /// <summary><see cref="DeviceCapabilities.MaxFps"/> is the gestalt's <c>frame_rate</c>: the rate the controller measured
     /// for itself, usually fractional (e.g. 14.87). Movie uploads need a whole rate — round down for <see cref="UploadMovieAsync"/>.</summary>
     public DeviceCapabilities Capabilities { get; private set; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: 0, MaxFps: 0);
+    /// <summary>The <c>fw/version</c> answer as the controller sent it; null until <see cref="ConnectAsync"/> has run.</summary>
+    public string? Firmware { get; private set; }
+    /// <summary>Set when <see cref="TwinklyProtocol.IsKnown"/> says no: the driver then only guesses how to talk to it.</summary>
+    public string? FirmwareNote { get; private set; }
 
     /// <summary>
     /// Minimum time between two real-time frames; <see cref="SendFrameAsync"/> waits to keep it. Zero (default) = no pacing.
@@ -77,13 +81,17 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         PixelCount = gestalt.NumberOfLed;
         Capabilities = new(Realtime: true, MovieUpload: true, gestalt.MovieCapacity, gestalt.FrameRate);
         _profile = TwinklyProtocol.ForFirmware(firmware.Version);
+        Firmware = firmware.Version;
+        // The version comes from the network: 20 characters of it, on one line.
+        FirmwareNote = TwinklyProtocol.IsKnown(firmware.Version) ? null
+            : $"Firmware {string.Concat(firmware.Version.Take(20).Select(c => char.IsControl(c) ? ' ' : c))} is new to LightShow: frames or movies may not arrive.";
         _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
         _udp.Connect(_address, TwinklyUdp.Port);
         _mode = null; // a reconnect must set the mode again
         _lastFrameAt = 0;
         _connected = true;
 
-        if (!TwinklyProtocol.IsKnown(firmware.Version))
+        if (FirmwareNote != null)
             log?.LogWarning("Twinkly {Name} at {Address} runs firmware {Firmware}, which this driver does not know. " +
                             "Talking to it like the newest known firmware (real-time protocol v{UdpVersion}, movie list: {NewMovieApi}); frames or movies may not arrive.",
                 Name, _address, firmware.Version, _profile.RealtimeUdpVersion, _profile.NewMovieApi);

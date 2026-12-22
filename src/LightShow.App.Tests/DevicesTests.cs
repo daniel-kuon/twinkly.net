@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using LightShow.App.ViewModels;
@@ -334,6 +333,190 @@ public sealed class DevicesTests : IDisposable
         Assert.Null(_session.HardwareOwner);
     }
 
+    private static readonly DeviceInfo Wall = new("bb", "virtual", "10.0.0.2", "Wall", 20, ColorFormat.Rgb);
+
+    private async Task Advance(Task running, TimeSpan step)
+    {
+        while (!running.IsCompleted)
+        {
+            _time.Advance(step);
+            await Task.Delay(1, Ct);
+        }
+        await running;
+    }
+
+    [Fact]
+    public async Task Test_colors_shows_red_green_blue_white_then_switches_off()
+    {
+        Register(Tree);
+        var vm = Vm();
+        var item = vm.Selected = vm.Items[0];
+        Assert.True(item.TestColorsCommand.CanExecute(null));
+
+        var test = item.TestColorsCommand.ExecuteAsync(null);
+        await Until(() => _tree.SentFrames.Count == 1, "red");
+        Assert.Equal("Test colors", _session.HardwareOwner);
+        Assert.False(item.TestColorsCommand.CanExecute(null)); // busy
+        await Task.Delay(30, Ct);
+        Assert.Single(_tree.SentFrames); // each color stays for ColorHold
+        await Advance(test, vm.ColorHold);
+
+        Assert.All(_tree.SentFrames, f => Assert.All(f, c => Assert.Equal(f[0], c))); // every frame is uniform
+        Assert.Equal([new Rgb(1, 0, 0), new Rgb(0, 1, 0), new Rgb(0, 0, 1), Rgb.White], _tree.SentFrames.Select(f => f[0]).ToList());
+        Assert.True(_tree.IsOff);
+        Assert.False(item.IsBusy);
+        Assert.Null(_session.HardwareOwner);
+        Assert.Equal(TimeSpan.FromSeconds(0.7), vm.ColorHold);
+    }
+
+    [Fact]
+    public async Task Leaving_during_the_color_test_switches_the_lights_off()
+    {
+        Register(Tree);
+        var vm = Vm();
+        var item = vm.Items[0];
+        var test = item.TestColorsCommand.ExecuteAsync(null);
+        await Until(() => _tree.SentFrames.Count == 1, "red");
+        _time.Advance(vm.ColorHold);
+        await Until(() => _tree.SentFrames.Count == 2, "green");
+
+        await vm.LeaveAsync();
+
+        Assert.True(test.IsCompleted);
+        Assert.True(_tree.IsOff);
+        Assert.False(item.IsBusy);
+        Assert.Equal(2, _tree.SentFrames.Count);
+        Assert.Null(_session.HardwareOwner);
+        _time.Advance(vm.ColorHold * 5);
+        await Task.Delay(30, Ct);
+        Assert.Equal(2, _tree.SentFrames.Count); // nothing after leaving
+        Assert.True(_tree.IsOff);
+    }
+
+    [Fact]
+    public async Task The_color_test_lights_nothing_while_something_else_has_the_lights()
+    {
+        Register(Tree);
+        _session.HandOverWait = TimeSpan.FromMilliseconds(30);
+        var vm = Vm();
+        using (await _session.AcquireAsync("Bake", Ct))
+            await vm.Items[0].TestColorsCommand.ExecuteAsync(null);
+
+        Assert.Contains("in use by Bake", vm.Items[0].Status);
+        Assert.Empty(_tree.SentFrames);
+        Assert.False(vm.Items[0].IsBusy);
+    }
+
+    [Fact]
+    public async Task Leaving_also_ends_a_color_test_that_still_waits_for_the_lights()
+    {
+        var wall = new VirtualDevice("bb", 20);
+        _net["10.0.0.2"] = wall;
+        Register(Tree);
+        Register(Wall);
+        var vm = Vm();
+        var first = vm.Items[0].TestColorsCommand.ExecuteAsync(null);
+        await Until(() => _tree.SentFrames.Count == 1, "red on the tree");
+        var second = vm.Items[1].TestColorsCommand.ExecuteAsync(null); // waits until the tree is done
+
+        await vm.LeaveAsync();
+
+        Assert.True(first.IsCompleted && second.IsCompleted);
+        Assert.Empty(wall.SentFrames); // never lit after the screen was left
+        Assert.Single(_tree.SentFrames);
+        Assert.True(_tree.IsOff);
+        Assert.Null(_session.HardwareOwner);
+        Assert.All(vm.Items, i => Assert.False(i.IsBusy));
+
+        // The screen is entered again: the test works as before.
+        await Advance(vm.Items[1].TestColorsCommand.ExecuteAsync(null), vm.ColorHold);
+        Assert.Equal(4, wall.SentFrames.Count);
+        Assert.True(wall.IsOff);
+    }
+
+    [Fact]
+    public async Task A_firmware_note_and_version_show_after_connecting()
+    {
+        _net["10.0.0.3"] = new NotedDevice(new VirtualDevice("cc", 10), "3.1.0", "note");
+        var vm = Vm();
+        vm.NewAddress = "10.0.0.3";
+        await vm.AddCommand.ExecuteAsync(null);
+        var item = Assert.Single(vm.Items);
+
+        Assert.Equal("3.1.0", item.Firmware);
+        Assert.Equal("note", item.FirmwareNote);
+        Assert.True(item.IsConnected);
+
+        // Still connected when the screen is entered again: the facts are still there.
+        vm.Entered();
+        item = Assert.Single(vm.Items);
+        Assert.Equal(("3.1.0", "note", true), (item.Firmware, item.FirmwareNote, item.IsConnected));
+
+        var raised = new List<string?>();
+        item.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        item.Address = "10.0.0.4";
+        Assert.False(item.IsConnected);
+        Assert.Contains(nameof(DeviceItemViewModel.IsConnected), raised);
+
+        // A device without the facts (the default of the interface) shows none.
+        Register(Tree);
+        vm.Entered();
+        await vm.Items[1].ConnectCommand.ExecuteAsync(null);
+        Assert.Equal((null, null, true), (vm.Items[1].Firmware, vm.Items[1].FirmwareNote, vm.Items[1].IsConnected));
+    }
+
+    [Fact]
+    public async Task A_firmware_string_from_the_network_is_shown_clipped_and_on_one_line()
+    {
+        _net["10.0.0.3"] = new NotedDevice(new VirtualDevice("cc", 10), "9.9\r\n" + new string('x', 200), null);
+        Register(new DeviceInfo("cc", "virtual", "10.0.0.3", "Odd", 10, ColorFormat.Rgb));
+        var vm = Vm();
+        await vm.Items[0].ConnectCommand.ExecuteAsync(null);
+
+        Assert.Equal("9.9  " + new string('x', 15), vm.Items[0].Firmware);
+        Assert.Null(vm.Items[0].FirmwareNote);
+    }
+
+    [AvaloniaFact]
+    public async Task The_device_detail_shows_the_firmware_its_note_and_test_colors()
+    {
+        _net["10.0.0.3"] = new NotedDevice(new VirtualDevice("cc", 10), "3.1.0", "Firmware 3.1.0 is new to LightShow: frames or movies may not arrive.");
+        Register(new DeviceInfo("cc", "virtual", "10.0.0.3", "New", 10, ColorFormat.Rgb));
+        var vm = Vm();
+        vm.Selected = vm.Items[0];
+        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new DevicesView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        List<Avalonia.Controls.TextBlock> Shown() => [.. window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().Where(t => t.IsEffectivelyVisible)];
+
+        Assert.DoesNotContain(Shown(), t => t.Text?.StartsWith("fw ") == true); // not connected: no facts yet
+        await vm.Items[0].ConnectCommand.ExecuteAsync(null);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        Assert.Contains(Shown(), t => t.Text == "fw 3.1.0");
+        Assert.Contains(Shown(), t => t.Text == vm.Items[0].FirmwareNote && t.Classes.Contains("hint"));
+        var button = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Button>(), b => b.Content as string == "Test colors");
+        Assert.Same(vm.Items[0].TestColorsCommand, button.Command);
+    }
+
+    [AvaloniaFact]
+    public async Task Close_in_the_frame_rate_test_view_closes_the_test()
+    {
+        Register(Tree);
+        var vm = Vm();
+        await vm.Items[0].TestCommand.ExecuteAsync(null);
+        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = new DevicesView { DataContext = vm } };
+        window.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        var view = Assert.Single(window.GetVisualDescendants().OfType<FrameRateTestView>());
+        var close = Assert.Single(view.GetVisualDescendants().OfType<Avalonia.Controls.Button>(), b => b.Content as string == "Close (lights off)");
+        Assert.Same(vm.CloseTestCommand, close.Command);
+        close.Command!.Execute(null);
+        await Until(() => vm.Test == null, "the test to close");
+        Assert.Null(_session.HardwareOwner);
+    }
+
     // ---- Frame-rate test
 
     [Fact]
@@ -560,51 +743,5 @@ public sealed class DevicesTests : IDisposable
         Assert.Equal(FrameRateTestViewModel.StartFps, slider.Value);
         slider.Value = 42;
         Assert.Equal(42, vm.Test!.Fps);
-    }
-
-    private sealed class ListDiscovery(List<DiscoveredDevice> found) : IDeviceDiscovery
-    {
-        public async IAsyncEnumerable<DiscoveredDevice> DiscoverAsync(TimeSpan timeout, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            foreach (var d in found)
-            {
-                await Task.Yield();
-                yield return d;
-            }
-        }
-    }
-
-    /// <summary>A device whose next <see cref="FailConnects"/> connects fail.</summary>
-    private sealed class FlakyDevice(VirtualDevice inner) : ILightDevice
-    {
-        public int FailConnects, Connects, OffCalls;
-        public bool FailSends;
-        /// <summary>Switching off does not return before this completes.</summary>
-        public Task OffGate = Task.CompletedTask;
-        public VirtualDevice Inner => inner;
-        public string Id => inner.Id;
-        public string Name => inner.Name;
-        public int PixelCount => inner.PixelCount;
-        public ColorFormat ColorFormat => inner.ColorFormat;
-        public DeviceCapabilities Capabilities => inner.Capabilities;
-
-        public Task ConnectAsync(CancellationToken ct = default)
-        {
-            Connects++;
-            return FailConnects-- > 0 ? Task.FromException(new IOException("no answer")) : Task.CompletedTask;
-        }
-
-        public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) =>
-            FailSends ? Task.FromException(new IOException("login ran out")) : inner.SendFrameAsync(frame, ct);
-        public Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default) => inner.UploadMovieAsync(frames, fps, ct);
-        public Task PlayMovieAsync(CancellationToken ct = default) => inner.PlayMovieAsync(ct);
-        public async Task SetOffAsync(CancellationToken ct = default)
-        {
-            OffCalls++;
-            await OffGate;
-            await inner.SetOffAsync(ct);
-        }
-
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }

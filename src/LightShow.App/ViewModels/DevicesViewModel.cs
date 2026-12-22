@@ -66,23 +66,39 @@ public sealed partial class DeviceItemViewModel : ObservableObject
           (t.SolidColorMs > 0 ? $"; solid color {t.SolidColorMs:0.#} ms (about {1000 / t.SolidColorMs:0.#} fps)" : "");
 
     /// <summary>"Connected", "Not connected" or why it could not be reached.</summary>
-    [ObservableProperty] public partial string Status { get; internal set; }
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsConnected))] public partial string Status { get; internal set; }
+    public bool IsConnected => Status == "Connected";
+
+    /// <summary>The controller's firmware version (at most 20 characters, one line), once it was connected and if its driver knows it.</summary>
+    [ObservableProperty] public partial string? Firmware { get; private set; }
+    /// <summary>One line when the driver does not know this firmware: frames or movies may not arrive.</summary>
+    [ObservableProperty] public partial string? FirmwareNote { get; private set; }
+
+    /// <summary>The device answered: shows that and what it says about itself. The firmware string comes from the
+    /// network, so only a short piece of it is shown, on one line.</summary>
+    internal void Connected(ILightDevice device)
+    {
+        Firmware = device.Firmware is { } f ? string.Concat(f.Take(20).Select(c => char.IsControl(c) ? ' ' : c)) : null;
+        FirmwareNote = device.FirmwareNote;
+        Status = "Connected";
+    }
 
     /// <summary>Something is talking to the device; device calls must not overlap.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(IdentifyCommand), nameof(TestCommand), nameof(RemoveCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConnectCommand), nameof(IdentifyCommand), nameof(TestColorsCommand), nameof(TestCommand), nameof(RemoveCommand))]
     public partial bool IsBusy { get; internal set; }
 
     private bool IsFree => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(IsFree))] private Task ConnectAsync() => _owner.ConnectAsync(this);
     [RelayCommand(CanExecute = nameof(IsFree))] private Task IdentifyAsync() => _owner.IdentifyAsync(this);
+    [RelayCommand(CanExecute = nameof(IsFree))] private Task TestColorsAsync() => _owner.TestColorsAsync(this);
     [RelayCommand(CanExecute = nameof(IsFree))] private Task TestAsync() => _owner.OpenTestAsync(this);
     [RelayCommand(CanExecute = nameof(IsFree))] private Task RemoveAsync() => _owner.RemoveAsync(this);
 }
 
 /// <summary>The devices screen: the registry of known controllers, finding new ones, and the frame-rate test.
-/// Nothing here lights a device except Identify and the frame-rate test's Start.</summary>
+/// Nothing here lights a device except Identify, Test colors and the frame-rate test's Start.</summary>
 public sealed partial class DevicesViewModel : PageViewModel
 {
     private static readonly TimeSpan DiscoveryTime = TimeSpan.FromSeconds(3), Blink = TimeSpan.FromMilliseconds(300);
@@ -93,8 +109,8 @@ public sealed partial class DevicesViewModel : PageViewModel
     private readonly IDeviceDiscovery _discovery;
     private readonly TimeProvider _time;
     private DeviceRegistry _registry = new();
-    private CancellationTokenSource? _identify;
-    private Task _identifying = Task.CompletedTask;
+    private CancellationTokenSource _identify = new(); // cancelled when the screen is left: ends Identify and Test colors, also one still waiting for the lights
+    private Task _identifying = Task.CompletedTask;    // every Identify and Test colors that has not ended yet
     private IDisposable? _testLease; // the session's hardware lease, held while the frame-rate test is open
 
     public DevicesViewModel(Workspace workspace, DeviceSession session, IDeviceDiscovery discovery, TimeProvider? time = null) : base("Devices", "Setup")
@@ -107,6 +123,10 @@ public sealed partial class DevicesViewModel : PageViewModel
     }
 
     public ObservableCollection<DeviceItemViewModel> Items { get; } = [];
+
+    /// <summary>How long Test colors shows each color. Stay below a second: the device gets each color as one frame,
+    /// and a controller falls out of real-time mode when no frame follows for longer.</summary>
+    public TimeSpan ColorHold { get; init; } = TimeSpan.FromSeconds(0.7);
 
     [ObservableProperty] public partial DeviceItemViewModel? Selected { get; set; }
     /// <summary>What went wrong last, or null.</summary>
@@ -157,15 +177,21 @@ public sealed partial class DevicesViewModel : PageViewModel
 
         Items.Clear();
         foreach (var d in _registry.Devices)
-            Items.Add(new DeviceItemViewModel(this, d, _session.Find(d.Id) != null ? "Connected" : "Not connected"));
+        {
+            var item = new DeviceItemViewModel(this, d, "Not connected");
+            if (_session.Find(d.Id) is { } device) item.Connected(device);
+            Items.Add(item);
+        }
         Selected = Items.FirstOrDefault(i => i.Info.Id == selected);
     }
 
-    /// <summary>Leaving the screen ends a running test or Identify: output stops and the device goes off.</summary>
+    /// <summary>Leaving the screen ends a running test, Identify or Test colors: output stops and the device goes off.</summary>
     public override async Task LeaveAsync()
     {
-        _identify?.Cancel();
-        await _identifying; // never faults; when it ends the device is off (or does not answer)
+        var stop = _identify;
+        _identify = new CancellationTokenSource(); // for the next visit
+        stop.Cancel();
+        await _identifying; // never faults; when it ends the devices are off (or do not answer)
         await CloseTestAsync();
     }
 
@@ -257,7 +283,7 @@ public sealed partial class DevicesViewModel : PageViewModel
         Selected = Put(known != null
             ? known with { Driver = driver, Address = address, PixelCount = device.PixelCount, Format = device.ColorFormat }
             : new DeviceInfo(device.Id, driver, address, device.Name, device.PixelCount, device.ColorFormat));
-        Selected.Status = "Connected";
+        Selected.Connected(device);
         return known == null;
     }
 
@@ -302,26 +328,41 @@ public sealed partial class DevicesViewModel : PageViewModel
     internal Task ConnectAsync(DeviceItemViewModel item) => WithDeviceAsync(item, _ => Task.CompletedTask);
 
     /// <summary>Blinks the device white a few times so the user sees which one it is, then switches it off.</summary>
-    internal Task IdentifyAsync(DeviceItemViewModel item) => _identifying = WithDeviceAsync(item, async device =>
+    internal Task IdentifyAsync(DeviceItemViewModel item) =>
+        ShowAsync(item, "Identify", Enumerable.Range(0, Blinks * 2).Select(i => i % 2 == 0 ? Rgb.White : Rgb.Black), Blink);
+
+    /// <summary>Shows red, green, blue, then white (on RGBW the white channel) for <see cref="ColorHold"/> each, then
+    /// switches the device off: which string it is, and whether its colors are right.</summary>
+    internal Task TestColorsAsync(DeviceItemViewModel item) =>
+        ShowAsync(item, "Test colors", [new Rgb(1, 0, 0), new Rgb(0, 1, 0), new Rgb(0, 0, 1), Rgb.White], ColorHold);
+
+    /// <summary>Lights the whole device in one color after the other, then switches it off. Leaving the screen ends it
+    /// (<see cref="LeaveAsync"/> waits until the device is off); one that still waits for the lights then lights nothing.</summary>
+    private Task ShowAsync(DeviceItemViewModel item, string owner, IEnumerable<Rgb> colors, TimeSpan hold)
     {
-        var frame = new Rgb[device.PixelCount];
-        using var stop = _identify = new CancellationTokenSource(); // cancelled when the screen is left
-        try
+        var stop = _identify.Token; // the visit this press belongs to
+        var run = WithDeviceAsync(item, async device =>
         {
-            for (int i = 0; i < Blinks * 2; i++)
+            var frame = new Rgb[device.PixelCount];
+            try
             {
-                Array.Fill(frame, i % 2 == 0 ? Rgb.White : Rgb.Black);
-                await device.SendFrameAsync(frame);
-                await Task.Delay(Blink, _time, stop.Token);
+                foreach (var color in colors)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    Array.Fill(frame, color);
+                    await device.SendFrameAsync(frame);
+                    await Task.Delay(hold, _time, stop);
+                }
             }
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        finally
-        {
-            _identify = null;
-            await device.SetOffAsync();
-        }
-    }, owner: "Identify");
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            finally
+            {
+                await device.SetOffAsync();
+            }
+        }, owner);
+        _identifying = _identifying.IsCompleted ? run : Task.WhenAll(_identifying, run);
+        return run;
+    }
 
     internal Task OpenTestAsync(DeviceItemViewModel item) => WithDeviceAsync(item, device =>
     {
@@ -352,7 +393,7 @@ public sealed partial class DevicesViewModel : PageViewModel
             item.Status = "Connecting…";
             var device = await _session.ConnectAsync(item.Info.Driver, item.Info.Address, item.Info.Id);
             if (stale) await _session.ReconnectAsync(item.Info.Id, ReconnectTries);
-            item.Status = "Connected";
+            item.Connected(device);
             if (device.PixelCount != item.Info.PixelCount || device.ColorFormat != item.Info.Format) // e.g. changed in the Twinkly app
                 Put(item.Info with { PixelCount = device.PixelCount, Format = device.ColorFormat });
             await action(device);

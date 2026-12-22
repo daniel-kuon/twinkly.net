@@ -175,6 +175,37 @@ public class TwinklyDeviceTests
     }
 
     [Theory]
+    [InlineData("2.11.0", false)]
+    [InlineData("3.0.0", true)]
+    [InlineData("garbage-version-that-is-far-too-long-to-show", true)]
+    public async Task Connect_reports_the_firmware_and_a_note_only_for_an_unknown_one(string version, bool note)
+    {
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(new FakeTwinkly { Firmware = version }));
+        Assert.Null(device.Firmware); // not known before connecting
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(version, device.Firmware);
+        Assert.Equal(note, device.FirmwareNote != null);
+        Assert.True((device.FirmwareNote?.Length ?? 0) <= 120);
+        if (note)
+            Assert.Equal($"Firmware {version[..Math.Min(20, version.Length)]} is new to LightShow: frames or movies may not arrive.", device.FirmwareNote);
+    }
+
+    [Fact]
+    public async Task Connect_keeps_line_breaks_of_the_firmware_out_of_the_note_and_a_known_firmware_clears_it()
+    {
+        var fake = new FakeTwinkly { Firmware = "9\\n9" }; // JSON \n: a line break in the version
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(fake));
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Firmware 9 9 is new to LightShow: frames or movies may not arrive.", device.FirmwareNote);
+
+        fake.Firmware = "2.11.0"; // updated or downgraded meanwhile
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("2.11.0", device.Firmware);
+        Assert.Null(device.FirmwareNote);
+    }
+
+    [Theory]
     [InlineData("2.11.0", false)]    // our real device
     [InlineData("1.99.24", false)]
     [InlineData("2.4.6", false)]
