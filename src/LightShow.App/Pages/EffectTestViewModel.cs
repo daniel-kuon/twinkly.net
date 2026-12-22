@@ -577,8 +577,13 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <param name="names">The parameters' names or types changed: the layer editors show their formulas (and what is wrong with them) again.</param>
     private void DesignChanged(bool names)
     {
+        _ctx.ForgetCatalogs(); // one new list of names for all the formula boxes, here and not while a formula is typed
         if (names) RebuildLayers();
-        else Library.Reload();
+        else
+        {
+            foreach (var layer in Layers) layer.UseCatalogs(); // a description shows in the boxes' lists
+            Library.Reload();
+        }
     }
 
     /// <summary>After undo or another show: the designer goes on with the design of the same id among the new objects,

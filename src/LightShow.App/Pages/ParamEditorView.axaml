@@ -82,7 +82,7 @@
         <c:Help DockPanel.Dock="Right" Text="{Binding FormulaHint, Mode=OneTime}" />
         <TextBlock DockPanel.Dock="Right" Classes="unit" Text="{Binding FormulaUnit, Mode=OneTime}"
                    ToolTip.Tip="What the formula's result is counted in: the value as it is saved." />
-        <TextBox Classes="mono" Text="{Binding Formula}" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
+        <c:ExpressionBox Text="{Binding Formula}" Catalog="{Binding FormulaCatalog}" PlaceholderText="e.g. 0.5 + 0.3 * sin(t)" />
       </DockPanel>
       <TextBlock Classes="error" Text="{Binding FormulaError}"
                  IsVisible="{Binding FormulaError, Converter={x:Static ObjectConverters.IsNotNull}}" />

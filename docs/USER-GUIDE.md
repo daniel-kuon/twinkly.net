@@ -393,6 +393,9 @@ transport row open them over the middle, **Close** in the panel shuts them again
 The screen edits either the **timeline** (the usual state) or one **scene**. Selecting a scene under **Scenes**
 switches to it: a blue line "Editing scene '…'" appears above the timeline's bar, the right panel shows the scene's
 layers, and ▶ plays the scene. **Back to the timeline** on that line returns. Switching stops what the other one
+A third thing it can edit is a **designed effect** (green line "Designing '…': every use follows."), see
+[Designed effects](#designed-effects-my-effects).
+
 lit.
 
 ### The show file, autosave and undo
@@ -547,6 +550,54 @@ the text box.
   If the music cannot start again at the loop's start (the sound device went away), the loop stops and says why.
   The selection is not part of the show: it is not saved and not undone.
 
+### Designed effects (My effects)
+
+A designed effect is an effect of your own: a stack of layers (effects and modifiers) plus **parameters** you
+define. It is listed in the effect list under **My effects**, first of all, and used like any effect. Every use is
+**linked**: change the design and every clip and layer made from it follows. It is saved in the show (and travels
+with it in a package); other shows do not have it.
+
+**Making one** (buttons under the effect list and under the scenes):
+
+- **New effect** starts an empty one.
+- **Save as effect** under the effect list, with one of **My presets** picked, makes one from that preset;
+  **Save as effect** under **Scenes** makes one from the scene being edited (all its layers).
+- **Edit**, with one of **My effects** picked, opens that one again. So does **Edit design…** on a use.
+
+**The designer** takes the place of the timeline: a green line says which effect is edited, with **Done** (back to
+the timeline) and **Remove** (deletes the effect from the show; refused while clips or layers use it). Opening it
+lights nothing; ▶ and **Preview** loop the whole effect with the defaults of its parameters; **Done**, another
+scene or another screen switch the lights off.
+
+- Top line: the effect's **name** (two effects cannot have the same one) and its **description**, shown in the
+  effect list.
+- **Layers (bottom first)** and the properties of the selected layer are in the right panel, exactly as for a
+  scene. **Add as layer** adds the picked effect. Group copies and other designed effects cannot go inside one.
+- **Parameters**: **+ Number**, **+ Color**, **+ Palette** add one (at most 64); **✕** removes it. Each has a
+  **name** (letters and digits, starting with a letter; it is what formulas use, so names the formula language
+  already has, like `t` or `sin`, are refused), a **Label** (what the uses show; empty shows the name), a
+  **Description** (the **?** on the uses, and the text beside the name in the formula boxes' list) and a default.
+  A number also has **Min**, **Max**, **Step** and a **Unit**.
+
+**Using the parameters inside the effect**:
+
+- A **number** is a name in any formula of the layers: the channels of an Expression layer, and every parameter
+  switched to **Formula**. With a parameter `speed`: `frac(h - t * speed)`.
+- A **color** is three names, `tint.r`, `tint.g`, `tint.b` (each 0..1).
+- A **palette** is picked in a layer's **Palette** field, listed first as "parameter: _name_".
+- Renaming a parameter rewrites the formulas, palette fields and the values of every use in one undo step.
+  Removing one, or changing its type, rewrites nothing: formulas that read it show the name in red and count it
+  as 0.
+
+**A use** (a clip or a layer of a designed effect) shows one section, **Parameters**, with what the design
+defines and nothing of what is inside it: numbers with the usual mode switch (fixed, keys, music, formula) and
+their range, colors with a swatch and `#RRGGBB`, palettes as a list. A value is the design's default until you
+set it. **Edit design…** opens the designer. A use whose design is not in the show (a file edited by hand)
+draws nothing; the panel is titled **Missing effect** and a red line at the top says so.
+
+A designed effect cannot be saved as a preset (it lives in its show). In a group, a number parameter of a use can
+be made adjustable on copies like any parameter.
+
 ### Groups and linked copies (left)
 
 A group is a piece of timeline to reuse. Every copy follows it.
@@ -599,6 +650,24 @@ One row: the name with its **?**, the value box with its unit, and the **mode sw
 | **Keys** | ◆ | Keyframes. The **key strip** shows the keys as diamonds from the start to the end of the clip; click one to pick its row. A row is the time ("at N s"), the value with its unit and **✕** to remove it; on its second line, how the value gets from this key to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. The choice on the last key does nothing. **Add key** adds one. On a clip, times count from the clip's start. |
 | **Music** | ♫ | An input (Bass, Mid, Treble, Level, BeatPulse) mapped from the value at **Silent** to the value at **Full**. |
 | **Formula** | f(x) | One formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`, with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Fixed starts with the fixed value as the formula. A broken formula is kept, says what is wrong in red and gives 0. The unit beside the box says what the result is counted in: for positions and sizes it is the value as it is saved, not as it is shown: 0 to 1 across the installation (0.5 is the middle), or meters if the effect is saved in meters. |
+
+#### Typing a formula
+
+Every box that takes a formula (a parameter in **Formula** mode, the base and the channels of **Expression**, the
+own values of a group copy) colors what you type and offers the names you can use.
+
+- **Colors**: numbers and `pi` orange, position and time variables (`x`, `h`, `t`, …) blue, music inputs purple,
+  functions green, a designed effect's parameters pink; operators and brackets keep the text color. A name the
+  formula cannot use there, and the place the formula breaks at, are **red and underlined**; the line below the box
+  says what is wrong. The colors follow the light or dark theme.
+- **List of names**: while you type a name, the names that start with it open under the box, each with what it
+  is: `clamp(x, lo, hi)  x kept between lo and hi`. **↑ ↓** pick, **Enter** or **Tab** (or a tap) puts the name
+  in, a function with its opening bracket; **Esc** closes the list. Typing on narrows it.
+- **Ctrl+Space** lists every name the box knows, with the one that fits the word at the caret picked. A parameter
+  formula knows `t`, the music inputs, the functions and `pi`; an Expression box also knows the per-LED variables;
+  inside the designer both list the effect's parameters first.
+- While the list is closed, every key does what it does in any text box. While it is open, the keys above belong
+  to the list: Enter takes the name and does nothing else.
 
 #### Effects with more to say
 

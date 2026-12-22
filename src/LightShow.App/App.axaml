@@ -2,22 +2,153 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:p="using:LightShow.App.Pages"
              xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:fx="using:LightShow.Effects"
              x:Class="LightShow.App.App"
              RequestedThemeVariant="Default">
   <Application.Resources>
-    <!-- Sections (Expander) are a plain heading line that folds its fields away, not the theme's card. -->
-    <x:Double x:Key="ExpanderMinHeight">28</x:Double>
-    <Thickness x:Key="ExpanderHeaderPadding">0</Thickness>
-    <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
-    <Thickness x:Key="ExpanderContentPadding">0,2,0,8</Thickness>
-    <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
-    <x:Double x:Key="ExpanderChevronButtonSize">24</x:Double>
-    <Thickness x:Key="ExpanderChevronMargin">4,0</Thickness>
-    <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
-    <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
-    <!-- Sliders without the theme's room for tick marks above and below: a row is as high as a text box. -->
-    <GridLength x:Key="SliderPreContentMargin">6</GridLength>
-    <GridLength x:Key="SliderPostContentMargin">6</GridLength>
+    <ResourceDictionary>
+      <!-- Formulas (c:ExpressionBox): the color of each kind of name. Operators keep the text's color. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="ExprNumberBrush" Color="#B35C00" />
+          <SolidColorBrush x:Key="ExprVariableBrush" Color="#0063B1" />
+          <SolidColorBrush x:Key="ExprMusicBrush" Color="#8E3FB0" />
+          <SolidColorBrush x:Key="ExprFunctionBrush" Color="#00796B" />
+          <SolidColorBrush x:Key="ExprParameterBrush" Color="#C2185B" />
+          <SolidColorBrush x:Key="ExprConstantBrush" Color="#B35C00" />
+          <SolidColorBrush x:Key="ExprErrorBrush" Color="#D32F2F" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ExprNumberBrush" Color="#FFB74D" />
+          <SolidColorBrush x:Key="ExprVariableBrush" Color="#64B5F6" />
+          <SolidColorBrush x:Key="ExprMusicBrush" Color="#CE93D8" />
+          <SolidColorBrush x:Key="ExprFunctionBrush" Color="#4DB6AC" />
+          <SolidColorBrush x:Key="ExprParameterBrush" Color="#F48FB1" />
+          <SolidColorBrush x:Key="ExprConstantBrush" Color="#FFB74D" />
+          <SolidColorBrush x:Key="ExprErrorBrush" Color="#EF5350" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <!-- Sections (Expander) are a plain heading line that folds its fields away, not the theme's card. -->
+      <x:Double x:Key="ExpanderMinHeight">28</x:Double>
+      <Thickness x:Key="ExpanderHeaderPadding">0</Thickness>
+      <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+      <Thickness x:Key="ExpanderContentPadding">0,2,0,8</Thickness>
+      <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
+      <x:Double x:Key="ExpanderChevronButtonSize">24</x:Double>
+      <Thickness x:Key="ExpanderChevronMargin">4,0</Thickness>
+      <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+      <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
+      <!-- Sliders without the theme's room for tick marks above and below: a row is as high as a text box. -->
+      <GridLength x:Key="SliderPreContentMargin">6</GridLength>
+      <GridLength x:Key="SliderPostContentMargin">6</GridLength>
+
+      <!-- The formula box: the theme's text box (its template is the Fluent 12.2.2 one), with the presenter that colors
+           the names and the list of names to pick from under it. -->
+      <ControlTheme x:Key="{x:Type c:ExpressionBox}" TargetType="c:ExpressionBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+        <Setter Property="Template">
+          <ControlTemplate>
+            <DataValidationErrors>
+              <Panel>
+                <Border Name="PART_BorderElement"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        MinWidth="{TemplateBinding MinWidth}"
+                        MinHeight="{TemplateBinding MinHeight}" />
+                <Border Margin="{TemplateBinding BorderThickness}">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <ContentPresenter Grid.Column="0"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Content="{TemplateBinding InnerLeftContent}" />
+                    <DockPanel x:Name="PART_InnerDockPanel" Grid.Column="1" Margin="{TemplateBinding Padding}">
+                      <TextBlock Name="PART_FloatingPlaceholder"
+                                 Foreground="{TemplateBinding PlaceholderForeground}"
+                                 IsVisible="False"
+                                 Text="{TemplateBinding PlaceholderText}"
+                                 DockPanel.Dock="Top" />
+                      <ScrollViewer Name="PART_ScrollViewer"
+                                    HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                                    VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}"
+                                    IsScrollChainingEnabled="{TemplateBinding (ScrollViewer.IsScrollChainingEnabled)}"
+                                    AllowAutoHide="{TemplateBinding (ScrollViewer.AllowAutoHide)}"
+                                    BringIntoViewOnFocusChange="{TemplateBinding (ScrollViewer.BringIntoViewOnFocusChange)}">
+                        <Panel>
+                          <TextBlock Name="PART_Placeholder"
+                                     Foreground="{TemplateBinding PlaceholderForeground}"
+                                     Opacity="{DynamicResource TextControlPlaceholderOpacity}"
+                                     Text="{TemplateBinding PlaceholderText}"
+                                     TextAlignment="{TemplateBinding TextAlignment}"
+                                     TextWrapping="{TemplateBinding TextWrapping}"
+                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <TextBlock.IsVisible>
+                              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                                <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                              </MultiBinding>
+                            </TextBlock.IsVisible>
+                          </TextBlock>
+                          <c:ExpressionPresenter Name="PART_TextPresenter"
+                                                 Text="{TemplateBinding Text, Mode=TwoWay}"
+                                                 CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                                 CaretIndex="{TemplateBinding CaretIndex}"
+                                                 SelectionStart="{TemplateBinding SelectionStart}"
+                                                 SelectionEnd="{TemplateBinding SelectionEnd}"
+                                                 TextAlignment="{TemplateBinding TextAlignment}"
+                                                 TextWrapping="{TemplateBinding TextWrapping}"
+                                                 LineHeight="{TemplateBinding LineHeight}"
+                                                 LetterSpacing="{TemplateBinding LetterSpacing}"
+                                                 PasswordChar="{TemplateBinding PasswordChar}"
+                                                 RevealPassword="{TemplateBinding RevealPassword}"
+                                                 SelectionBrush="{TemplateBinding SelectionBrush}"
+                                                 SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                                 CaretBrush="{TemplateBinding CaretBrush}"
+                                                 HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Panel>
+                        <ScrollViewer.Styles>
+                          <Style Selector="ScrollContentPresenter#PART_ContentPresenter">
+                            <Setter Property="Cursor" Value="IBeam" />
+                          </Style>
+                        </ScrollViewer.Styles>
+                      </ScrollViewer>
+                    </DockPanel>
+                    <ContentPresenter Grid.Column="2"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Content="{TemplateBinding InnerRightContent}" />
+                  </Grid>
+                </Border>
+                <!-- The names to pick from. Nothing in it takes the focus: the typing goes on in the box. -->
+                <Popup Name="PART_Completions" Placement="Bottom" Width="320" MaxHeight="220" IsLightDismissEnabled="False">
+                  <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
+                          BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                          BorderThickness="1" CornerRadius="4">
+                    <ListBox Name="PART_CompletionList" Classes="completions" Focusable="False" Background="Transparent">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="fx:ExpressionName">
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Classes="mono" FontWeight="SemiBold" Margin="0,0,10,0" Text="{Binding Signature}" />
+                            <TextBlock Classes="unit" Margin="0" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                          </DockPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </Border>
+                </Popup>
+              </Panel>
+            </DataValidationErrors>
+          </ControlTemplate>
+        </Setter>
+        <!-- The text box theme's clear and reveal buttons are written for TextBox itself (":not(TextBox:empty)") and
+             would show on every box of another type. A formula box has neither. -->
+        <Style Selector="^:not(.clearButton)">
+          <Setter Property="InnerRightContent" Value="{x:Null}" />
+        </Style>
+      </ControlTheme>
+    </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
@@ -95,6 +226,11 @@
     </Style>
     <Style Selector="TextBlock.mono">
       <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+    </Style>
+    <!-- The names a formula box offers: short rows that do not take the focus from the typing -->
+    <Style Selector="ListBox.completions ListBoxItem">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Focusable" Value="False" />
     </Style>
     <!-- A row of choices side by side, one selected -->
     <Style Selector="ListBox.segmented">

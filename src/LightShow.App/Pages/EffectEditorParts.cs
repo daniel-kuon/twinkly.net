@@ -34,7 +34,29 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     public Show Show { get; set; } = new();
     /// <summary>The designed effect whose layers are edited (the designer); null for the layers of a scene or a clip. Its
     /// parameters are names the formulas of those layers may read.</summary>
-    public DesignedEffect? Design { get; set; }
+    public DesignedEffect? Design
+    {
+        get;
+        set
+        {
+            field = value;
+            ForgetCatalogs();
+        }
+    }
+
+    private (ExpressionCatalog PerLed, ExpressionCatalog Formula)? _catalogs;
+    private (ExpressionCatalog PerLed, ExpressionCatalog Formula) Catalogs =>
+        _catalogs ??= (ExpressionCatalog.For(true, Design?.Params), ExpressionCatalog.For(false, Design?.Params));
+
+    /// <summary>The names the channels and the base of a formula layer may use: everything, and in the designer the
+    /// design's parameters. Built once, for every layer, until <see cref="ForgetCatalogs"/>: not per formula or key typed.</summary>
+    public ExpressionCatalog ChannelCatalog => Catalogs.PerLed;
+    /// <summary>The names a formula parameter may use: <c>t</c>, the music, and in the designer the design's parameters.</summary>
+    public ExpressionCatalog FormulaCatalog => Catalogs.Formula;
+
+    /// <summary>The parameters of <see cref="Design"/> changed (a name, a type, a description): the next catalogue asked
+    /// for lists them as they are now.</summary>
+    public void ForgetCatalogs() => _catalogs = null;
     public Installation? Installation { get; set; }
     /// <summary>Null without an installation or while it has no size (not scanned): then nothing can be converted and
     /// numbers are shown in the unit they are stored in.</summary>
@@ -255,6 +277,8 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>What a formula's result is counted in: "m", "0–1" (percent is saved as a share), or empty for a plain number.
     /// Not <see cref="Unit"/>: a formula gives the value as it is saved, not as it is shown.</summary>
     public string FormulaUnit { get; init; } = "";
+    /// <summary>The names <see cref="Formula"/> may use, for the box it is typed in.</summary>
+    [ObservableProperty] public partial ExpressionCatalog FormulaCatalog { get; set; } = ExpressionCatalog.Formula;
     /// <summary>The key picked on the key strip or in the list of keys.</summary>
     [ObservableProperty] public partial KeyframeViewModel? SelectedKey { get; set; }
     /// <summary>The kinds as the mode switch shows them.</summary>
@@ -306,7 +330,8 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>What is wrong with <see cref="Formula"/>, or null.</summary>
     [ObservableProperty] public partial string? FormulaError { get; private set; }
     public string FormulaHint => "Use t (seconds since the start), bass, mid, treble, level, beat."
-        + (Unit.Length > 0 ? " The result is the value as it is saved: 0 to 1 across the installation, or meters if the effect is saved in meters." : "");
+        + (Unit.Length > 0 ? " The result is the value as it is saved: 0 to 1 across the installation, or meters if the effect is saved in meters." : "")
+        + " Ctrl+Space lists every name.";
 
     // Runs before the slider hears of the new value, so the range is wide enough when it does.
     partial void OnValueChanged(double value)
@@ -752,6 +777,7 @@ public sealed partial class LayerViewModel : ObservableObject
             expression.UseScope(ctx.Design?.Scope); // in the designer: the errors are those among the design's parameters
             (Mode, Base, Channel1, Channel2, Channel3) = (expression.Mode, expression.Base ?? "", expression.Channel1, expression.Channel2, expression.Channel3);
         }
+        ChannelCatalog = ctx.ChannelCatalog;
         foreach (var mask in Flatten(layer.Mask)) Masks.Add(new MaskItemViewModel(mask, ctx, MasksChanged));
         _loading = false;
         BuildParams();
@@ -955,6 +981,18 @@ public sealed partial class LayerViewModel : ObservableObject
     partial void OnAxisChanged(Axis value) => Set(() => ((PlaneSweep)Layer.Content).Axis = value);
 
     public bool IsExpression => Layer.Content is ExpressionEffect;
+    /// <summary>The names the base and the channels may use, for the boxes they are typed in. Kept here and only
+    /// replaced by <see cref="UseCatalogs"/>, so typing a formula builds none.</summary>
+    [ObservableProperty] public partial ExpressionCatalog ChannelCatalog { get; private set; }
+
+    /// <summary>The design's parameters changed in a way that keeps the formulas as they are (a description): the boxes
+    /// list them as they are now.</summary>
+    public void UseCatalogs()
+    {
+        ChannelCatalog = _ctx.ChannelCatalog;
+        if (IsDesign) return; // the values of a use are no formulas of the design
+        foreach (var p in Params.Concat(Balls.SelectMany(b => b.Params))) p.FormulaCatalog = _ctx.FormulaCatalog;
+    }
     [ObservableProperty] public partial ExpressionMode Mode { get; set; }
     /// <summary>Optional: evaluated first for every LED; the channels read its value as <c>b</c>. Empty for none.</summary>
     [ObservableProperty] public partial string Base { get; set; } = "";
@@ -1065,6 +1103,7 @@ public sealed partial class LayerViewModel : ObservableObject
             {
                 Span = _ctx.ClipSeconds,
                 FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",
+                FormulaCatalog = _ctx.FormulaCatalog,
             };
         }
     }

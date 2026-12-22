@@ -57,9 +57,16 @@ public sealed partial class DesignParamViewModel : ObservableObject
 
     /// <summary>The name the uses show; empty shows <see cref="Name"/>.</summary>
     [ObservableProperty] public partial string Label { get; set; }
-    partial void OnLabelChanged(string value) => Store(() => _param.Label = value ?? "", nameof(Label));
+    partial void OnLabelChanged(string value) => Describe(() => _param.Label = value ?? "", nameof(Label));
     [ObservableProperty] public partial string Description { get; set; }
-    partial void OnDescriptionChanged(string value) => Store(() => _param.Description = value ?? "", nameof(Description));
+    partial void OnDescriptionChanged(string value) => Describe(() => _param.Description = value ?? "", nameof(Description));
+
+    /// <summary>Stores what the formula boxes show beside the parameter's name in their lists, and has them read it again.</summary>
+    private void Describe(Action change, string what)
+    {
+        Store(change, what);
+        if (!_loading) _changed(false);
+    }
 
     public IReadOnlyList<DesignParamType> Types { get; } = Enum.GetValues<DesignParamType>();
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsNumber), nameof(IsColor), nameof(IsPalette))] public partial DesignParamType Type { get; set; }
