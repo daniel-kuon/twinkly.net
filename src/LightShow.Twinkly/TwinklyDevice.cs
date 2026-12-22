@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using LightShow.Core;
 using Microsoft.Extensions.Logging;
 
@@ -13,12 +15,17 @@ namespace LightShow.Twinkly;
 /// </summary>
 /// <param name="address">IP address or host name.</param>
 /// <param name="http">Not disposed by this class.</param>
-public sealed class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, IMovieLibrary, ISolidColorOutput, ILoginRecovery
+public sealed partial class TwinklyDevice(string address, HttpClient http, ILogger<TwinklyDevice>? log = null) : ILightDevice, IMovieStorage, IMovieLibrary, ISolidColorOutput, ILoginRecovery
 {
     // xled-docs: the device leaves rt mode "after a period with no UDP datagrams" (length undocumented).
     // After a gap this long we switch to rt again before sending. Tune here if frames vanish after pauses.
     private static readonly TimeSpan RealtimeIdleLimit = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan TokenRenewMargin = TimeSpan.FromMinutes(1);
+    /// <summary>What real-time protocol v3 can address: 256 fragments of 900 bytes, 3 bytes per LED.</summary>
+    private const int MaxLeds = 76_800;
+
+    [GeneratedRegex("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")]
+    private static partial Regex MacPattern();
 
     private readonly string _address = address;
     private readonly TwinklyApi _api = new(address, http);
@@ -63,30 +70,53 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         remove => _api.LoginRenewed -= value;
     }
 
+    /// <summary>Logs in and reads what the device is. What it answers is not trusted: the name becomes one line of at
+    /// most 64 characters (the address when nothing is left), the id is the MAC only when it looks like one (else the
+    /// address), and a negative movie capacity or frame rate counts as 0.</summary>
+    /// <exception cref="InvalidDataException">The device reports fewer than 0 or more than 76 800 LEDs.</exception>
+    /// <exception cref="NotSupportedException">An unknown LED profile, or firmware 1.x with more than 255 LEDs: its
+    /// real-time packets carry the LED count in one byte.</exception>
+    /// <exception cref="SocketException">The host name has no IPv4 address.</exception>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
         await _api.LoginAsync(ct);
         var gestalt = await _api.GetGestaltAsync(ct);
         var firmware = await _api.GetFirmwareVersionAsync(ct);
 
-        ColorFormat = gestalt.LedProfile.ToUpperInvariant() switch
+        // Everything is checked before any of it is kept: a refused device leaves this object as it was.
+        var format = (gestalt.LedProfile ?? "").ToUpperInvariant() switch
         {
             "RGB" => ColorFormat.Rgb,
             "RGBW" => ColorFormat.Rgbw,
             "AWW" => ColorFormat.Aww,
-            var other => throw new NotSupportedException($"Unknown Twinkly led_profile '{other}'."),
+            var other => throw new NotSupportedException($"Unknown Twinkly led_profile '{NetText.OneLine(other, 20)}'."),
         };
-        Id = gestalt.Mac;
-        Name = gestalt.DeviceName;
+        string name = NetText.OneLine(gestalt.DeviceName, 64).Trim();
+        if (name.Length == 0) name = _address;
+        string mac = (gestalt.Mac ?? "").ToLowerInvariant();
+        string version = firmware.Version ?? "";
+        var profile = TwinklyProtocol.ForFirmware(version);
+        if (gestalt.NumberOfLed is < 0 or > MaxLeds)
+            throw new InvalidDataException($"'{name}' reports {gestalt.NumberOfLed} LEDs; a Twinkly device has 0 to {MaxLeds}.");
+        if (profile.RealtimeUdpVersion == 1 && gestalt.NumberOfLed > byte.MaxValue)
+            throw new NotSupportedException($"'{name}': firmware {NetText.OneLine(version, 20)} sends live frames to at most 255 LEDs; it has {gestalt.NumberOfLed}. Update its firmware.");
+        // Resolved here and not by UdpClient.Connect(string): that one blocks the caller and cannot be cancelled.
+        var addresses = await Dns.GetHostAddressesAsync(_address, AddressFamily.InterNetwork, ct);
+        if (addresses.Length == 0)
+            throw new SocketException((int)SocketError.HostNotFound);
+
+        ColorFormat = format;
+        Id = mac.Length == 17 && MacPattern().IsMatch(mac) ? mac : _address; // the length: $ also matches before a final line break
+        Name = name;
         PixelCount = gestalt.NumberOfLed;
-        Capabilities = new(Realtime: true, MovieUpload: true, gestalt.MovieCapacity, gestalt.FrameRate);
-        _profile = TwinklyProtocol.ForFirmware(firmware.Version);
-        Firmware = firmware.Version;
+        Capabilities = new(Realtime: true, MovieUpload: true, Math.Max(0, gestalt.MovieCapacity), Math.Max(0, gestalt.FrameRate));
+        _profile = profile;
+        Firmware = version;
         // The version comes from the network: 20 characters of it, on one line.
-        FirmwareNote = TwinklyProtocol.IsKnown(firmware.Version) ? null
-            : $"Firmware {NetText.OneLine(firmware.Version, 20)} is new to LightShow: frames or movies may not arrive.";
+        FirmwareNote = TwinklyProtocol.IsKnown(version) ? null
+            : $"Firmware {NetText.OneLine(version, 20)} is new to LightShow: frames or movies may not arrive.";
         _frameBytes = new byte[PixelCount * ColorEncoder.BytesPerLed(ColorFormat)];
-        _udp.Connect(_address, TwinklyUdp.Port);
+        _udp.Connect(new IPEndPoint(addresses[0], TwinklyUdp.Port));
         _mode = null; // a reconnect must set the mode again
         _lastFrameAt = 0;
         _connected = true;
@@ -94,10 +124,10 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
         if (FirmwareNote != null)
             log?.LogWarning("Twinkly {Name} at {Address} runs firmware {Firmware}, which this driver does not know. " +
                             "Talking to it like the newest known firmware (real-time protocol v{UdpVersion}, movie list: {NewMovieApi}); frames or movies may not arrive.",
-                Name, _address, firmware.Version, _profile.RealtimeUdpVersion, _profile.NewMovieApi);
+                Name, _address, version, _profile.RealtimeUdpVersion, _profile.NewMovieApi);
 
         log?.LogInformation("Connected to Twinkly {Name} ({Id}) at {Address}: {PixelCount} LEDs, {ColorFormat}, firmware {Firmware}",
-            Name, Id, _address, PixelCount, ColorFormat, firmware.Version);
+            Name, Id, _address, PixelCount, ColorFormat, version);
     }
 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
@@ -170,11 +200,15 @@ public sealed class TwinklyDevice(string address, HttpClient http, ILogger<Twink
     /// <param name="fps">Firmware with the movie list (2.5.6 and later) only takes whole frames per second. Older firmware
     /// takes a whole number of milliseconds per frame, to which 1000 / fps is rounded.</param>
     /// <exception cref="ArgumentException"><paramref name="fps"/> is not a whole number and the firmware needs one.</exception>
+    /// <exception cref="ArgumentException"><paramref name="frames"/> is empty: an empty movie would still take one
+    /// of the device's movie slots.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fps"/> is NaN, infinite, zero or negative.</exception>
     public async Task UploadMovieAsync(IReadOnlyList<Rgb[]> frames, double fps, CancellationToken ct = default)
     {
         if (!_connected)
             throw NotConnected();
+        if (frames.Count == 0)
+            throw new ArgumentException("A movie needs at least one frame.", nameof(frames));
         if (!double.IsFinite(fps))
             throw new ArgumentOutOfRangeException(nameof(fps), fps, "Frames per second must be a finite number.");
         if (_profile.NewMovieApi && !(Math.Abs(fps - Math.Round(fps)) < 1e-6))

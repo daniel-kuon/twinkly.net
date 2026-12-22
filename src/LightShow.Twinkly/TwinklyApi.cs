@@ -68,6 +68,7 @@ internal sealed class MovieConfigReply : Reply
 internal sealed class TwinklyApi(string address, HttpClient http)
 {
     private const int OkCode = 1000;
+    private const int MaxReplyBytes = 1 << 20; // the largest real reply (the movie list) is a few kilobytes
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     private string? _token;
@@ -139,8 +140,9 @@ internal sealed class TwinklyApi(string address, HttpClient http)
         if (token is not null)
             request.Headers.Add("X-Auth-Token", token);
 
-        using var response = await http.SendAsync(request, ct);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(MaxReplyBytes, ct); // HttpRequestException for a longer reply
         var reply = await response.Content.ReadFromJsonAsync<T>(Json, ct)
             ?? throw new HttpRequestException($"Twinkly {path}: empty reply.");
         if (reply.Code != OkCode)

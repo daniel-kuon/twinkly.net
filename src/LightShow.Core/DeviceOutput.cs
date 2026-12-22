@@ -43,6 +43,7 @@ public sealed class DeviceOutput : IAsyncDisposable
     private Task _send = Task.CompletedTask;
     private int _framesSent, _framesDropped, _solidColorSends, _errorCount;
     private volatile Exception? _lastError;
+    private volatile bool _abandoned;
 
     /// <param name="device">Must be connected. Not disposed by this class.</param>
     /// <param name="time">Clock and timers; tests pass a fake.</param>
@@ -70,6 +71,9 @@ public sealed class DeviceOutput : IAsyncDisposable
     public Exception? LastError => _lastError;
     /// <summary>Sends that failed since this output was created; never reset.</summary>
     public int ErrorCount => Volatile.Read(ref _errorCount);
+    /// <summary>True when <see cref="DisposeAsync"/> gave up on a send that would not end: the device is still inside
+    /// that call, so nobody else may call it (see the remarks). Stays true.</summary>
+    public bool Abandoned => _abandoned;
     /// <summary>Raised once for every failed send, with the device id, on a thread-pool thread of its own: handlers do
     /// not hold up the output, may overlap, and what they throw is lost.</summary>
     public event Action<string, Exception>? Error;
@@ -193,8 +197,8 @@ public sealed class DeviceOutput : IAsyncDisposable
     }
 
     /// <summary>Stops sending for good: a frame still waiting is discarded and a running send is waited for. A send
-    /// still running after <see cref="StopGrace"/> is cancelled and left behind, so this always returns; such a device
-    /// may still be busy with that send for a moment.</summary>
+    /// still running after <see cref="StopGrace"/> is cancelled and given as long again to end. One that ignores the
+    /// cancellation is left behind, so this always returns; the output is then <see cref="Abandoned"/>.</summary>
     public async ValueTask DisposeAsync()
     {
         lock (_gate)
@@ -210,6 +214,14 @@ public sealed class DeviceOutput : IAsyncDisposable
         catch (TimeoutException)
         {
             _stop.Cancel();
+            try
+            {
+                await WhenIdleAsync().WaitAsync(StopGrace, _time).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                _abandoned = true;
+            }
         }
     }
 }

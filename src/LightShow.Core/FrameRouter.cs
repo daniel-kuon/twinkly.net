@@ -12,7 +12,7 @@ public sealed class FrameRouter : IAsyncDisposable
     private readonly (DeviceOutput Output, Rgb[] Buffer)?[] _targets; // per LED; null = device not connected
     private readonly int[] _localIndex;
     private readonly (DeviceOutput Output, Rgb[] Buffer)[] _devices;
-    private readonly ILightDevice[] _lightDevices;
+    private readonly KeyValuePair<string, ILightDevice>[] _lightDevices;
     private readonly TimeProvider _time;
 
     /// <summary>The output stage of each connected device by id, e.g. to show sent and dropped frame counts.</summary>
@@ -36,7 +36,7 @@ public sealed class FrameRouter : IAsyncDisposable
         });
         Outputs = byId.ToDictionary(d => d.Key, d => d.Value.output);
         _devices = [.. byId.Values];
-        _lightDevices = [.. devices.Values];
+        _lightDevices = [.. devices];
         _time = time ?? TimeProvider.System;
         _targets = new (DeviceOutput, Rgb[])?[inst.Leds.Count];
         _localIndex = new int[inst.Leds.Count];
@@ -79,18 +79,26 @@ public sealed class FrameRouter : IAsyncDisposable
     }
 
     /// <summary>Stops all outputs for good: frames still waiting are discarded, running sends are waited for (one that
-    /// hangs is cancelled after <see cref="DeviceOutput.StopGrace"/>), and no frame or keep-alive goes out afterwards.
-    /// Then, if <paramref name="turnOff"/>, switches every device off.</summary>
-    /// <exception cref="TimeoutException">A device did not switch off within <see cref="DeviceOutput.StopGrace"/>.
-    /// Other failures to switch off are thrown as they are. The outputs are stopped either way.</exception>
+    /// hangs is cancelled after <see cref="DeviceOutput.StopGrace"/> and given as long again to end), and no frame or
+    /// keep-alive goes out afterwards. Then, if <paramref name="turnOff"/>, switches off every device whose send has
+    /// ended. A device still inside its send (<see cref="DeviceOutput.Abandoned"/>) is not called: the two calls would
+    /// overlap, and a late frame could light it again after the switch-off.</summary>
+    /// <exception cref="TimeoutException">With <paramref name="turnOff"/>: a device did not stop sending (it is named;
+    /// its lights may still be on, the others are off), or one did not switch off within
+    /// <see cref="DeviceOutput.StopGrace"/>. Other failures to switch off are thrown as they are and come first. The
+    /// outputs are stopped either way.</exception>
     public async Task StopAsync(bool turnOff = true)
     {
         await Task.WhenAll(_devices.Select(d => d.Output.DisposeAsync().AsTask())).ConfigureAwait(false);
         if (!turnOff) return;
 
         using var timeout = new CancellationTokenSource(DeviceOutput.StopGrace, _time);
-        await Task.WhenAll(_lightDevices.Select(d => d.SetOffAsync(timeout.Token)))
+        await Task.WhenAll(_lightDevices.Where(d => !Outputs[d.Key].Abandoned).Select(d => d.Value.SetOffAsync(timeout.Token)))
             .WaitAsync(DeviceOutput.StopGrace, _time).ConfigureAwait(false); // also for a device that ignores the token
+
+        string[] abandoned = [.. Outputs.Where(o => o.Value.Abandoned).Select(o => o.Key)];
+        if (abandoned.Length > 0)
+            throw new TimeoutException(string.Join(" ", abandoned.Select(id => $"'{id}' did not stop sending in time; its lights may still be on.")));
     }
 
     /// <summary>Stops the outputs; the devices stay as they are and stay open.</summary>

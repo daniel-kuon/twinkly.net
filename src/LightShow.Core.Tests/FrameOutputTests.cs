@@ -374,9 +374,18 @@ public class FrameOutputTests
         Assert.False(dispose.IsCompleted);
         Assert.False(device.LastToken.IsCancellationRequested);
 
-        time.Advance(Ms(1));
-        await dispose.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        time.Advance(Ms(1)); // cancelled, and given as long again to end
+        await Task.Delay(50, ct);
         Assert.True(device.LastToken.IsCancellationRequested);
+        Assert.False(dispose.IsCompleted);
+        Assert.False(output.Abandoned);
+        for (int i = 0; i < 5000 && !dispose.IsCompleted; i++) // the second wait starts on a thread of its own
+        {
+            time.Advance(DeviceOutput.StopGrace);
+            await Task.Delay(1, ct);
+        }
+        await dispose.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(output.Abandoned);
 
         device.Fail = true;
         device.Gate.SetResult(); // the abandoned send ends late and badly: nobody is told, nothing is retried
@@ -482,30 +491,6 @@ public class FrameOutputTests
 
         await router.StopAsync(turnOff: false);
         Assert.False(device.IsOff);
-    }
-
-    [Fact]
-    public async Task FrameRouter_Stop_WithAHungSend_ReturnsAfterTheGrace_AndStillTurnsOff()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var time = new FakeTimeProvider();
-        var device = new SlowDevice(); // its gate never opens
-        var inst = Installation.CreateUnscanned([new DeviceInfo("slow", "virtual", "", "S", 2, ColorFormat.Rgb)]);
-        var router = new FrameRouter(inst, new Dictionary<string, ILightDevice> { ["slow"] = device }, time);
-        await router.SendAsync(new Rgb[] { Rgb.White, Rgb.Black }, ct);
-        await device.Started.WaitAsync(ct);
-
-        var stop = router.StopAsync();
-        await Task.Delay(50, ct);
-        Assert.False(stop.IsCompleted);
-        Assert.False(device.IsOff);
-
-        time.Advance(DeviceOutput.StopGrace);
-        await stop.WaitAsync(TimeSpan.FromSeconds(5), ct);
-
-        Assert.True(device.LastToken.IsCancellationRequested);
-        Assert.True(device.IsOff);
-        Assert.Single(device.Sent);
     }
 
     private sealed class NeverOff(string id) : ILightDevice

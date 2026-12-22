@@ -50,7 +50,7 @@ public sealed class TwinklyDiscovery : IDeviceDiscovery
                 continue; // Windows reports an ICMP "port unreachable" from some probed host here; keep listening
             }
 
-            if (TryParseReply(result.Buffer, out var device) && seen.Add(device.Address))
+            if (TryParseReply(result.Buffer, result.RemoteEndPoint.Address, out var device) && seen.Add(device.Address))
                 yield return device;
         }
     }
@@ -63,14 +63,19 @@ public sealed class TwinklyDiscovery : IDeviceDiscovery
         select new IPAddress(BitConverter.ToUInt32(a.Address.GetAddressBytes()) | ~BitConverter.ToUInt32(a.IPv4Mask.GetAddressBytes()));
 
     /// <summary>Reply layout: IP octets in reverse order (4), "OK" (2), device id, 0 terminator.</summary>
-    internal static bool TryParseReply(ReadOnlySpan<byte> reply, [NotNullWhen(true)] out DiscoveredDevice? device)
+    /// <param name="from">Who sent the reply. A reply that names another address is dropped: any host on the network
+    /// could otherwise point the app at a third one. The name is cut to one line of 64 characters.</param>
+    internal static bool TryParseReply(ReadOnlySpan<byte> reply, IPAddress from, [NotNullWhen(true)] out DiscoveredDevice? device)
     {
         device = null;
         if (reply.Length < 6 || !reply.Slice(4, 2).SequenceEqual("OK"u8))
             return false;
+        string address = $"{reply[3]}.{reply[2]}.{reply[1]}.{reply[0]}";
+        if (address != from.ToString())
+            return false;
 
-        string name = Encoding.UTF8.GetString(reply[6..]).TrimEnd('\0');
-        device = new DiscoveredDevice(Driver, $"{reply[3]}.{reply[2]}.{reply[1]}.{reply[0]}", name);
+        string name = NetText.OneLine(Encoding.UTF8.GetString(reply[6..]).TrimEnd('\0'), 64).Trim();
+        device = new DiscoveredDevice(Driver, address, name);
         return true;
     }
 }

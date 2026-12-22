@@ -21,6 +21,20 @@ public class TwinklyDeviceTests
         public int ModeUnauthorized { get; set; }
         public string Firmware { get; set; } = "2.11.0";
         public string LedProfile { get; set; } = "AWW";
+        public string? Mac { get; set; }
+        public string? DeviceName { get; set; }
+        public int? Leds { get; set; }
+        /// <summary>Applied to the gestalt JSON last.</summary>
+        public Func<string, string>? EditGestalt { get; set; }
+
+        private string GestaltJson()
+        {
+            string json = Gestalt.Replace("\"AWW\"", $"\"{LedProfile}\"");
+            if (Mac != null) json = json.Replace("\"mac\":\"44:17:93:da:eb:bd\"", $"\"mac\":{System.Text.Json.JsonSerializer.Serialize(Mac)}");
+            if (DeviceName != null) json = json.Replace("\"device_name\":\"Buro aww\"", $"\"device_name\":{System.Text.Json.JsonSerializer.Serialize(DeviceName)}");
+            if (Leds != null) json = json.Replace("\"number_of_led\":400", $"\"number_of_led\":{Leds}");
+            return EditGestalt?.Invoke(json) ?? json;
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -38,7 +52,7 @@ public class TwinklyDeviceTests
             string json = path switch
             {
                 "/xled/v1/login" => $$"""{"authentication_token":"{{Convert.ToBase64String([0, 0, 0, 0, 0, 0, 0, (byte)Logins])}}","authentication_token_expires_in":14400,"challenge-response":"abc","code":1000}""",
-                "/xled/v1/gestalt" => Gestalt.Replace("\"AWW\"", $"\"{LedProfile}\""),
+                "/xled/v1/gestalt" => GestaltJson(),
                 "/xled/v1/fw/version" => Version.Replace("2.11.0", Firmware),
                 "/xled/v1/movies/new" => """{"id":3,"code":1000}""",
                 _ => Ok,
@@ -219,7 +233,8 @@ public class TwinklyDeviceTests
     public async Task Connect_UnknownFirmware_LogsAWarning(string firmware, bool warns)
     {
         var log = new CapturingLogger();
-        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(new FakeTwinkly { Firmware = firmware }), log);
+        // Firmware 1.x is refused with the recorded 400 LEDs.
+        await using var device = new TwinklyDevice("192.0.2.1", new HttpClient(new FakeTwinkly { Firmware = firmware, Leds = firmware.StartsWith('1') ? 200 : null }), log);
         await device.ConnectAsync(TestContext.Current.CancellationToken);
 
         var warnings = log.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).ToArray();
@@ -365,9 +380,127 @@ public class TwinklyDeviceTests
     {
         byte[] reply = [63, 178, 168, 192, (byte)'O', (byte)'K', .. "Twinkly_DAEBBD"u8, 0];
 
-        Assert.True(TwinklyDiscovery.TryParseReply(reply, out var device));
+        var from = IPAddress.Parse("192.168.178.63");
+        Assert.True(TwinklyDiscovery.TryParseReply(reply, from, out var device));
         Assert.Equal(new DiscoveredDevice("twinkly", "192.168.178.63", "Twinkly_DAEBBD"), device);
-        Assert.False(TwinklyDiscovery.TryParseReply([1, 2, 3, 4, (byte)'N', (byte)'O', 0], out _));
-        Assert.False(TwinklyDiscovery.TryParseReply([1, 2], out _));
+        Assert.False(TwinklyDiscovery.TryParseReply([1, 2, 3, 4, (byte)'N', (byte)'O', 0], IPAddress.Parse("4.3.2.1"), out _));
+        Assert.False(TwinklyDiscovery.TryParseReply([1, 2], from, out _));
+    }
+
+    [Fact]
+    public void Discovery_ignores_a_reply_naming_another_host_and_clips_the_name()
+    {
+        byte[] reply = [63, 178, 168, 192, (byte)'O', (byte)'K', .. "Twinkly_DAEBBD"u8, 0];
+        Assert.False(TwinklyDiscovery.TryParseReply(reply, IPAddress.Parse("192.168.178.99"), out _));
+
+        byte[] loud = [63, 178, 168, 192, (byte)'O', (byte)'K', .. Encoding.UTF8.GetBytes("N\n" + new string('n', 200)), 0];
+        Assert.True(TwinklyDiscovery.TryParseReply(loud, IPAddress.Parse("192.168.178.63"), out var device));
+        Assert.DoesNotContain('\n', device.Name);
+        Assert.True(device.Name.Length <= 64);
+        Assert.StartsWith("N n", device.Name);
+    }
+
+    private static async Task<TwinklyDevice> ConnectAsync(FakeTwinkly fake, string address = "192.0.2.1")
+    {
+        var device = new TwinklyDevice(address, new HttpClient(fake));
+        await device.ConnectAsync(TestContext.Current.CancellationToken);
+        return device;
+    }
+
+    [Fact]
+    public async Task Connect_cleans_the_name_and_refuses_an_absurd_led_count()
+    {
+        string name = "a\u202Eb\n" + new string('x', 10000);
+        await using var device = await ConnectAsync(new FakeTwinkly { DeviceName = name });
+        Assert.DoesNotContain('\n', device.Name);
+        Assert.DoesNotContain('\u202E', device.Name);
+        Assert.True(device.Name.Length <= 64);
+        Assert.StartsWith("a b x", device.Name);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConnectAsync(new FakeTwinkly { Leds = int.MaxValue }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConnectAsync(new FakeTwinkly { Leds = -1 }));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ConnectAsync(new FakeTwinkly { Leds = 76801 }));
+
+        await using var none = await ConnectAsync(new FakeTwinkly { Leds = 0 });
+        Assert.Equal(0, none.PixelCount);
+        await using var most = await ConnectAsync(new FakeTwinkly { Leds = 76800 });
+        Assert.Equal(76800, most.PixelCount);
+    }
+
+    [Fact]
+    public async Task Connect_brings_a_negative_capacity_and_frame_rate_to_zero()
+    {
+        var fake = new FakeTwinkly { EditGestalt = json => json.Replace("\"movie_capacity\":3382", "\"movie_capacity\":-5").Replace("\"frame_rate\":14.87", "\"frame_rate\":-1.5") };
+        await using var device = await ConnectAsync(fake);
+        Assert.Equal(new DeviceCapabilities(Realtime: true, MovieUpload: true, MovieCapacityFrames: 0, MaxFps: 0), device.Capabilities);
+    }
+
+    [Fact]
+    public async Task Connect_keeps_a_mac_id_and_falls_back_to_the_address_otherwise()
+    {
+        await using var upper = await ConnectAsync(new FakeTwinkly { Mac = "44:17:93:DA:EB:BD" });
+        Assert.Equal("44:17:93:da:eb:bd", upper.Id);
+
+        foreach (string mac in new[] { "x\ny", "", "44:17:93:da:eb:bd\n", "44:17:93:da:eb", "44:17:93:da:eb:bd:01" })
+        {
+            await using var device = await ConnectAsync(new FakeTwinkly { Mac = mac });
+            Assert.Equal("192.0.2.1", device.Id);
+        }
+    }
+
+    [Fact]
+    public async Task A_name_of_only_control_characters_falls_back_to_the_address()
+    {
+        await using var device = await ConnectAsync(new FakeTwinkly { DeviceName = "\u0007\u202E\n" });
+        Assert.Equal("192.0.2.1", device.Name);
+    }
+
+    [Fact]
+    public async Task A_reply_over_one_megabyte_is_refused()
+    {
+        var fake = new FakeTwinkly { EditGestalt = json => json + new string(' ', 2 << 20) };
+        await Assert.ThrowsAsync<HttpRequestException>(() => ConnectAsync(fake));
+    }
+
+    [Fact]
+    public async Task Firmware_1_with_more_than_255_leds_is_refused_at_connect()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var e = await Assert.ThrowsAsync<NotSupportedException>(() => ConnectAsync(new FakeTwinkly { Firmware = "1.99.0", Leds = 300 }));
+        Assert.Equal("'Buro aww': firmware 1.99.0 sends live frames to at most 255 LEDs; it has 300. Update its firmware.", e.Message);
+
+        // Refused before it counts as connected.
+        var refused = new TwinklyDevice("127.0.0.1", new HttpClient(new FakeTwinkly { Firmware = "1.99.0", Leds = 256 }));
+        await Assert.ThrowsAsync<NotSupportedException>(() => refused.ConnectAsync(ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => refused.SendFrameAsync(new Rgb[256], ct));
+
+        var fake = new FakeTwinkly { Firmware = "1.99.0", Leds = 200 };
+        await using var device = await ConnectAsync(fake, "127.0.0.1"); // frames go to a closed local UDP port
+        await device.SendFrameAsync(new Rgb[200], ct);
+        Assert.Contains(fake.Requests, r => r.Path == "/xled/v1/led/mode");
+    }
+
+    [Fact]
+    public async Task Connect_resolves_a_host_name()
+    {
+        var fake = new FakeTwinkly();
+        await using var device = await ConnectAsync(fake, "localhost");
+        await device.SendFrameAsync(new Rgb[400], TestContext.Current.CancellationToken); // to a closed local UDP port
+        Assert.Equal(400, device.PixelCount);
+        Assert.All(fake.Requests, r => Assert.StartsWith("/xled/v1/", r.Path));
+    }
+
+    [Fact]
+    public async Task An_upload_of_no_frames_sends_nothing()
+    {
+        foreach (string firmware in new[] { "2.11.0", "2.4.14" }) // movie list and frame-delay firmware
+        {
+            var fake = new FakeTwinkly { Firmware = firmware };
+            await using var device = await ConnectAsync(fake);
+            int before = fake.Requests.Count;
+
+            await Assert.ThrowsAsync<ArgumentException>(() => device.UploadMovieAsync([], 30, TestContext.Current.CancellationToken));
+            Assert.Equal(before, fake.Requests.Count);
+        }
     }
 }
