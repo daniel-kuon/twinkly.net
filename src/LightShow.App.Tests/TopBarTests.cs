@@ -477,6 +477,63 @@ public sealed class TopBarTests : IDisposable
     }
 
     [Fact]
+    public async Task Turn_off_ends_also_while_a_screen_left_before_still_hangs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var device = new VirtualDevice("dev-a", 8);
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
+        SlowPage a = new("A"), b = new("B"); // A never ends leaving
+        b.Left.SetResult();
+        var shell = new ShellViewModel([a, b], new StartupInfo(), engine) { LeaveWait = TimeSpan.FromMilliseconds(300) };
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: ct, owner: "a test");
+        shell.NavigateCommand.Execute("B");
+        Assert.True(shell.IsLeaving);
+
+        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5), ct); // within LeaveWait of that switch
+
+        Assert.False(shell.IsLeaving);
+        Assert.False(shell.LightsOn);
+        Assert.True(device.IsOff);
+        Assert.True(b.Entries > 0);
+        a.Left.SetResult();
+    }
+
+    [Fact]
+    public async Task Turn_off_without_an_output_ends_even_if_the_screen_hangs_while_stopping()
+    {
+        var page = new SlowPage("A"); // never done leaving
+        var startup = new StartupInfo();
+        var shell = new ShellViewModel([page], startup) { LeaveWait = TimeSpan.FromMilliseconds(50) };
+
+        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(shell.IsLeaving);
+        Assert.Equal(2, page.Entries);
+        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        page.Left.SetResult();
+    }
+
+    [Fact]
+    public async Task Turn_off_does_not_wait_for_ever_for_an_output_that_is_slow_to_stop()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new TaskCompletionSource();
+        var device = new FlakyDevice(new VirtualDevice("dev-a", 8)) { OffGate = gate.Task };
+        var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
+        var page = new PageViewModel("A");
+        var startup = new StartupInfo();
+        var shell = new ShellViewModel([page], startup, engine) { OutputStopWait = TimeSpan.FromMilliseconds(50) };
+        await engine.StartAsync(_ws.LoadInstallation("a"), new LightShow.Effects.Show(), ct: ct, owner: "a test");
+
+        await shell.TurnOffCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(1.5), ct); // less than the engine's own wait
+
+        Assert.False(shell.IsLeaving);
+        Assert.Contains("'A' is taking long to stop", startup.Notice);
+        gate.SetResult();
+        await engine.StopAsync();
+    }
+
+    [Fact]
     public async Task A_shutdown_that_cannot_wait_can_be_followed_by_another_in_the_same_process()
     {
         var ct = TestContext.Current.CancellationToken;

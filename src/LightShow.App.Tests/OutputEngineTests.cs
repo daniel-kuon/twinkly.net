@@ -319,6 +319,28 @@ public sealed class OutputEngineTests
     }
 
     [Fact]
+    public async Task A_reconnect_that_ignores_cancellation_does_not_hold_up_the_stop()
+    {
+        var bad = new Flaky(new VirtualDevice("bad", Leds));
+        _net["bad"] = bad;
+        await Start();
+        _engine.Play(TestPattern.Chase);
+        await Step();
+        await Until(() => bad.Inner.SentFrames.Count > 0, "the device to be lit");
+        var gate = new TaskCompletionSource();
+        bad.ConnectGate = gate.Task; // the next connect never returns, whatever its token says
+        bad.Down = true;
+        await StepUntil(() => bad.Connects > 1, "the reconnect to hang in the connect");
+
+        await _engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(_engine.IsRunning);
+        Assert.True(_device.IsOff);
+        Assert.Null(_session.HardwareOwner);
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task What_is_said_about_hung_devices_is_added_to_an_earlier_failure_and_clipped()
     {
         string[] ids = [new string('a', 30), new string('b', 30)];

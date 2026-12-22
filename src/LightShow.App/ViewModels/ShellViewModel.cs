@@ -20,6 +20,11 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>How long the next screen waits for the one before to stop; then it is entered anyway, with a notice.</summary>
     public TimeSpan LeaveWait { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long Turn off waits for the live output to stop, after the screen had <see cref="LeaveWait"/>.
+    /// Above the engine's own worst case (a reconnect given up, a send that hangs, a device that does not switch
+    /// off: one or two <see cref="LightShow.Core.DeviceOutput.StopGrace"/> each), so it only hits if that fails.</summary>
+    public TimeSpan OutputStopWait { get; init; } = 4 * LightShow.Core.DeviceOutput.StopGrace + TimeSpan.FromSeconds(1);
+
     /// <param name="pages">The screens in navigation order (from the service container). The first one shows at the
     /// start; the wizard ("New lights") is passed over unless this is the first start.</param>
     /// <param name="document">The open show: its question (<see cref="ShowDocument.ConfirmText"/>) is shown above
@@ -160,15 +165,16 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The screen that was left stops first; only then the new one is entered, so their device commands
     /// never overlap.</summary>
     /// <param name="stopOutput">The live output is stopped as well, once <paramref name="old"/> has stopped (or has
-    /// had <see cref="LeaveWait"/> to); <paramref name="now"/> is entered when the output has.</param>
+    /// had <see cref="LeaveWait"/> to); <paramref name="now"/> is entered when the output has (or has had
+    /// <see cref="OutputStopWait"/> to). Every wait is bounded: this always ends.</param>
     private async Task SwitchAsync(PageViewModel? old, PageViewModel now, bool stopOutput = false)
     {
-        var all = _leaving = Task.WhenAll(_leaving, Leave(old, stopOutput)); // also one that was left before and is not done yet
-        if (!all.IsCompleted)
+        var all = _leaving = Task.WhenAll(_leaving, Leave(old)); // also one that was left before and is not done yet
+        var output = stopOutput ? _output : null;
+        if (!all.IsCompleted || output != null)
         {
             IsLeaving = true;
-            // With stopOutput the leave bounds the screen itself, and the output's stop is bounded by the engine.
-            try { await all.WaitAsync(stopOutput ? Timeout.InfiniteTimeSpan : LeaveWait); }
+            try { await all.WaitAsync(LeaveWait); }
             catch (TimeoutException)
             {
                 // A screen that hangs while stopping (a device that does not answer) must not lock the app. What it
@@ -179,6 +185,10 @@ public sealed partial class ShellViewModel : ObservableObject
                     _startup.Notice = SlowToStop(old);
                 }
             }
+            // The screen first, so that it stops in its own order; one that hangs does not keep the lights on.
+            if (output != null)
+                try { await output.StopAsync().WaitAsync(OutputStopWait); } // never throws by itself
+                catch (TimeoutException) { _startup.Notice = SlowToStop(old); }
             if (_leaving != all && _leaving != Task.CompletedTask) return; // left again meanwhile: that switch goes on from here
             IsLeaving = false;
         }
@@ -198,28 +208,13 @@ public sealed partial class ShellViewModel : ObservableObject
     private static string SlowToStop(PageViewModel? page) =>
         $"'{page?.Title}' is taking long to stop what it was doing. If the lights are still on, wait a moment before using them here.";
 
-    private async Task Leave(PageViewModel? page, bool stopOutput = false)
+    private static async Task Leave(PageViewModel? page)
     {
-        var left = Quiet();
-        if (!stopOutput || _output == null)
+        try
         {
-            await left;
-            return;
+            if (page != null) await page.LeaveAsync();
         }
-        // The screen first, so that it stops in its own order. One that hangs does not keep the lights on, and is
-        // not waited for any longer: what it still holds, it holds through the hardware lease.
-        try { await left.WaitAsync(LeaveWait); }
-        catch (TimeoutException) { _startup.Notice = SlowToStop(page); }
-        await _output.StopAsync(); // never throws
-
-        async Task Quiet()
-        {
-            try
-            {
-                if (page != null) await page.LeaveAsync();
-            }
-            catch (Exception) { /* a screen that fails to stop must not keep the next one from showing */ }
-        }
+        catch (Exception) { /* a screen that fails to stop must not keep the next one from showing */ }
     }
 
     /// <summary>The app is closing: the current screen stops what it does and the live output ends, lights off.

@@ -427,7 +427,7 @@ public sealed class OutputEngine(DeviceSession session, TimeProvider? time = nul
             {
                 try
                 {
-                    await session.ReconnectAsync(info.Id, ReconnectTries, ct);
+                    await session.ReconnectAsync(info.Id, ReconnectTries, ct).WaitAsync(ct); // a connect that ignores its token must not hold up the stop
                     if (session.Find(info.Id) is { } device && device.PixelCount != info.PixelCount)
                         throw new InvalidOperationException($"it now reports {device.PixelCount} LEDs, the installation expects {info.PixelCount}");
                     break;
