@@ -170,4 +170,14 @@ public class StoreRobustnessTests
         Assert.Equal("old", File.ReadAllText(path));
         Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
     });
+
+    [Theory]
+    [InlineData("{ \"Leds\": null }")]
+    [InlineData("{ \"Devices\": null }")]
+    public void Load_refuses_null_lists(string content) => WithFile(path =>
+    {
+        File.WriteAllText(path, content);
+        var e = Assert.Throws<InvalidDataException>(() => InstallationStore.Load(path));
+        Assert.Contains(path, e.Message);
+    });
 }

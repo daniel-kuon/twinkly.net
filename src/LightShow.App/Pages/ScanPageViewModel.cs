@@ -102,6 +102,9 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
         else Enter();
     }
 
+    /// <summary>The corrections, whatever step shows (the scan's stops are drafted as they are captured).</summary>
+    public override void SaveNow() => Correction.SaveNow();
+
     /// <summary>Leaving the screen stops both parts: the lights are off when the task is done.</summary>
     public override Task LeaveAsync()
     {

@@ -897,4 +897,55 @@ public sealed class DevicesTests : IDisposable
         slider.Value = 42;
         Assert.Equal(42, vm.Test!.Fps);
     }
+
+    [Fact]
+    public async Task A_device_list_from_a_newer_release_stays_read_only_and_untouched()
+    {
+        File.WriteAllText(_ws.DevicesPath, "{\"Version\":2,\"Devices\":[]}");
+        byte[] before = File.ReadAllBytes(_ws.DevicesPath);
+        _found.Add(new("virtual", "10.0.0.1", "Twinkly_AA"));
+        var vm = Vm();
+
+        vm.Entered();
+
+        Assert.True(vm.IsReadOnly);
+        Assert.Equal("devices.json is from a newer LightShow: the device list cannot be changed here.", vm.Notice);
+        await vm.DiscoverCommand.ExecuteAsync(null);
+        vm.NewAddress = "10.0.0.1";
+        await vm.AddCommand.ExecuteAsync(null);
+        vm.RetryCommand.Execute(null); // it is still from a newer release
+        Assert.True(vm.IsReadOnly);
+        Assert.Contains("newer", vm.Notice);
+        Assert.False(File.Exists(_ws.DevicesPath + ".bad"));
+        Assert.Equal(before, File.ReadAllBytes(_ws.DevicesPath));
+    }
+
+    [Fact]
+    public async Task A_found_device_with_a_long_name_is_listed_under_one_short_line()
+    {
+        _net["10.0.0.9"] = new VirtualDevice("cc", 5) { Name = "Tree\n" + new string('A', 500) };
+        _net["10.0.0.10"] = new VirtualDevice("dd\nee", 5); // an id no device has
+        _net["10.0.0.11"] = new VirtualDevice(new string('f', 65), 5);
+        var vm = Vm();
+
+        vm.NewAddress = "10.0.0.9";
+        await vm.AddCommand.ExecuteAsync(null);
+
+        string name = Assert.Single(vm.Items).Name;
+        Assert.DoesNotContain('\n', name);
+        Assert.InRange(name.Length, 1, 40);
+        Assert.StartsWith("Tree A", name);
+        Assert.Equal(name, Assert.Single(_ws.LoadRegistry().Devices).Name);
+
+        foreach (string address in (string[])["10.0.0.10", "10.0.0.11"])
+        {
+            vm.NewAddress = address;
+            await vm.AddCommand.ExecuteAsync(null);
+            Assert.Single(vm.Items);
+            Assert.Contains(address, vm.Notice);
+            Assert.DoesNotContain('\n', vm.Notice!);
+            Assert.InRange(vm.Notice!.Length, 1, 120);
+        }
+        Assert.Single(_ws.LoadRegistry().Devices);
+    }
 }

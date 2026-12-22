@@ -3,6 +3,9 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LightShow.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LightShow.Effects\LightShow.Effects.csproj" />
     <ProjectReference Include="..\LightShow.Scanning\LightShow.Scanning.csproj" />
     <ProjectReference Include="..\LightShow.Twinkly\LightShow.Twinkly.csproj" />

@@ -198,8 +198,16 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
         catch (Exception) { /* as the shell: a part that fails to stop must not keep the other from showing */ }
         finally { IsSwitching = --_switches > 0; } // an earlier or a later switch may still be stopping its part
         if (IsSwitching || !_isCurrent) return;  // the last switch to end enters
-        if (_enter) Enter();                     // the screen was left and entered again meanwhile: all of it is entered
-        else (IsEffectsMode ? (PageViewModel)Effects : Timeline).Entered(); // the part of the mode that won
+        try
+        {
+            if (_enter) Enter();                 // the screen was left and entered again meanwhile: all of it is entered
+            else (IsEffectsMode ? (PageViewModel)Effects : Timeline).Entered(); // the part of the mode that won
+        }
+        catch (Exception e)
+        {
+            // Nobody awaits a switch: a part that fails to open says so here instead of leaving a half-loaded screen.
+            Notice = NetText.OneLine($"'{Title}' could not be opened: {e.Message}", 120, "…");
+        }
     }
 
     public override void Entered()

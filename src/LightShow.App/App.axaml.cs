@@ -45,7 +45,12 @@ public partial class App : Application
         // off before the process ends.
         var shell = Services.GetRequiredService<ShellViewModel>();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => shell.LightsOffNow(TimeSpan.FromSeconds(2));
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => shell.LightsOffNow(TimeSpan.FromSeconds(2));
+        // A crash: first what is only in memory (the show's last change, corrections), then the lights.
+        AppDomain.CurrentDomain.UnhandledException += (_, _) =>
+        {
+            shell.PersistNow();
+            shell.LightsOffNow(TimeSpan.FromSeconds(2));
+        };
         return shell;
     }
 

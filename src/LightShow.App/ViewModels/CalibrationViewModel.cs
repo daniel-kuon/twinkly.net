@@ -99,7 +99,9 @@ public sealed partial class CalibrationViewModel : ObservableObject
         {
             _workspace.SaveSettings(_settings);
             Hint = null;
-            Status = $"Saved {ms:0} ms for '{DeviceName}'.";
+            Status = _workspace.SettingsAreNewer
+                ? $"{ms:0} ms for '{DeviceName}' holds until the app closes: settings.json is from a newer LightShow."
+                : $"Saved {ms:0} ms for '{DeviceName}'.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -193,7 +193,10 @@ public sealed partial class ShellViewModel : ObservableObject
             IsLeaving = false;
         }
         if (CurrentPage != now) return;
-        now.Entered();
+        // Nobody awaits a switch: a screen that fails to open says so, and the rest (the top bar's picker follows
+        // it, the shared installation) still happens.
+        try { now.Entered(); }
+        catch (Exception e) { _startup.Notice = LightShow.Core.NetText.OneLine($"'{now.Title}' could not be opened: {e.Message}", 120, "…"); }
         if (HasShowFile) ShowFile!.RefreshShowNames(); // another screen may have saved one
         // From here on: until now the screen took the shared installation, now it gives what it really has (it falls
         // back to the first one if the shared one is gone) and what is picked on it.
@@ -215,6 +218,19 @@ public sealed partial class ShellViewModel : ObservableObject
             if (page != null) await page.LeaveAsync();
         }
         catch (Exception) { /* a screen that fails to stop must not keep the next one from showing */ }
+    }
+
+    /// <summary>The app may end without another word (Android stops it or puts it behind another app; a crash): what
+    /// is only in memory goes to its files at once: the open show's last change (its autosave) and what each screen
+    /// holds unsaved (corrections). Nothing is stopped. Never throws; on a crash it may run on any thread, so a
+    /// screen that cannot say "saved" from there has still written its file.</summary>
+    public void PersistNow()
+    {
+        try { Document?.Flush(); }
+        catch (Exception) { /* the screens still get their turn */ }
+        foreach (var page in Pages)
+            try { page.SaveNow(); }
+            catch (Exception) { /* one screen's trouble does not keep the next from saving */ }
     }
 
     /// <summary>The app is closing: the current screen stops what it does and the live output ends, lights off.

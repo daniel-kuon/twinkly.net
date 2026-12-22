@@ -3,8 +3,9 @@ namespace LightShow.Core;
 /// <summary>In-memory device that records what it is sent. For tests and previews.</summary>
 public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format = ColorFormat.Rgb) : ILightDevice, IMovieStorage, ISolidColorOutput
 {
-    public string Id => id;
-    public string Name => id;
+    public string Id { get; } = id;
+    /// <summary>The id, unless a test gives it a name of its own.</summary>
+    public string Name { get; init; } = id;
     public int PixelCount => pixelCount;
     public ColorFormat ColorFormat => format;
     public DeviceCapabilities Capabilities { get; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: int.MaxValue, MaxFps: 60);
@@ -62,7 +63,7 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
 
     public Task<DownloadedMovie?> DownloadMovieAsync(string movieId, CancellationToken ct = default)
     {
-        var movie = Movies.Find(m => m.Id == movieId) ?? throw new KeyNotFoundException($"Device '{id}' has no movie '{movieId}'.");
+        var movie = Movies.Find(m => m.Id == movieId) ?? throw new KeyNotFoundException($"Device '{Id}' has no movie '{movieId}'.");
         if (!movie.Downloadable)
             return Task.FromResult<DownloadedMovie?>(null);
 

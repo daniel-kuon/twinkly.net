@@ -51,16 +51,43 @@ public sealed class StorageFilePicker(Workspace workspace) : IFilePicker
         // Android hands out content without a path, and only for now: keep a copy in the workspace.
         // ponytail: every pick makes a new copy (never over a file that may be loaded or playing); picking the same
         // song again leaves the old copy behind. Name the copy by content hash if that piles up.
-        Directory.CreateDirectory(workspace.MusicFolder);
         string name = Path.GetFileName(file.Name);
         // The name is the other app's word: one that is no plain file name ("", "..", "NUL.mp3") is not written.
         if (!Workspace.IsFileName(name)) throw new InvalidOperationException($"'{file.Name}' cannot be used as a file name here. Rename the file and pick it again.");
-        string copy = Path.Combine(workspace.MusicFolder, name);
-        for (int n = 2; File.Exists(copy); n++)
-            copy = Path.Combine(workspace.MusicFolder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
         await using var from = await file.OpenReadAsync();
-        await using var to = File.Create(copy);
-        await from.CopyToAsync(to);
-        return copy;
+        return await CopyMusicAsync(from, workspace.MusicFolder, name);
+    }
+
+    /// <summary>Copies picked music into <paramref name="folder"/> under a name that is free there ("song (2).mp3").
+    /// The content is another app's: it is written to <c>&lt;copy&gt;.part</c> and only gets its name when all of it
+    /// is there, so a copy that breaks off leaves no half song behind (a package would carry it, the analysis would
+    /// fail on it).</summary>
+    /// <param name="maxBytes">Most bytes it may have: as much as a package.</param>
+    /// <returns>The path of the copy.</returns>
+    /// <exception cref="InvalidDataException">It is longer than <paramref name="maxBytes"/>.</exception>
+    internal static async Task<string> CopyMusicAsync(Stream from, string folder, string name, long maxBytes = 512L << 20)
+    {
+        Directory.CreateDirectory(folder);
+        string copy = Path.Combine(folder, name);
+        for (int n = 2; File.Exists(copy); n++)
+            copy = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+        string part = copy + ".part";
+        try
+        {
+            await using (var to = File.Create(part))
+            {
+                var buffer = new byte[81920];
+                long total = 0;
+                for (int read; (read = await from.ReadAsync(buffer)) > 0; await to.WriteAsync(buffer.AsMemory(0, read)))
+                    if ((total += read) > maxBytes) throw new InvalidDataException($"'{name}' is larger than {maxBytes >> 20} MB.");
+            }
+            File.Move(part, copy); // not over a file that took the name meanwhile
+            return copy;
+        }
+        finally
+        {
+            try { File.Delete(part); } // gone already after the move
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a leftover .part is no music: nothing reads it */ }
+        }
     }
 }

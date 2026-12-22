@@ -15,6 +15,12 @@ public sealed class SettingsService
         {
             Settings = workspace.LoadSettings();
         }
+        catch (InvalidDataException e) when (LightShow.Core.FileVersion.IsNewer(e))
+        {
+            // Not damaged: the newer release finds its file as it left it (the workspace saves nothing over it).
+            Settings = new AppSettings();
+            startup.Notice = "settings.json is from a newer LightShow: using defaults, and changes are not saved.";
+        }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             Settings = new AppSettings();
@@ -34,7 +40,8 @@ public sealed class SettingsService
 
     public AppSettings Settings { get; }
 
-    /// <summary>Property changes save by themselves; call this after changing <see cref="AppSettings.AudioLatencyMs"/>.</summary>
+    /// <summary>Property changes save by themselves; call this after changing <see cref="AppSettings.AudioLatencyMs"/>.
+    /// Nothing is written over a settings file of a newer release (<see cref="Workspace.SettingsAreNewer"/>).</summary>
     public void Save()
     {
         try { _workspace.SaveSettings(Settings); }

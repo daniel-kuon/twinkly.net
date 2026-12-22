@@ -782,4 +782,73 @@ public sealed class MusicTests : IDisposable
         Assert.Equal(0, At(0.8));
         Assert.True(CalibrationViewModel.LightsOn(0.2) && !CalibrationViewModel.LightsOn(0.7) && !CalibrationViewModel.LightsOn(-0.2));
     }
+
+    /// <summary>Content that breaks off after some bytes, as a picked file whose app goes away.</summary>
+    private sealed class BreaksOff(int after) : Stream
+    {
+        private int _given;
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_given >= after) throw new IOException("the content went away");
+            int n = Math.Min(count, after - _given);
+            _given += n;
+            return n;
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task A_music_copy_that_fails_half_way_leaves_no_file()
+    {
+        await Assert.ThrowsAsync<IOException>(() => StorageFilePicker.CopyMusicAsync(new BreaksOff(1 << 20), _workspace.MusicFolder, "song.mp3"));
+
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder));
+    }
+
+    [Fact]
+    public async Task A_music_file_over_the_cap_is_refused_and_leaves_no_file()
+    {
+        var e = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StorageFilePicker.CopyMusicAsync(new MemoryStream(new byte[2 << 20]), _workspace.MusicFolder, "song.mp3", maxBytes: 1 << 20));
+
+        Assert.Equal("'song.mp3' is larger than 1 MB.", e.Message);
+        Assert.Empty(Directory.GetFiles(_workspace.MusicFolder));
+    }
+
+    [Fact]
+    public async Task A_music_copy_gets_a_free_name_and_the_whole_content()
+    {
+        byte[] content = [.. Enumerable.Range(0, 200_000).Select(i => (byte)i)];
+
+        string first = await StorageFilePicker.CopyMusicAsync(new MemoryStream(content), _workspace.MusicFolder, "song.mp3", maxBytes: content.Length);
+        string second = await StorageFilePicker.CopyMusicAsync(new MemoryStream([1, 2]), _workspace.MusicFolder, "song.mp3");
+
+        Assert.Equal(Path.Combine(_workspace.MusicFolder, "song.mp3"), first);
+        Assert.Equal(Path.Combine(_workspace.MusicFolder, "song (2).mp3"), second);
+        Assert.Equal(content, File.ReadAllBytes(first));
+        Assert.Equal(new[] { first, second }.Order(), Directory.GetFiles(_workspace.MusicFolder).Order()); // no .part left
+    }
+
+    [Fact]
+    public void A_calibration_is_not_saved_over_a_settings_file_from_a_newer_release()
+    {
+        File.WriteAllText(_workspace.SettingsPath, "{\"Version\":2}");
+        var settings = new SettingsService(_workspace, new StartupInfo()).Settings;
+        var vm = new CalibrationViewModel(_workspace, settings, _player, _engine, a => a());
+
+        vm.OffsetMs = 120;
+        vm.SaveCommand.Execute(null);
+
+        Assert.Equal("{\"Version\":2}", File.ReadAllText(_workspace.SettingsPath));
+        Assert.Contains("newer", vm.Status);
+        Assert.Equal(120, settings.AudioLatencyMs["Speakers"]); // it holds until the app closes
+    }
 }

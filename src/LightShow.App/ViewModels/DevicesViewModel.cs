@@ -159,6 +159,13 @@ public sealed partial class DevicesViewModel : PageViewModel
             if (IsReadOnly) Notice = null;
             IsReadOnly = false;
         }
+        catch (InvalidDataException e) when (FileVersion.IsNewer(e))
+        {
+            // Not damaged: it stays where it is, and nothing is saved over it.
+            _registry = new DeviceRegistry();
+            IsReadOnly = true;
+            Notice = "devices.json is from a newer LightShow: the device list cannot be changed here.";
+        }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             _registry = new DeviceRegistry();
@@ -317,10 +324,18 @@ public sealed partial class DevicesViewModel : PageViewModel
     private async Task<bool> AddAtAsync(string driver, string address, CancellationToken ct)
     {
         var device = await _session.ConnectAsync(driver, address, ct: ct);
+        // What the device says of itself is the network's word. Its id becomes a key in every file: one that is
+        // not a short line of text is no id. Its name is shown in lists and messages: one short line.
+        if (device.Id is not { Length: > 0 } id || id != NetText.OneLine(id, 64))
+        {
+            await _session.DisconnectAsync(device.Id ?? "");
+            throw new InvalidDataException("it does not give an id this program can use.");
+        }
         var known = _registry.Find(device.Id);
         Selected = Put(known != null
             ? known with { Driver = driver, Address = address, PixelCount = device.PixelCount, Format = device.ColorFormat }
-            : new DeviceInfo(device.Id, driver, address, device.Name, device.PixelCount, device.ColorFormat));
+            : new DeviceInfo(device.Id, driver, address, NetText.OneLine(device.Name, 40).Trim() is { Length: > 0 } name ? name : address,
+                device.PixelCount, device.ColorFormat));
         Selected.Connected(device);
         return known == null;
     }

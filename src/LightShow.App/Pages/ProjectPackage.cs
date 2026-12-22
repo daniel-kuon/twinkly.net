@@ -125,6 +125,7 @@ public static class ProjectPackage
             {
                 throw new InvalidDataException($"{e.Message.Replace(temp + Path.DirectorySeparatorChar, "package file ")} Nothing was imported.", e);
             }
+            foreach (var (id, inst, _) in installations) Check(id, inst);
             if (stops.Keys.FirstOrDefault(id => !installations.Exists(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase))) is { } orphan)
                 throw new InvalidDataException($"The package contains scan stops for an installation '{orphan}' that is not in it. Nothing was imported.");
 
@@ -221,6 +222,54 @@ public static class ProjectPackage
         {
             try { if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private const int MaxDeviceLeds = 10_000, MaxLeds = 100_000;
+
+    /// <summary>An installation of a package is somebody else's word: what the app would choke on (huge LED counts,
+    /// LEDs of devices it does not have, positions that are no numbers) or carry on (text that is no short line, an
+    /// address that is none) is refused before anything is written. Names are made one line of at most 60 characters.</summary>
+    /// <exception cref="InvalidDataException">Something is wrong with it; the message says what.</exception>
+    private static void Check(string id, Installation inst)
+    {
+        if (Problem() is { } reason)
+            throw new InvalidDataException($"Installation '{NetText.OneLine(id, 40, "…")}' in the package: {reason}. Nothing was imported.");
+        inst.Name = NetText.OneLine(inst.Name, 60).Trim() is { Length: > 0 } name ? name : NetText.OneLine(id, 60);
+        for (int i = 0; i < inst.Devices.Count; i++)
+            inst.Devices[i] = inst.Devices[i] with { Name = NetText.OneLine(inst.Devices[i].Name, 60).Trim() is { Length: > 0 } n ? n : inst.Devices[i].Id };
+
+        static bool IsShortLine(string? text) => text is { Length: > 0 } && text == NetText.OneLine(text, 64);
+
+        string? Problem()
+        {
+            if (inst.Devices == null || inst.Leds == null) return "a list is missing"; // the store refuses these already
+            if (inst.Devices.Contains(null!)) return "a device is empty";
+            if (inst.Leds.Contains(null!)) return "an LED is empty";
+            var sizes = new Dictionary<string, int>();
+            long all = 0;
+            foreach (var d in inst.Devices)
+            {
+                if (!IsShortLine(d.Id) || !IsShortLine(d.Driver)) return "a device's id or driver is not a short line of text";
+                if (d.PixelCount is <= 0 or > MaxDeviceLeds) return $"device '{d.Id}' has {d.PixelCount} LEDs; a device has 1 to {MaxDeviceLeds}";
+                if (d.Address is not { Length: > 0 and <= 253 } || !ViewModels.DevicesViewModel.IsAddress(d.Address))
+                    return $"the address of device '{d.Id}' is not an IP address or host name";
+                if (!Enum.IsDefined(d.Format) || !Enum.IsDefined(d.Output)) return $"device '{d.Id}' has a color format or output mode this program does not know";
+                if (!sizes.TryAdd(d.Id, d.PixelCount)) return $"two devices have the id '{d.Id}'";
+                all += d.PixelCount;
+            }
+            if (all > MaxLeds) return $"its devices have {all} LEDs; an installation has at most {MaxLeds}";
+
+            var seen = new HashSet<LedRef>();
+            foreach (var led in inst.Leds)
+            {
+                if (led.Ref.DeviceId == null || !sizes.TryGetValue(led.Ref.DeviceId, out int size)) return "an LED belongs to a device that is not in it";
+                if (led.Ref.LocalIndex < 0 || led.Ref.LocalIndex >= size) return $"LED {led.Ref.LocalIndex} of device '{led.Ref.DeviceId}' is not on that device";
+                if (!seen.Add(led.Ref)) return $"LED {led.Ref.LocalIndex} of device '{led.Ref.DeviceId}' is there twice";
+                if (!float.IsFinite(led.Position.X) || !float.IsFinite(led.Position.Y) || !float.IsFinite(led.Position.Z))
+                    return $"the position of LED {led.Ref.LocalIndex} of device '{led.Ref.DeviceId}' is not a number";
+            }
+            return null;
         }
     }
 

@@ -522,4 +522,21 @@ public sealed class ScanPageTests : IDisposable
         Assert.Equal("Cancel", Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Command == page.Scan.CancelCommand).Content); // "Stop" only in the wizard
     }
 
+
+    [AvaloniaFact]
+    public void Persist_now_saves_open_corrections()
+    {
+        var page = Page();
+        _settings.LastInstallationId = "a";
+        page.Step = ScanStep.Correct;
+        page.Entered();
+        page.Correction.SelectedIndex = 3;
+        page.Correction.MarkCorrectCommand.Execute(null);
+        Assert.NotEqual(LedStatus.Manual, _ws.LoadInstallation("a").Leds[3].Status); // only in memory so far
+        var shell = new ShellViewModel([page], new StartupInfo());
+
+        shell.PersistNow(); // Android stops the app, or it crashes
+
+        Assert.Equal(LedStatus.Manual, _ws.LoadInstallation("a").Leds[3].Status);
+    }
 }

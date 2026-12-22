@@ -122,12 +122,21 @@ public sealed class Workspace
     }
 
     /// <summary>The saved settings, or defaults if none were saved yet.</summary>
-    /// <exception cref="InvalidDataException">The file is damaged or was saved by a newer release.</exception>
+    /// <exception cref="InvalidDataException">The file is damaged or was saved by a newer release (then
+    /// <see cref="FileVersion.IsNewer"/> says so: that file is to be kept as it is).</exception>
     public AppSettings LoadSettings()
     {
         if (!File.Exists(SettingsPath)) return new AppSettings();
+        string json = File.ReadAllText(SettingsPath);
+        SettingsAreNewer = false;
+        try { FileVersion.ThrowIfNewer(json, AppSettings.CurrentVersion, SettingsPath, "settings"); }
+        catch (InvalidDataException)
+        {
+            SettingsAreNewer = true;
+            throw;
+        }
         AppSettings? s;
-        try { s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath), SettingsJson); }
+        try { s = JsonSerializer.Deserialize<AppSettings>(json, SettingsJson); }
         catch (Exception e) when (e is JsonException or NotSupportedException)
         {
             throw new InvalidDataException($"'{SettingsPath}' is not a settings file: {e.Message}", e);
@@ -141,7 +150,16 @@ public sealed class Workspace
         return s;
     }
 
-    public void SaveSettings(AppSettings settings) => AtomicFile.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, SettingsJson));
+    /// <summary><see cref="LoadSettings"/> found <c>settings.json</c> saved by a newer release: it is kept as it is,
+    /// and <see cref="SaveSettings"/> writes nothing. Settings then hold until the app closes.</summary>
+    public bool SettingsAreNewer { get; private set; }
+
+    /// <summary>Does nothing while <see cref="SettingsAreNewer"/>: here, so that no screen that saves settings can
+    /// write over the newer release's file.</summary>
+    public void SaveSettings(AppSettings settings)
+    {
+        if (!SettingsAreNewer) AtomicFile.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, SettingsJson));
+    }
 
     private string InstallationPath(string id) => Path.Combine(InstallationsFolder, FileName(id) + ".json");
     private string StopsPath(string id, bool draft = false) => Path.Combine(InstallationsFolder, FileName(id) + (draft ? ".stops.draft.json" : ".stops.json"));

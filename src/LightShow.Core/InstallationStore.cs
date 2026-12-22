@@ -31,6 +31,10 @@ public static class InstallationStore
         if (i.Version > Installation.CurrentVersion)
             throw new InvalidDataException(
                 $"'{path}' is installation version {i.Version}; this program reads up to version {Installation.CurrentVersion}. Update the program to open it.");
+        // An explicit JSON null: every reader of an installation walks these lists.
+        if (i.Devices == null || i.Leds == null)
+            throw new InvalidDataException($"'{path}' is not an installation file: its list of {(i.Devices == null ? "devices" : "LEDs")} is missing.");
+        i.DeviceGroups ??= new();
         return i;
     }
 }

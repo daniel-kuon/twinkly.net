@@ -20,4 +20,8 @@ public class PageViewModel(string title, string? group = null) : ObservableObjec
     /// <summary>The user moved to another screen: stop what must not go on unseen (output to the lights).
     /// The shell enters the next screen when the task is done; it should not fault.</summary>
     public virtual Task LeaveAsync() => Task.CompletedTask;
+
+    /// <summary>The app may end without another word (Android stops it, or it crashes): save at once what the screen
+    /// holds only in memory. Nothing is stopped and nothing is asked.</summary>
+    public virtual void SaveNow() { }
 }

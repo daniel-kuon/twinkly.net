@@ -36,18 +36,24 @@ public class MainActivity : AvaloniaMainActivity
     }
 
     /// <summary>Another app is in front (or the screen is off): the camera is let go. A capture that was under way
-    /// ends with a message and switches its lights off.</summary>
+    /// ends with a message and switches its lights off. What is only in memory is saved: from here on Android may
+    /// end the process without another word.</summary>
     protected override void OnPause()
     {
         base.OnPause();
+        Persist();
         _ = App.Services?.GetService<ICameraSource>()?.StopAsync();
     }
 
     protected override void OnStop()
     {
         base.OnStop();
+        Persist(); // always, not only when finishing: a stopped app is killed in the background without notice
         if (IsFinishing) Shutdown();
     }
+
+    /// <summary>The open show's last change and unsaved corrections go to their files. Never throws.</summary>
+    private static void Persist() => App.Services?.GetService<ShellViewModel>()?.PersistNow();
 
     protected override void OnDestroy()
     {

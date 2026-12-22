@@ -21,4 +21,23 @@ public sealed class SettingsServiceTests : IDisposable
         Assert.Equal("{ nope", File.ReadAllText(ws.SettingsPath + ".bad"));
         Assert.Equal(CoordinateUnit.Percent, ws.LoadSettings().DisplayUnit);
     }
+
+    [Fact]
+    public void A_settings_file_from_a_newer_release_is_kept_and_not_overwritten()
+    {
+        var ws = Workspace.Open(_root);
+        File.WriteAllText(ws.SettingsPath, "{\"Version\":2,\"DisplayUnit\":\"Feet\"}");
+        byte[] before = File.ReadAllBytes(ws.SettingsPath);
+        var startup = new StartupInfo();
+
+        var service = new SettingsService(ws, startup);
+        service.Settings.DisplayUnit = CoordinateUnit.Percent; // would save
+        service.Save();
+
+        Assert.Equal(before, File.ReadAllBytes(ws.SettingsPath));
+        Assert.Equal("settings.json is from a newer LightShow: using defaults, and changes are not saved.", startup.Notice);
+        Assert.Contains("newer", startup.Notice);
+        Assert.False(File.Exists(ws.SettingsPath + ".bad"));
+        Assert.Equal(CoordinateUnit.Percent, service.Settings.DisplayUnit); // it still holds until the app closes
+    }
 }

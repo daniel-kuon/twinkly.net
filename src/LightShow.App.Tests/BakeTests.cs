@@ -51,7 +51,14 @@ public sealed class BakeTests : IDisposable
         public DeviceCapabilities Capabilities { get; } = new(Realtime: true, MovieUpload: true, MovieCapacityFrames: 1000, MaxFps: 14.87);
         public string UploadName { get; set; } = "?";
 
-        public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
+        /// <summary>If set, connecting waits for it; <see cref="Connecting"/> says that it got there.</summary>
+        public TaskCompletionSource? ConnectGate;
+        public TaskCompletionSource Connecting { get; } = new();
+        public async Task ConnectAsync(CancellationToken ct = default)
+        {
+            Connecting.TrySetResult();
+            if (ConnectGate != null) await ConnectGate.Task;
+        }
         public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default) => Task.CompletedTask;
         /// <summary>The device refuses the frames after it made the movie's entry.</summary>
         public bool RefusesUpload;
@@ -856,5 +863,113 @@ public sealed class BakeTests : IDisposable
         {
             await device.SetOffAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public async Task A_bake_renders_the_show_as_it_was_when_bake_was_pressed()
+    {
+        var vm = ViewModel(Installation("a"));
+        var gate = new TaskCompletionSource();
+        _net["a"].ConnectGate = gate;
+        vm.SelectedSource = vm.Sources[1]; // the timeline
+        vm.To = 1;
+
+        var bake = vm.BakeCommand.ExecuteAsync(null);
+        await _net["a"].Connecting.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        ((Solid)vm.Document.Show.Timelines[0].Tracks[0].Clips[0].Content).Color = new Rgb(0, 0, 1); // an edit on the Show screen meanwhile
+        gate.SetResult();
+        await bake;
+
+        Assert.Contains("is stored and playing", vm.Status);
+        Assert.All(_net["a"].Uploaded!, frame => Assert.All(frame, c => Assert.Equal(Red, c)));
+    }
+
+    /// <summary>The installation file of a package, with one thing wrong.</summary>
+    private string BadInstallation(string row)
+    {
+        _ws.SaveInstallation("x", Installation("a"));
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(_ws.InstallationsFolder, "x.json")))!;
+        _ws.DeleteInstallation("x");
+        var device = json["Devices"]![0]!;
+        var led = json["Leds"]![0]!;
+        switch (row)
+        {
+            case "Leds null": json["Leds"] = null; break;
+            case "Devices null": json["Devices"] = null; break;
+            case "a null LED": json["Leds"]![0] = null; break;
+            case "a null device": json["Devices"]!.AsArray().Add(null); break;
+            case "PixelCount 2000000000": device["PixelCount"] = 2000000000; break;
+            case "PixelCount 0": device["PixelCount"] = 0; break;
+            case "101 devices of 1000":
+                json["Leds"] = new System.Text.Json.Nodes.JsonArray();
+                var all = new System.Text.Json.Nodes.JsonArray();
+                for (int i = 0; i < 101; i++)
+                {
+                    var d = device.DeepClone();
+                    (d["Id"], d["PixelCount"]) = ("d" + i, 1000);
+                    all.Add(d);
+                }
+                json["Devices"] = all;
+                break;
+            case "LED of an unknown device": led["Ref"]!["DeviceId"] = "zz"; break;
+            case "index past the device": led["Ref"]!["LocalIndex"] = Leds; break;
+            case "duplicate LED": json["Leds"]![1]!["Ref"]!["LocalIndex"] = 0; break;
+            case "address with a space": device["Address"] = "a b"; break;
+            case "id with a line break": device["Id"] = "a\nb"; break;
+            case "an empty driver": device["Driver"] = ""; break;
+            case "position 1e39": led["Position"]!["X"] = 1e39; break;
+            default: throw new ArgumentException(row);
+        }
+        return json.ToJsonString();
+    }
+
+    [Theory]
+    [InlineData("Leds null")]
+    [InlineData("Devices null")]
+    [InlineData("a null LED")]
+    [InlineData("a null device")]
+    [InlineData("PixelCount 2000000000")]
+    [InlineData("PixelCount 0")]
+    [InlineData("101 devices of 1000")]
+    [InlineData("LED of an unknown device")]
+    [InlineData("index past the device")]
+    [InlineData("duplicate LED")]
+    [InlineData("address with a space")]
+    [InlineData("id with a line break")]
+    [InlineData("an empty driver")]
+    [InlineData("position 1e39")]
+    public void A_package_with_bad_installation_data_imports_nothing(string row)
+    {
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+        string bad = BadInstallation(row);
+
+        var e = Assert.Throws<InvalidDataException>(() => ProjectPackage.Import(other, Zip(("installations/x.json", bad)), addDevices: true));
+
+        Assert.EndsWith("Nothing was imported.", e.Message);
+        Assert.True(e.Message.Length < 400, e.Message);
+        Assert.Empty(other.InstallationIds());
+        Assert.Empty(other.LoadRegistry().Devices);
+    }
+
+    [Fact]
+    public void Imported_names_are_one_line_of_at_most_60_characters()
+    {
+        string name = new string('n', 300).Insert(10, "\n");
+        var inst = Installation("a");
+        inst.Name = name;
+        inst.Devices[0] = inst.Devices[0] with { Name = name };
+        _ws.SaveInstallation("x", inst);
+        var other = Workspace.Open(Path.Combine(_root, "other"));
+
+        var report = ProjectPackage.Import(other, Export(), addDevices: true);
+
+        var imported = other.LoadInstallation("x");
+        foreach (string text in (string[])[imported.Name, imported.Devices[0].Name, other.LoadRegistry().Devices[0].Name])
+        {
+            Assert.DoesNotContain('\n', text);
+            Assert.InRange(text.Length, 1, 60);
+        }
+        Assert.All(report, line => Assert.DoesNotContain('\n', line));
+        Assert.Equal(Leds, imported.Leds.Count); // the rest came as it was
     }
 }

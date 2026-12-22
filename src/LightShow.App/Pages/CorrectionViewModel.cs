@@ -662,6 +662,9 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     [RelayCommand(CanExecute = nameof(IsDirty))]
     private void Save() => SaveIfDirty();
 
+    /// <summary>The corrections made so far, when the app may end without leaving the screen.</summary>
+    public override void SaveNow() => SaveIfDirty();
+
     private void SaveIfDirty()
     {
         if (!IsDirty || _inst == null || _id == null) return;

@@ -109,4 +109,24 @@ public sealed class ShellViewTests : IDisposable
         await shell.ShutdownAsync();
         window.Close();
     }
+
+    private sealed class BrokenPage() : PageViewModel("Broken"), IInstallationPage
+    {
+        public System.Collections.ObjectModel.ObservableCollection<InstallationChoice> Installations { get; } = [new("a", "A"), new("b", "B")];
+        public InstallationChoice? Selected { get; set => SetProperty(ref field, value); }
+        public override void Entered() => throw new InvalidOperationException("boom");
+    }
+
+    [Fact]
+    public void A_screen_that_fails_to_open_says_so_and_the_top_bar_still_follows()
+    {
+        var settings = new AppSettings();
+        var page = new BrokenPage();
+
+        var shell = new ShellViewModel([page], new StartupInfo(), settings: settings);
+
+        Assert.Equal("'Broken' could not be opened: boom", shell.Notice);
+        page.Selected = page.Installations[1];
+        Assert.Equal("b", settings.LastInstallationId);
+    }
 }

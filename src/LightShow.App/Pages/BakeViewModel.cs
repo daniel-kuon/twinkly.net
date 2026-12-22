@@ -151,10 +151,15 @@ public sealed partial class BakeViewModel : PageViewModel, IInstallationPage
         if (SelectedSource is not { } source) throw new InvalidOperationException("The open show has no scene or timeline to bake.");
         var show = Document.Show;
         if (string.IsNullOrWhiteSpace(MovieName)) throw new InvalidOperationException("Give the movie a name.");
-        var timeline = source.Timeline ?? BakeService.TimelineOf(source.Scene!, To);
+        // The bake renders on another thread and goes on when this screen is left: it gets a copy, taken here on
+        // the UI thread, so an edit or an undo on the Show screen meanwhile neither breaks it nor gets into the movie.
+        int at = source.Timeline != null ? show.Timelines.IndexOf(source.Timeline) : show.Scenes.IndexOf(source.Scene!);
+        if (at < 0) throw new InvalidOperationException("The show changed just now. Press Bake again.");
+        var copy = System.Text.Json.JsonSerializer.Deserialize<Show>(ShowStore.ToJson(show), EffectJson.Options)!; // ToJson has registered the effects
+        var timeline = source.Timeline != null ? copy.Timelines[at] : BakeService.TimelineOf(copy.Scenes[at], To);
         try
         {
-            return await _service.BakeAsync(Installation(), show, timeline, From, To, Fps, MovieName.Trim(), (text, p) => (Status, Progress) = (text, p), ct);
+            return await _service.BakeAsync(Installation(), copy, timeline, From, To, Fps, MovieName.Trim(), (text, p) => (Status, Progress) = (text, p), ct);
         }
         finally { Backup.Refresh(); }
     });
