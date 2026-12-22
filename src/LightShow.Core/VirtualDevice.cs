@@ -19,7 +19,9 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
 
     public Task SendFrameAsync(ReadOnlyMemory<Rgb> frame, CancellationToken ct = default)
     {
-        SentFrames.Add(frame.ToArray());
+        var copy = frame.ToArray();
+        lock (SentFrames)
+            SentFrames.Add(copy);
         IsOff = false;
         return Task.CompletedTask;
     }
@@ -29,7 +31,8 @@ public sealed class VirtualDevice(string id, int pixelCount, ColorFormat format 
 
     public Task SetSolidColorAsync(Rgb color, CancellationToken ct = default)
     {
-        SolidColors.Add(color);
+        lock (SolidColors)
+            SolidColors.Add(color);
         IsOff = false;
         return Task.CompletedTask;
     }

@@ -32,7 +32,7 @@ public sealed class EffectEditorTests : IDisposable
         inst.Name = "Living room";
         for (int i = 0; i < Leds; i++) inst.Leds[i].Position = new Vector3(i % 2 * 2, i / 2 % 2 * 4, i / 4);
         _ws.SaveInstallation("a", inst);
-        _vm = new EffectTestViewModel(_ws, _settings, new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a()), _time, a => a()) { Fps = Fps };
+        _vm = new EffectTestViewModel(_ws, _settings, new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a()), _time, a => a(), new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a())) { Fps = Fps };
     }
 
     public void Dispose()
@@ -712,7 +712,7 @@ public sealed class EffectEditorTests : IDisposable
         for (int i = 0; i < inst.Leds.Count; i++) inst.Leds[i].Position = new Vector3(0, 2f * i / inst.Leds.Count, 0); // a line 2 m up
         _ws.SaveInstallation("hw", inst);
         var engine = new OutputEngine(session, post: a => a());
-        var vm = new EffectTestViewModel(_ws, new AppSettings { LastInstallationId = "hw" }, engine, post: a => a());
+        var vm = new EffectTestViewModel(_ws, new AppSettings { LastInstallationId = "hw" }, engine, post: a => a(), document: new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a()));
         string report = "";
 
         foreach (string effect in new[] { "sphere", "sparkle" })
@@ -1143,7 +1143,7 @@ public sealed class EffectEditorTests : IDisposable
     public async Task An_effect_clicked_while_the_lights_are_still_switching_off_plays_once_they_are_off()
     {
         var slow = new SlowOff(_device);
-        var vm = new EffectTestViewModel(_ws, _settings, new OutputEngine(new DeviceSession((_, _) => slow, _time), _time, a => a()), _time, a => a()) { Fps = Fps };
+        var vm = new EffectTestViewModel(_ws, _settings, new OutputEngine(new DeviceSession((_, _) => slow, _time), _time, a => a()), _time, a => a(), new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a())) { Fps = Fps };
         var solid = vm.Effects.First(e => e.TypeName == "solid");
         await vm.PreviewEffect(solid);
         Assert.True(vm.IsPlaying, vm.Status);

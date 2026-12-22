@@ -204,9 +204,11 @@ public sealed partial class VerificationViewModel : ObservableObject
 
     public void SetInstallation(Installation? inst)
     {
-        CaptureCancelCommand.Execute(null); // a capture under way belongs to the installation that was open
         _inst = inst;
         (Issues, Status) = ([], "");
+        // A capture under way belongs to the installation that was open. Cancel after the reset: whether its
+        // "Cancelled" is written inline or later on another thread, it is then the last write, not wiped.
+        CaptureCancelCommand.Execute(null);
         Unavailable = inst switch
         {
             null => "Pick an installation.",

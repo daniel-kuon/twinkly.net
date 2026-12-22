@@ -1020,7 +1020,7 @@ public sealed class ShowTests : IDisposable
     public async Task Screenshot_of_the_show_screen()
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
-        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure", "show-screen.png"));
+        string png = TestAppBuilder.ShotPath("2026-12-22-ui-restructure", "show-screen.png");
 
         // A tree: 300 LEDs winding up a cone.
         const int leds = 300;

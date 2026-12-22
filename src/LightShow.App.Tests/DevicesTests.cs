@@ -836,7 +836,8 @@ public sealed class DevicesTests : IDisposable
     public async Task Leaving_the_screen_stops_the_output_and_switches_the_device_off()
     {
         Register(Tree);
-        var shell = App.ConfigureServices(_ws, new AppSettings())
+        var shell = App.ConfigureServices(_ws, new AppSettings()).WithOwnClock(_ws)
+            .AddSingleton(s => new OutputEngine(s.GetRequiredService<DeviceSession>(), _time, a => a())) // a plain [Fact]: no UI thread to post to
             .AddSingleton<TimeProvider>(_time)
             .AddSingleton<DeviceFactory>(Create)
             .AddSingleton<IDeviceDiscovery>(new ListDiscovery(_found))

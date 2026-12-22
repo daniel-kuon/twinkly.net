@@ -331,7 +331,7 @@ public sealed class TopBarTests : IDisposable
     {
         var device = new VirtualDevice("dev-a", 8);
         var engine = new OutputEngine(new DeviceSession((_, _) => device), post: a => a());
-        var effects = new EffectTestViewModel(_ws, _settings, engine, post: a => a());
+        var effects = new EffectTestViewModel(_ws, _settings, engine, post: a => a(), document: new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a()));
         var shell = new ShellViewModel([effects], new StartupInfo(), engine);
         var raised = new List<string?>();
         shell.PropertyChanged += (_, e) => { lock (raised) raised.Add(e.PropertyName); };
@@ -356,7 +356,8 @@ public sealed class TopBarTests : IDisposable
     private async Task<(ShellViewModel Shell, OutputEngine Engine, VirtualDevice Device)> LitShell()
     {
         var device = new VirtualDevice("dev-a", 8);
-        var services = App.ConfigureServices(_ws, _settings)
+        var services = App.ConfigureServices(_ws, _settings).WithOwnClock(_ws)
+            .AddSingleton(s => new OutputEngine(s.GetRequiredService<DeviceSession>(), post: a => a())) // a plain [Fact]: no UI thread to post to
             .AddSingleton<IDeviceDiscovery>(new ListDiscovery([]))
             .AddSingleton<DeviceFactory>((_, _) => device)
             .BuildServiceProvider();

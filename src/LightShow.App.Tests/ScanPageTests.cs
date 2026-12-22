@@ -453,7 +453,7 @@ public sealed class ScanPageTests : IDisposable
     public async Task Screenshot_of_the_scan_screen()
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
-        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure", "scan-screen.png"));
+        string png = TestAppBuilder.ShotPath("2026-12-22-ui-restructure", "scan-screen.png");
 
         // A tree scanned in demo mode: 300 LEDs winding up a cone, some uncertain, some not seen.
         const int leds = 300;

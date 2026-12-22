@@ -1638,8 +1638,7 @@ public sealed class SetupWizardTests : IDisposable
     public async Task Screenshot_of_the_setup_wizard_step(SetupStep step, bool unfinished = false)
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
-        string folder = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-setup-wizard"));
-        Directory.CreateDirectory(folder);
+        string folder = TestAppBuilder.ShotPath("2026-12-22-setup-wizard");
         OnNetwork(new NotedDevice(new VirtualDevice("Tree string", 250), "2.8.6", null), "192.168.1.40");
         OnNetwork(new NotedDevice(new VirtualDevice("Window curtain", 190, ColorFormat.Rgbw), "3.1.0", "Firmware 3.1.0 is new to LightShow: frames or movies may not arrive."), "192.168.1.41");
         if (unfinished) // set up earlier and not scanned: step 1 offers to continue (and the app does not start on the wizard)

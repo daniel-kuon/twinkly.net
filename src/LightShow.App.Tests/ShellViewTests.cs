@@ -21,6 +21,15 @@ public static class TestAppBuilder
     public const string RenderVariable = "LIGHTSHOW_RENDER";
     public static bool Renders => Environment.GetEnvironmentVariable(RenderVariable) == "1";
 
+    /// <summary>Where a screenshot helper saves: <c>&lt;repo&gt;/.superpowers/sdd/&lt;round&gt;/&lt;file&gt;</c>. The folder is created, so a
+    /// helper never fails on a clean checkout. With no file it is the folder itself.</summary>
+    public static string ShotPath(string round, string file = "", [CallerFilePath] string here = "")
+    {
+        string folder = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", ".superpowers", "sdd", round));
+        Directory.CreateDirectory(folder);
+        return Path.Combine(folder, file);
+    }
+
     public static AppBuilder BuildAvaloniaApp() => Renders
         ? AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
         : AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions());
@@ -87,7 +96,7 @@ public sealed class ShellViewTests : IDisposable
     public async Task Screenshots_of_the_navigation_bake_backup_and_settings()
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshots.");
-        string folder = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-ui-restructure"));
+        string folder = TestAppBuilder.ShotPath("2026-12-22-ui-restructure");
         var workspace = Workspace.Open(_root);
         workspace.SaveInstallation("tree", new LightShow.Core.Installation { Name = "Christmas tree" });
         workspace.SaveShow("Xmas", new LightShow.Effects.Show());

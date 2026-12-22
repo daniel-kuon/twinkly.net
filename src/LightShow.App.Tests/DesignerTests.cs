@@ -789,7 +789,7 @@ public sealed class DesignerTests : IDisposable
     public async Task Screenshot_of_the_effect_designer()
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
-        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-designed-effects", "designer.png"));
+        string png = TestAppBuilder.ShotPath("2026-12-22-designed-effects", "designer.png");
 
         const int leds = 300;
         var tree = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", leds, ColorFormat.Rgb)]);
@@ -850,7 +850,7 @@ public sealed class DesignerTests : IDisposable
     public void Screenshot_of_a_use_of_a_designed_effect()
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
-        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-designed-effects", "use-panel.png"));
+        string png = TestAppBuilder.ShotPath("2026-12-22-designed-effects", "use-panel.png");
 
         var design = GlowDesign();
         design.Name = "Glowing spiral";

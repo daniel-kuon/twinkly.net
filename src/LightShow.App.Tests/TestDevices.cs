@@ -11,15 +11,29 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LightShow.App.Tests;
 
+// RULE for the App tests: a plain [Fact] never builds an OutputEngine, ShowDocument, calibration, music, scan, bake
+// or correction object without `post: a => a()` (and a FakeTimeProvider wherever it takes a clock). The defaults post
+// to Dispatcher.UIThread and use the system clock: a timer left running fires on a pool thread during whatever test
+// runs next, and a thread that touches the dispatcher inside an [AvaloniaFact]'s reset becomes its owner ("a different
+// thread owns it", a Test Case Cleanup Failure).
+
 /// <summary>The app's shell as <see cref="App.ConfigureServices"/> builds it, without a network: the search finds
 /// nothing and no address answers. (A first start opens the wizard, which searches.)</summary>
 internal static class TestShell
 {
     public static ShellViewModel Create(Workspace workspace, AppSettings settings) =>
-        App.ConfigureServices(workspace, settings)
+        App.ConfigureServices(workspace, settings).WithOwnClock(workspace)
             .AddSingleton<IDeviceDiscovery>(new ListDiscovery([]))
             .AddSingleton<DeviceFactory>((_, _) => new FlakyDevice(new VirtualDevice("nobody", 1)) { FailConnects = int.MaxValue })
             .BuildServiceProvider().GetRequiredService<ShellViewModel>();
+}
+
+internal static class TestServices
+{
+    /// <summary>The show gets a clock no test advances and posts inline: its autosave timer never fires on a pool thread
+    /// after the test, where it would touch the UI dispatcher in the middle of the next test's reset.</summary>
+    public static IServiceCollection WithOwnClock(this IServiceCollection services, Workspace workspace) =>
+        services.AddSingleton(_ => new ShowDocument(workspace, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a()));
 }
 
 /// <summary>A network search that finds exactly the given devices.</summary>

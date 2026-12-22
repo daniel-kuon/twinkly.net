@@ -101,7 +101,7 @@ public sealed class MusicTests : IDisposable
 
     /// <summary>The timeline editor over the same fakes: it is what plays a song with the lights.</summary>
     private TimelineViewModel Timeline(MusicViewModel music, ShowDocument? document = null) =>
-        new(_workspace, _settings, _engine, music, _player, null, _time, a => a(), document);
+        new(_workspace, _settings, _engine, music, _player, null, _time, a => a(), document ?? new ShowDocument(_workspace, new FakeTimeProvider(), a => a()));
 
     /// <summary>Writes a second of silence as WAV, whatever the source holds.</summary>
     private sealed class FakeDecoder : IAudioDecoder
@@ -681,7 +681,7 @@ public sealed class MusicTests : IDisposable
             Name = name, Length = 60, Tracks = [new Track { Clips = [new Clip { Duration = 60, Content = new Solid { Color = color } }] }],
         };
         _workspace.SaveShow("Xmas", new Show { Timelines = [Of("Intro", new Rgb(1, 0, 0)), Of("Finale", new Rgb(0, 0, 1))] });
-        var document = new ShowDocument(_workspace);
+        var document = new ShowDocument(_workspace, new FakeTimeProvider(), a => a());
         document.Open("Xmas");
         var timeline = Timeline(Music(), document);
         Assert.Equal(["Intro", "Finale"], timeline.Timelines.Select(t => t.Name));

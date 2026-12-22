@@ -11,6 +11,7 @@ using LightShow.App.ViewModels;
 using LightShow.Core;
 using LightShow.Effects;
 using LightShow.Twinkly;
+using Microsoft.Extensions.Time.Testing;
 
 namespace LightShow.App.Tests;
 
@@ -29,7 +30,7 @@ public sealed class BakeTests : IDisposable
     {
         _ws = Workspace.Open(Path.Combine(_root, "ws"));
         var session = new DeviceSession((_, address) => _net[address]);
-        _service = new BakeService(_ws, session, new OutputEngine(session));
+        _service = new BakeService(_ws, session, new OutputEngine(session, post: a => a()));
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
@@ -225,7 +226,7 @@ public sealed class BakeTests : IDisposable
             Scenes = [RedScene],
             Timelines = [new Timeline { Name = "Song", Length = 42, Tracks = [new Track { Clips = [new Clip { Duration = 42, Content = new Solid { Color = Red } }] }] }],
         });
-        var document = new ShowDocument(_ws);
+        var document = new ShowDocument(_ws, new FakeTimeProvider(), a => a());
         document.Open("Xmas");
         return new BakeViewModel(_ws, new AppSettings(), _service, document);
     }
@@ -256,7 +257,7 @@ public sealed class BakeTests : IDisposable
         var inst = Installation("a");
         _ws.SaveInstallation("inst", inst);
         _ws.SaveShow("Xmas", new Show { Scenes = [RedScene] });
-        var document = new ShowDocument(_ws);
+        var document = new ShowDocument(_ws, new FakeTimeProvider(), a => a());
         document.Open("Xmas");
         document.Show.Scenes[0].Layers[0].Content = new Solid { Color = new Rgb(0, 0, 1) }; // edited, not saved
         document.Touch();
@@ -308,7 +309,7 @@ public sealed class BakeTests : IDisposable
     public async Task While_a_bake_runs_the_top_bars_picker_is_off_on_the_bakes_screens()
     {
         var vm = ViewModel(Installation("a"));
-        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address])), document: vm.Document);
+        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address]), post: a => a()), document: vm.Document);
         var shell = new ViewModels.ShellViewModel([vm, new BackupPageViewModel(vm), effects], new StartupInfo());
         var gate = _net["a"].Gate = new TaskCompletionSource();
         vm.To = 1;
@@ -333,7 +334,7 @@ public sealed class BakeTests : IDisposable
     public async Task A_show_opened_while_a_bake_runs_is_taken_up_when_the_bake_is_done_and_the_top_bar_does_not_offer_it()
     {
         var vm = ViewModel(Installation("a"));
-        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address])), document: vm.Document);
+        var effects = new EffectTestViewModel(_ws, new AppSettings(), new OutputEngine(new DeviceSession((_, address) => _net[address]), post: a => a()), document: vm.Document);
         var shell = new ViewModels.ShellViewModel([effects, vm], new StartupInfo());
         _ws.SaveShow("Other", new Show { Timelines = [new Timeline { Name = "Song 2", Length = 7 }] });
         var gate = _net["a"].Gate = new TaskCompletionSource();
@@ -846,7 +847,7 @@ public sealed class BakeTests : IDisposable
         void Log(string text) => TestContext.Current.TestOutputHelper?.WriteLine(text);
 
         await using var session = new DeviceSession((_, address) => new TwinklyDevice(address, new HttpClient { Timeout = TimeSpan.FromSeconds(10) }));
-        var service = new BakeService(_ws, session, new OutputEngine(session));
+        var service = new BakeService(_ws, session, new OutputEngine(session, post: a => a()));
         var device = await session.ConnectAsync(TwinklyDiscovery.Driver, ip!, ct: Ct);
         try
         {

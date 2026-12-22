@@ -72,7 +72,7 @@ public sealed class TimelineTests : IDisposable
         _ws.SaveInstallation("a", inst);
         _engine = new OutputEngine(new DeviceSession((_, _) => _device, _time), _time, a => a());
         var music = new MusicViewModel(_ws, _settings, _player, new CalibrationViewModel(_ws, _settings, _player, _engine, a => a()), a => a());
-        _doc = new ShowDocument(_ws); // saved and opened from the top bar, not by the timeline
+        _doc = new ShowDocument(_ws, new FakeTimeProvider(), a => a()); // saved and opened from the top bar, not by the timeline
         _vm = new TimelineViewModel(_ws, _settings, _engine, music, _player, null, _time, a => a(), _doc) { Fps = Fps };
     }
 
@@ -1085,7 +1085,7 @@ public sealed class TimelineTests : IDisposable
         for (int i = 0; i < inst.Leds.Count; i++) inst.Leds[i].Position = new Vector3(0, 2f * i / inst.Leds.Count, 0); // a line 2 m up
         _ws.SaveInstallation("hw", inst);
         var engine = new OutputEngine(session, post: a => a());
-        var vm = new TimelineViewModel(_ws, new AppSettings { LastInstallationId = "hw" }, engine, post: a => a());
+        var vm = new TimelineViewModel(_ws, new AppSettings { LastInstallationId = "hw" }, engine, post: a => a(), document: new ShowDocument(_ws, new Microsoft.Extensions.Time.Testing.FakeTimeProvider(), a => a()));
 
         foreach (var (effect, start) in new[] { ("chase", 0.0), ("sparkle", 3.0) })
         {
@@ -1239,7 +1239,7 @@ public sealed class TimelineTests : IDisposable
         await _vm.PreviewEffect(Info("solid"));
         Assert.True(_vm.IsOutputOn, _vm.Status);
         Assert.Equal(1, await Step(), 3);
-        Assert.True(_device.SentFrames.Count + _device.SolidColors.Count > 0);
+        await Until(() => _device.SentFrames.Count + _device.SolidColors.Count > 0, "a frame on the device");
         await _vm.PreviewEffect(null);
         Assert.False(_vm.IsOutputOn);
         Assert.True(_device.IsOff);

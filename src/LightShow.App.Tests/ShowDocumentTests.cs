@@ -227,10 +227,10 @@ public sealed class ShowDocumentTests : IDisposable
         Assert.Empty(_ws.ShowNames()); // the autosave is not a show
 
         // The app is gone without a save. Next start: no → the autosave is thrown away.
-        var declined = new ShowDocument(_ws);
+        var declined = new ShowDocument(_ws, _time, a => a());
         declined.OfferRestore();
         Assert.Contains("'Party'", declined.ConfirmText);
-        var again = new ShowDocument(_ws);
+        var again = new ShowDocument(_ws, _time, a => a());
         again.OfferRestore();
         again.ConfirmCommand.Execute(null);
         Assert.Equal(("Party", true, layers), (again.Name, again.IsDirty, again.Show.Scenes[0].Layers.Count));
@@ -241,7 +241,7 @@ public sealed class ShowDocumentTests : IDisposable
         declined.DismissCommand.Execute(null);
         Assert.Null(declined.ConfirmText);
         Assert.False(declined.IsDirty);
-        var clean = new ShowDocument(_ws);
+        var clean = new ShowDocument(_ws, _time, a => a());
         clean.OfferRestore();
         Assert.Null(clean.ConfirmText);
 

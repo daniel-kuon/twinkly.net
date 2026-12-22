@@ -701,7 +701,7 @@ public sealed class ExpressionBoxTests : IDisposable
     private async Task Screenshot(string file, bool all)
     {
         if (!TestAppBuilder.Renders) Assert.Skip($"Set {TestAppBuilder.RenderVariable}=1 to draw the screenshot.");
-        string png = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Here())!, "..", "..", ".superpowers", "sdd", "2026-12-22-designed-effects", file));
+        string png = TestAppBuilder.ShotPath("2026-12-22-designed-effects", file);
 
         const int leds = 300;
         var tree = Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "dev", "Tree", leds, ColorFormat.Rgb)]);
