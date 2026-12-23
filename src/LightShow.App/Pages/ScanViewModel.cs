@@ -189,7 +189,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
 
     /// <summary>A stop is being captured or positions are being computed: installation, mode, demo and the stops are locked.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(SolveCommand), nameof(RemoveLastStopCommand), nameof(StartOverCommand), nameof(ConfirmCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(SolveCommand), nameof(RemoveLastStopCommand), nameof(StartOverCommand), nameof(ConfirmCommand), nameof(StopCameraCommand))]
     public partial bool IsBusy { get; private set; }
 
     /// <summary>Stops were captured or removed since the last save. Outside demo mode they are kept in a draft file
@@ -364,8 +364,26 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     {
         Cancel();
         await (AddStopCommand.ExecutionTask ?? Task.CompletedTask); // never faults; the lights are off when it ends
-        try { if (_camera != null) await _camera.StopAsync().WaitAsync(CameraStartTimeout); }
+        await StopCameraAsync();
+    }
+
+    /// <summary>The camera runs for this screen: it was started and shows its picture, or a capture uses it.</summary>
+    [ObservableProperty] public partial bool CameraOn { get; private set; }
+
+    /// <summary>Switches the camera off and its picture away. Never throws.</summary>
+    private async Task StopCameraAsync()
+    {
+        if (_camera == null) return;
+        try { await _camera.StopAsync().WaitAsync(CameraStartTimeout); }
         catch (Exception e) { _post(() => Status = e.Message); }
+        _post(() => (CameraOn, Preview) = (false, null)); // after the frames that were still on their way
+    }
+
+    [RelayCommand(CanExecute = nameof(NotBusy))] // a capture has its own stop, which also switches the lights off
+    private async Task StopCamera()
+    {
+        await StopCameraAsync();
+        Status = "The camera is off.";
     }
 
     private void Show(IReadOnlyList<Led> leds)
@@ -401,18 +419,9 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         }
         if (!restart && _camera.IsRunning) return;
         int index = Math.Clamp(CameraIndex, 0, Cameras.Count - 1);
-        await _camera.EnsurePermissionAsync(ct); // the user may take longer over that than a camera gets to open
-        try
-        {
-            // On its own thread and with a time limit: a webcam that hangs while opening must not hang the scan.
-            await Task.Run(() => _camera.StartAsync(index, ct), ct).WaitAsync(CameraStartTimeout, ct);
-            await _camera.NextFrameAsync(ct).WaitAsync(CameraStartTimeout, ct);
-        }
-        catch (TimeoutException)
-        {
-            _ = Task.Run(async () => { try { await _camera.StopAsync(); } catch (Exception) { /* it is stuck; nothing to free */ } }, CancellationToken.None);
-            throw new InvalidOperationException("The camera is not delivering frames. Unplug it and plug it in again (or pick another camera), then start it again.");
-        }
+        CameraOn = false; // until it is open: a start that fails leaves the camera off
+        await _camera.OpenAsync(index, CameraStartTimeout, ct);
+        CameraOn = true;
         ApplyExposure();
         if (!restart) await Task.Delay(SettleTime, ct); // started by the capture itself: let the exposure settle before the first picture
     }
@@ -523,13 +532,21 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         }
         else
         {
-            await EnsureCameraAsync(restart: false, ct);
-            Progress("Connecting…");
-            if (_output != null) await _output.StopAsync(); // the capture sends its own frames
-            // ponytail: the patterns go out through StopCaptureService's own FrameRouter (it must know when a pattern
-            // has been sent), not through OutputEngine.PlayFrames, which renders on its own clock.
-            using var lease = await _session.AcquireAsync(Title, ct);
-            stop = await capture.CaptureAsync(inst, await _session.ConnectAsync(inst, ct), _camera!, Progress, ct);
+            bool on = _camera is { IsRunning: true };
+            try
+            {
+                await EnsureCameraAsync(restart: false, ct);
+                Progress("Connecting…");
+                if (_output != null) await _output.StopAsync(); // the capture sends its own frames
+                // ponytail: the patterns go out through StopCaptureService's own FrameRouter (it must know when a pattern
+                // has been sent), not through OutputEngine.PlayFrames, which renders on its own clock.
+                using var lease = await _session.AcquireAsync(Title, ct);
+                stop = await capture.CaptureAsync(inst, await _session.ConnectAsync(inst, ct), _camera!, Progress, ct);
+            }
+            finally
+            {
+                if (!on) await StopCameraAsync(); // nobody was looking at its picture: it ran for this capture only
+            }
         }
         if (SaveDebugFrames)
             await Task.Run(() => QuickScan.DumpStop(stop, Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))), ct);
@@ -546,6 +563,8 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             throw new InvalidOperationException("No LED could be identified in this view. Check that the camera sees the lights and the room is " +
                                                 "not too bright; try a lower brightness or a longer hold time.");
         if (!tree) { _stops.Clear(); _angles.Clear(); }
+        // A wall needs one picture, so the camera is done. For a tree it stays on to aim the next view.
+        if (!tree && !demo && !stop.Retake) await StopCameraAsync();
         _stops.Add(seen);
         _angles.Add(null);
         StopsChanged(choice.Id, inst, mode, size, demo); // before the solve: the stop is safe whatever happens next
@@ -654,6 +673,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             _workspace.SaveInstallation(choice.Id, inst);
             if (!demo) _workspace.DeleteStopsDraft(choice.Id);
             _settings.LastInstallationId = choice.Id;
+            if (!demo) _ = StopCameraAsync(); // the scan is done; never throws
             (RescanWarning, Unsaved) = (null, false);
             Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {inst.Leds.Count(l => l.Status == LedStatus.Uncertain)} uncertain."
                      + (solution.Mode == ScanMode.Tree3D ? " To improve it later, come back and add a view." : "");

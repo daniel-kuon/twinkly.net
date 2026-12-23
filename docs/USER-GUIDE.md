@@ -323,7 +323,10 @@ The left column goes top to bottom in the order you use it.
    picture from.
 2. Make the room dark. Switch off other lights, screens and anything that blinks; cover windows and mirrors behind
    the lights if you can.
-3. Pick the **Camera** and press **Start camera**.
+3. Pick the **Camera** and press **Start camera** to see its picture. **Stop camera** (shown while it is on) switches it
+   off. The camera is only on while it is used: it goes off after the view of a wall, on **Save**, and when you leave
+   the step. Between the views of a tree it stays on so that you can aim. Without **Start camera**, **Capture this
+   view** switches it on for the capture only.
 4. Exposure: leave **Fixed exposure** ticked and move the slider until the picture is nearly black and the lights
    are small separate dots. Left = darker. Too bright: the room is visible and neighbouring LEDs melt together.
    Too dark: dim LEDs vanish. This is the biggest lever (in a lit room automatic exposure found 152 of 400 LEDs,
@@ -461,12 +464,12 @@ For what Fill gaps leaves:
    light or a reflection), nothing is placed, the status says "The clicks do not agree" and the earlier click is
    forgotten: click the LED again from another side. An LED that is placed but ends up far from its neighbours
    on the string stays selected with a warning: check it, **Undo** takes it back.
-4. **Stop placing** closes the picture and frees the camera.
+4. **Stop placing** closes the picture and switches the camera off. Leaving the step does the same.
 
 - Keep the camera still between **Find camera** and the clicks; after moving it, press **Find camera** again.
   While the camera is being found, and if that fails, the picture is closed: no click is placed by where the
   camera stood before. **Fill gaps** and going to step 3 also end click to place; press **Find camera** again afterwards.
-- The camera is the one picked under **Automatic check** on step 3 (the list appears after the first use); the picture is
+- The camera is the one used on step 1, or the one picked under **Automatic check** on step 3; the picture is
   kept dark (exposure -8) so that the lights stand out.
 
 ### Step 3: Check

@@ -474,4 +474,100 @@ public sealed class ScanWizardTests : IDisposable
 
         Assert.StartsWith("Cancelled", vm.Status);
     }
+
+    private (ScanViewModel Vm, FakeCameraSource Camera) RealWall()
+    {
+        var ws = Workspace.Open(_root);
+        ws.SaveInstallation("wall", Installation.CreateUnscanned([new DeviceInfo("dev", "virtual", "x", "Cabinet", 40, ColorFormat.Rgb)]));
+        var device = new VirtualDevice("dev", 40);
+        var codes = CodeBook.Create(40);
+        var camera = new FakeCameraSource(device, FakeCameraSource.WallFrames(40, codes), codes);
+        var vm = Wizard(ws, camera, new DeviceSession((_, _) => device));
+        vm.ModeIndex = 1;
+        return (vm, camera);
+    }
+
+    [Theory]
+    [InlineData(false)] // the capture starts the camera itself
+    [InlineData(true)]  // it was started to aim
+    public async Task The_camera_goes_off_when_the_one_view_of_a_wall_is_taken(bool started)
+    {
+        var (vm, camera) = RealWall();
+        if (started)
+        {
+            await vm.StartCameraCommand.ExecuteAsync(null);
+            Assert.True(camera.IsRunning && vm.CameraOn);
+        }
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasResult, vm.Status);
+        Assert.False(camera.IsRunning);
+        Assert.False(vm.CameraOn);
+        Assert.Null(vm.Preview); // no picture that looks live
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Between_the_views_of_a_tree_the_camera_stays_on_only_if_it_was_started_to_aim(bool started)
+    {
+        var (vm, camera) = RealWall();
+        vm.ModeIndex = 0;
+        if (started) await vm.StartCameraCommand.ExecuteAsync(null);
+
+        await vm.AddStopCommand.ExecuteAsync(null);
+
+        Assert.Single(vm.Stops);
+        Assert.Equal(started, camera.IsRunning);
+        Assert.Equal(started, vm.CameraOn);
+    }
+
+    [Fact]
+    public async Task Stop_camera_switches_it_off()
+    {
+        var (vm, camera) = RealWall();
+        await vm.StartCameraCommand.ExecuteAsync(null);
+        Assert.NotNull(vm.Preview);
+
+        await vm.StopCameraCommand.ExecuteAsync(null);
+
+        Assert.False(camera.IsRunning);
+        Assert.False(vm.CameraOn);
+        Assert.Null(vm.Preview);
+    }
+
+    /// <summary>Opens, but its first picture fails or never comes; counts how often it is stopped.</summary>
+    private sealed class NoFirstPicture(Exception? error) : ICameraSource
+    {
+        public int Stops;
+        public IReadOnlyList<string> ListCameras() => ["Camera"];
+        public Task StartAsync(int cameraIndex, CancellationToken ct = default) { IsRunning = true; return Task.CompletedTask; }
+        public Task StopAsync() { Stops++; IsRunning = false; return Task.CompletedTask; }
+        public bool IsRunning { get; private set; }
+        public (int Min, int Max)? ExposureRange => null;
+        public bool SetExposure(int? value) => false;
+        public bool LockExposureAndWhiteBalance() => false;
+        public int Orientation => 0;
+        public Task<GrayImage> NextFrameAsync(CancellationToken ct = default) =>
+            error != null ? Task.FromException<GrayImage>(error) : new TaskCompletionSource<GrayImage>().Task.WaitAsync(ct);
+        public event Action<GrayImage>? FrameArrived { add { } remove { } }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_camera_start_that_fails_or_is_cancelled_leaves_the_camera_off(bool cancelled)
+    {
+        var camera = new NoFirstPicture(cancelled ? null : new IOException("unplugged"));
+        using var cts = new CancellationTokenSource();
+        var start = GapFillService.StartCameraAsync(camera, [], 0, TimeSpan.FromSeconds(30), cts.Token); // as "Find camera"
+        if (cancelled) cts.Cancel();
+
+        if (cancelled) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+        else await Assert.ThrowsAsync<IOException>(() => start);
+
+        Assert.False(camera.IsRunning);
+        Assert.Equal(1, camera.Stops);
+    }
 }

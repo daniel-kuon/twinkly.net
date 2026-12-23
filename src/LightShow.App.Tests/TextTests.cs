@@ -79,7 +79,7 @@ public sealed class TextTests
         var texts = Elements().SelectMany(e => new[] { "Text", "Content", "PlaceholderText" }.Select(n => Literal(e.Element, n))).OfType<string>().ToHashSet();
         string[] gone = ["Capture stop", "Remove last stop", "Unsaved stops", "Real lights", "Place copy", "Edit group", "Edit design…", "Group the selected clips",
             "Preview a group", "Preview a device group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show."];
-        string[] there = ["Capture this view", "Stop capture", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop fixing", "Stop baking", "Stop copying",
+        string[] there = ["Capture this view", "Stop capture", "Stop camera", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop fixing", "Stop baking", "Stop copying",
             "Stop loading", "Delete effect…", "Delete the effect", "Edit effect…", "Clip groups", "Delete preset", "Keep it", "Delete it", "Continue setup", "Meters",
             "Percent of the installation", "Preview a clip group", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
         Assert.Equal("", string.Join(", ", gone.Where(texts.Contains)));
@@ -103,7 +103,7 @@ public sealed class TextTests
                 }
         foreach (var e in Elements().Where(e => e.File.EndsWith("ScanView.axaml")))
             foreach (string name in (string[])["Text", "Content"])
-                if (Literal(e.Element, name) is { } text && stop.IsMatch(text.Replace("Stop capture", ""))) found.Add($"{Where(e)}: {text}");
+                if (Literal(e.Element, name) is { } text && stop.IsMatch(text.Replace("Stop capture", "").Replace("Stop camera", ""))) found.Add($"{Where(e)}: {text}");
         Assert.Empty(found);
     }
 

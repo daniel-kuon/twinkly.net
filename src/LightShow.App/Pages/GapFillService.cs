@@ -398,18 +398,7 @@ public sealed class GapFillService
             foreach (string name in camera.ListCameras()) cameras.Add(name);
         if (cameras.Count == 0) throw new InvalidOperationException("No camera found.");
         index = Math.Clamp(index, 0, cameras.Count - 1);
-        await camera.EnsurePermissionAsync(ct); // the user may take longer over that than a camera gets to open
-        try
-        {
-            // On its own thread and with a time limit: a webcam that hangs while opening must not hang the screen.
-            await Task.Run(() => camera.StartAsync(index, ct), ct).WaitAsync(limit, ct);
-            await camera.NextFrameAsync(ct).WaitAsync(limit, ct);
-        }
-        catch (TimeoutException)
-        {
-            _ = Task.Run(async () => { try { await camera.StopAsync(); } catch (Exception) { /* it is stuck; nothing to free */ } }, CancellationToken.None);
-            throw new InvalidOperationException("The camera is not delivering frames. Unplug it and plug it in again (or pick another camera), then try again.");
-        }
+        await camera.OpenAsync(index, limit, ct);
         if (camera.ExposureRange is var (min, max)) camera.SetExposure(Math.Clamp(DarkExposure, min, max));
         return true;
     }

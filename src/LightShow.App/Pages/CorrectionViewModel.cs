@@ -231,27 +231,8 @@ public sealed partial class VerificationViewModel : ObservableObject
             using var lease = await _session.AcquireAsync("the verification", ct);
             var devices = await _session.ConnectAsync(inst, ct);
 
-            bool started = !_camera.IsRunning;
-            if (started)
-            {
-                Status = "Starting the camera…";
-                if (Cameras.Count == 0)
-                    foreach (string name in _camera.ListCameras()) Cameras.Add(name);
-                if (Cameras.Count == 0) throw new InvalidOperationException("No camera found.");
-                int index = Math.Clamp(CameraIndex, 0, Cameras.Count - 1);
-                await _camera.EnsurePermissionAsync(ct); // the user may take longer over that than a camera gets to open
-                try
-                {
-                    // On its own thread and with a time limit: a webcam that hangs while opening must not hang the screen.
-                    await Task.Run(() => _camera.StartAsync(index, ct), ct).WaitAsync(CameraStartTimeout, ct);
-                    await _camera.NextFrameAsync(ct).WaitAsync(CameraStartTimeout, ct);
-                }
-                catch (TimeoutException)
-                {
-                    _ = Task.Run(async () => { try { await _camera.StopAsync(); } catch (Exception) { /* it is stuck; nothing to free */ } }, CancellationToken.None);
-                    throw new InvalidOperationException("The camera is not delivering frames. Unplug it and plug it in again (or pick another camera), then try again.");
-                }
-            }
+            if (!_camera.IsRunning) Status = "Starting the camera…";
+            bool started = await GapFillService.StartCameraAsync(_camera, Cameras, CameraIndex, CameraStartTimeout, ct);
             try
             {
                 var stop = await new StopCaptureService().CaptureAsync(inst, devices, _camera, s => _post(() => Status = s), ct);

@@ -85,10 +85,16 @@ public sealed class FlashCapCameraSource : ICameraSource
     {
         Interlocked.Increment(ref _generation);
         if (Interlocked.Exchange(ref _device, null) is not { } device) return;
-        SetExposure(null); // do not leave the webcam dark for the next program
-        _exposure = null;
-        await device.StopAsync();
-        await device.DisposeAsync();
+        try
+        {
+            SetExposure(null); // do not leave the webcam dark for the next program
+            if (OperatingSystem.IsWindows()) Interlocked.Exchange(ref _exposure, null)?.Release();
+        }
+        finally // whatever happens above: the camera must not stay on
+        {
+            try { await device.StopAsync(); }
+            finally { await device.DisposeAsync(); }
+        }
     }
 
     public Task<GrayImage> NextFrameAsync(CancellationToken ct = default)

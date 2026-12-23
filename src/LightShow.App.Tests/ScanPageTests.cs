@@ -558,6 +558,23 @@ public sealed class ScanPageTests : IDisposable
 
 
     [AvaloniaFact]
+    public async Task Fixing_and_checking_use_the_camera_the_scan_used()
+    {
+        var page = Page();
+        _settings.LastInstallationId = "a";
+        page.Entered();
+        page.Scan.Cameras.Add("Laptop");
+        page.Scan.Cameras.Add("Webcam");
+        page.Scan.CameraIndex = 1;
+
+        page.Step = ScanStep.Correct;
+        await Until(() => !page.IsSwitching);
+
+        Assert.Equal(["Laptop", "Webcam"], page.Correction.Verification.Cameras);
+        Assert.Equal(1, page.Correction.Verification.CameraIndex);
+    }
+
+    [AvaloniaFact]
     public void Persist_now_saves_open_corrections()
     {
         var page = Page();

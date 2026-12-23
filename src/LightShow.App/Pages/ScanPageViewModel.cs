@@ -55,6 +55,12 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
         // The top bar's picker takes the other part's list. Its selection is not announced yet: the shell would share
         // what the part had when it was last shown, before it has taken the shared installation (Enter).
         if (otherPart) OnPropertyChanged(nameof(Installations));
+        if (oldValue == ScanStep.Scan && Scan.Cameras.Count > 0) // fixing and checking go on with the camera of the scan
+        {
+            Correction.Verification.Cameras.Clear();
+            foreach (string name in Scan.Cameras) Correction.Verification.Cameras.Add(name);
+            Correction.Verification.CameraIndex = Scan.CameraIndex;
+        }
         if (!_isCurrent)
         {
             _enter |= otherPart; // nothing runs: Entered() enters the step later

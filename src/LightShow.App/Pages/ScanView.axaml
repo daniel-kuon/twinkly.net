@@ -45,7 +45,10 @@
 
             <TextBlock Text="Camera" Margin="0,12,0,0" />
             <ComboBox Name="CameraBox" ItemsSource="{Binding Cameras}" SelectedIndex="{Binding CameraIndex}" HorizontalAlignment="Stretch" />
-            <Button Content="Start camera" Command="{Binding StartCameraCommand}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Start camera" Command="{Binding StartCameraCommand}" />
+              <Button Content="Stop camera" Command="{Binding StopCameraCommand}" IsVisible="{Binding CameraOn}" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal">
               <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
                         IsChecked="{Binding ManualExposure}" IsEnabled="{Binding CanSetExposure}" />

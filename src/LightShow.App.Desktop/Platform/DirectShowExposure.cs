@@ -6,6 +6,8 @@ namespace LightShow.App.Desktop.Platform;
 
 /// <summary>Manual exposure of a webcam through DirectShow's IAMCameraControl. The setting belongs to the camera, so it
 /// also applies to the stream another component (FlashCap) has open.</summary>
+// The camera's COM object only works in the apartment it was made in (it has no proxy: from the window's STA thread every
+// call fails with E_NOINTERFACE), so all calls go through OnPool, whose threads share one apartment (MTA).
 // ponytail: the camera is found by its name; with two cameras of the same name the first one is taken.
 [SupportedOSPlatform("windows")]
 internal sealed class DirectShowExposure
@@ -20,7 +22,9 @@ internal sealed class DirectShowExposure
     public int Max { get; }
 
     /// <summary>Null if the camera is not found or has no exposure control.</summary>
-    public static DirectShowExposure? Open(string cameraName)
+    public static DirectShowExposure? Open(string cameraName) => OnPool(() => Find(cameraName), null);
+
+    private static DirectShowExposure? Find(string cameraName)
     {
         try
         {
@@ -45,12 +49,22 @@ internal sealed class DirectShowExposure
 
     /// <param name="value">Null = automatic.</param>
     public bool Set(int? value) =>
-        value is { } v ? _control.Set(Exposure, Math.Clamp(v, Min, Max), Manual) == 0 : _control.Set(Exposure, 0, Auto) == 0;
+        OnPool(() => value is { } v ? _control.Set(Exposure, Math.Clamp(v, Min, Max), Manual) == 0 : _control.Set(Exposure, 0, Auto) == 0, false);
 
     /// <summary>Stops the autofocus where the lens is now (true) or hands the focus back to it (false).</summary>
     /// <returns>False if the camera has no focus control (a fixed lens needs none).</returns>
     public bool HoldFocus(bool hold) =>
-        _control.Get(Focus, out int at, out _) == 0 && _control.Set(Focus, at, hold ? Manual : Auto) == 0;
+        OnPool(() => _control.Get(Focus, out int at, out _) == 0 && _control.Set(Focus, at, hold ? Manual : Auto) == 0, false);
+
+    /// <summary>Lets go of the camera now, not when the garbage collector comes by. Not to be used after.</summary>
+    public void Release() => OnPool(() => Marshal.ReleaseComObject(_control), 0);
+
+    /// <returns><paramref name="failed"/> if the camera does not play along (unplugged, let go of).</returns>
+    private static T OnPool<T>(Func<T> call, T failed)
+    {
+        try { return Task.Run(call).GetAwaiter().GetResult(); }
+        catch (Exception e) when (e is COMException or InvalidCastException or InvalidComObjectException) { return failed; }
+    }
 
     [ComImport, Guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface ICreateDevEnum
