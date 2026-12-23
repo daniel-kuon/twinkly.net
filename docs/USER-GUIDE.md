@@ -305,7 +305,8 @@ now, the highlighted button goes on. The mouse wheel (two fingers) zooms the pic
 4. **Does every circle sit on a light?** Each scanned LED is drawn as a circle: green measured, orange uncertain, red
    not seen (a guess), blue placed by you. **Show scanned lights** switches them off and on. Click a circle that is
    wrong: its LED blinks, click where it really is. (A scan that is new must be saved first: go on once.)
-5. **Find the missing LEDs** saves the scan and lights every missing LED alone. What the app sees it places itself.
+5. **Find the missing LEDs** saves the scan and lights every missing LED alone. What the app sees it places itself. Someone
+   may walk through the picture: an LED that is not clear at once is looked at up to 4 times.
    For each LED it cannot place it asks: the LED blinks, click it in the picture, or **Skip** it. **Back** goes to
    the one before, **Finish** ends it. The circles are hidden meanwhile.
 6. When nothing is left everything is saved, and lights and camera go off. A tree LED clicked or found from one side
@@ -458,14 +459,14 @@ did not see**) looks for each of them again, one at a time (**Stop filling** end
 
 | Left because | Meaning |
 | --- | --- |
-| not seen | No light showed: the LED is hidden from this camera position (or broken). |
-| not clear which light | Two lights of similar brightness showed (the LED and a reflection). |
-| on another LED's light | The light is where a measured LED already is, or two gaps showed as the same light. |
+| not seen | No light showed, not even a faint one: the LED is hidden from this camera position (or broken). A brighter picture (the exposure slider) can help. |
+| not clear which light | Several lights came and went with the LED (the LED and a reflection), also when it was looked at again. |
+| on another LED's light | Tree: the light is where a measured LED already is, or two gaps showed as the same light. On a wall strands may cross, so there the neighbours decide. |
 | away from their neighbours | The light is far from the LED's string neighbours: a reflection of a hidden LED. |
 | sightings do not agree | Tree: the line of sight from this pass misses the one from an earlier pass by more than 5 cm, so one of them was another light. Only the new one is kept: run a pass from another side. |
 
 What is left stays red: run it again from another camera position, or place it by hand (click to place,
-below). A pass takes about half a second per LED.
+below). A pass takes about half a second per LED, a few seconds for one that is not clear.
 
 - **Wall**: a found LED is measured (green) at once.
 - **Tree**: one camera position gives only a direction. After the first pass the LED is orange (put at its

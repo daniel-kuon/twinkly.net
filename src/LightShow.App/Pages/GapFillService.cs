@@ -51,6 +51,10 @@ public sealed class GapFillService
     /// <summary>Up to this many times the wanted number of known LEDs are tried until enough are seen: on a tree most
     /// are on the far side.</summary>
     public int AnchorTries { get; set; } = 5;
+    /// <summary>An LED that is not clear at once is looked at this many times; a light counts when it is there again.</summary>
+    public int Looks { get; set; } = 4;
+    /// <summary>A light is there again within this many pixels.</summary>
+    public float SameLightPixels { get; set; } = 3;
     /// <summary>The camera's place is checked after this many LEDs.</summary>
     public int BatchSize { get; set; } = 10;
     /// <summary>A second light in the picture at least this bright (fraction of the brightest) makes the LED unclear.</summary>
@@ -69,6 +73,10 @@ public sealed class GapFillService
     public float NeighbourFitFactor { get; set; } = new StopCaptureService().NeighbourFitFactor;
     /// <summary>A single LED at full brightness may bloom far wider than the scan's patterns.</summary>
     public BlobOptions Blobs { get; set; } = new(MaxArea: 20000);
+
+    /// <summary>From the second look on, a light this much brighter than the dark picture counts too (an LED that points
+    /// away only glows), but only if it is there again.</summary>
+    public byte FaintDelta { get; set; } = 20;
 
     /// <summary>How long the devices get to switch off when the first try at the end of a pass failed.</summary>
     public TimeSpan OffRetryLimit { get; set; } = TimeSpan.FromSeconds(6);
@@ -169,16 +177,12 @@ public sealed class GapFillService
             for (int moves = 0; done < gaps.Count;)
             {
                 int[] batch = [.. gaps.Skip(done).Take(BatchSize)];
-                var dark = await pass.ShotAsync(_ => false);
-                var found = new Dictionary<int, Vector2>();
-                for (int i = 0; i < batch.Length; i++)
+                var (found, unclear, dark) = await pass.LookAsync(batch, i =>
                 {
                     progress?.Invoke($"Looking for LED {done + i + 1} of {gaps.Count}…");
                     Looking?.Invoke(done + i, gaps.Count);
-                    var (pixel, lights) = await pass.SingleAsync(batch[i], dark);
-                    if (pixel is { } at) found[batch[i]] = at;
-                    else why[batch[i]] = lights == 0 ? "not seen" : "not clear which light";
-                }
+                });
+                foreach (int led in batch.Where(led => !found.ContainsKey(led))) why[led] = unclear.Contains(led) ? "not clear which light" : "not seen";
 
                 float drift = await pass.DriftAsync(dark);
                 if (!(drift <= MaxDriftPixels))
@@ -198,14 +202,16 @@ public sealed class GapFillService
                     continue; // these LEDs once more, from where the camera is now
                 }
 
+                // On a wall strands cross, and two LEDs do show in one place; what is a reflection is told by the neighbours below.
+                float claim = pass.Fix.IsWall && KnowsUsualDistance(inst.Leds) ? -1 : ClaimPixels;
                 foreach (var (led, pixel) in found)
                 {
-                    // One light cannot be two LEDs: not a placed one and this gap, not two gaps.
+                    // Else one light cannot be two LEDs: not a placed one and this gap, not two gaps.
                     // ponytail: every placed LED counts, on a tree also those on the far side, whose pixel means nothing
                     // (a few gaps in a hundred are refused for it). Skip LEDs facing away once normals are known.
                     bool taken = Enumerable.Range(0, inst.Leds.Count).Any(i => i != led && IsPlaced(inst.Leds[i])
-                        && pass.Fix.PixelOf(inst.Leds[i].Position) is { } p && Vector2.Distance(p, pixel) <= ClaimPixels);
-                    foreach (var other in seen.Where(s => Vector2.Distance(s.Pixel, pixel) <= ClaimPixels).ToArray())
+                        && pass.Fix.PixelOf(inst.Leds[i].Position) is { } p && Vector2.Distance(p, pixel) <= claim);
+                    foreach (var other in seen.Where(s => Vector2.Distance(s.Pixel, pixel) <= claim).ToArray())
                     {
                         taken = true;
                         placed.Remove(other.Led);
@@ -351,17 +357,57 @@ public sealed class GapFillService
         private Task<List<Blob>> Lights(GrayImage lit, GrayImage dark) =>
             Task.Run(() => BlobDetector.Detect(lit, dark, s.Blobs).OrderByDescending(b => b.Flux).ToList(), ct);
 
-        /// <summary>Where the LED shows when it alone is lit; null if it does not (no lights), or if a second light makes it unclear.</summary>
-        public async Task<(Vector2? Pixel, int Lights)> SingleAsync(int led, GrayImage dark)
+        /// <summary>Lights these LEDs one after the other and finds each. Other things change in a picture too, and
+        /// often more than one small LED does: somebody moves, a screen flickers, the picture drifts by a pixel along the
+        /// edges of something bright. So an LED's picture is compared with the ones right before and after it, in which
+        /// it is dark; and unless it then is the only light, it is looked at again, and only what is there again counts.</summary>
+        /// <param name="looking">Told the place in <paramref name="leds"/> of the one that is lit next.</param>
+        /// <returns>Where they show, those that show more than one light, and a dark picture taken last.</returns>
+        public async Task<(Dictionary<int, Vector2> Found, HashSet<int> Unclear, GrayImage Dark)> LookAsync(IReadOnlyList<int> leds, Action<int>? looking = null)
         {
-            var lights = await Lights(await ShotAsync(i => i == led), dark);
-            if (lights.Count == 0)
+            var found = new Dictionary<int, Vector2>();
+            var looks = leds.ToDictionary(l => l, _ => new List<List<Blob>>());
+            var before = await ShotAsync(_ => false);
+            for (int look = 0; look < s.Looks && found.Count < leds.Count; look++)
             {
-                // Perhaps the frame got lost on the way: once more, by way of dark.
-                await ShowAsync(_ => false);
-                lights = await Lights(await ShotAsync(i => i == led), dark);
+                int[] open = [.. leds.Where(l => !found.ContainsKey(l) && (look < 2 || looks[l].Any(lights => lights.Count > 0)))]; // dark twice: hidden
+                GrayImage? lit = null;
+                var options = look == 0 ? s.Blobs : s.Blobs with { MinDelta = Math.Min(s.FaintDelta, s.Blobs.MinDelta) };
+                for (int i = 0; i < open.Length; i++)
+                {
+                    int led = open[i], next = look == 0 && i + 1 < open.Length ? open[i + 1] : -1; // first the next LED's picture serves as the dark one
+                    if (look == 0) looking?.Invoke(i);
+                    lit ??= await ShotAsync(l => l == led);
+                    var after = await ShotAsync(l => l == next);
+                    var (a, b, c) = (before, lit, after);
+                    looks[led].Add(await Task.Run(() => BlobDetector.Detect(b, Brightest(a, c), options).OrderByDescending(x => x.Flux).ToList(), ct));
+                    if (Clear(looks[led]) is { } pixel) found[led] = pixel;
+                    (before, lit) = next < 0 ? (after, null) : (lit, after);
+                }
             }
-            return (lights.Count == 0 || (lights.Count > 1 && lights[1].Flux >= s.AmbiguityRatio * lights[0].Flux) ? null : lights[0].Center, lights.Count);
+            return (found, [.. leds.Where(l => !found.ContainsKey(l) && looks[l].Any(lights => lights.Count > 0))], before);
+        }
+
+        /// <summary>The LED's light, if the looks at it so far make clear which one it is.</summary>
+        private Vector2? Clear(List<List<Blob>> looks)
+        {
+            var last = looks[^1];
+            var earlier = looks[..^1];
+            if (earlier.All(l => l.Count == 0)) return last.Count == 1 && last[0].Peak >= s.Blobs.MinDelta ? last[0].Center : null; // the first look, or frames that got lost before
+            var again = last.Where(l => earlier.Any(e => e.Any(x => Vector2.Distance(x.Center, l.Center) <= s.SameLightPixels))).ToArray();
+            return again.Length == 0 || (again.Length > 1 && again[1].Flux >= s.AmbiguityRatio * again[0].Flux) ? null : again[0].Center;
+        }
+
+        /// <summary>The brighter of both pictures at every pixel or one next to it, so that an edge may shift by one.</summary>
+        private static GrayImage Brightest(GrayImage a, GrayImage b)
+        {
+            int w = a.Width, h = a.Height;
+            byte[] both = new byte[w * h], wide = new byte[w * h], result = new byte[w * h];
+            for (int i = 0; i < both.Length; i++) both[i] = Math.Max(a.Pixels[i], b.Pixels[i]);
+            for (int y = 0; y < h; y++)
+                for (int x = 0, i = y * w; x < w; x++, i++) wide[i] = Math.Max(both[i], Math.Max(x > 0 ? both[i - 1] : (byte)0, x + 1 < w ? both[i + 1] : (byte)0));
+            for (int i = 0; i < wide.Length; i++) result[i] = Math.Max(wide[i], Math.Max(i >= w ? wide[i - w] : (byte)0, i + w < wide.Length ? wide[i + w] : (byte)0));
+            return new GrayImage(w, h, result);
         }
 
         /// <summary>Works out where the camera stands from these known LEDs, lit one after the other until
@@ -369,12 +415,15 @@ public sealed class GapFillService
         /// <exception cref="InvalidOperationException">Too few of them are seen where they should be.</exception>
         public async Task LocateAsync(IReadOnlyList<int> candidates, int enough = int.MaxValue)
         {
-            var dark = await ShotAsync(_ => false);
+            GrayImage? dark = null;
             var seen = new Dictionary<int, Vector2>();
-            for (int i = 0; i < candidates.Count && seen.Count < enough; i++)
+            for (int tried = 0; dark == null || (tried < candidates.Count && seen.Count < enough);)
             {
                 progress?.Invoke($"Finding the camera's place: {seen.Count} known LEDs seen…");
-                if ((await SingleAsync(candidates[i], dark)).Pixel is { } pixel) seen[candidates[i]] = pixel;
+                int[] some = [.. candidates.Skip(tried).Take(Math.Min(s.BatchSize, enough - seen.Count))];
+                (var found, _, dark) = await LookAsync(some);
+                foreach (var (led, pixel) in found) seen[led] = pixel;
+                tried += some.Length;
             }
             Fix = await Task.Run(() => CameraFix.From(inst.Leds, inst.Mode, inst.Calibration, seen, dark.Width, dark.Height, out string error)
                                        ?? throw new InvalidOperationException(error), ct);

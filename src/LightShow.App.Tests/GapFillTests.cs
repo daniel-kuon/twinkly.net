@@ -75,8 +75,60 @@ public sealed class GapFillTests : IDisposable
         Assert.Equal(rig.Gaps.Length - 6, result.Placed.Count);
         AssertPlacedRight(rig, result, rig.PixelSize); // and none of the others is put in a wrong place
         Assert.Contains("6 left (", result.Summary);
-        Assert.Equal(("not seen", "not clear which light", "away from their neighbours"), (result.Why[dark], result.Why[twice], result.Why[hidden]));
-        Assert.All(new[] { onAnother, sameA, sameB }, led => Assert.Equal("on another LED's light", result.Why[led]));
+        Assert.Equal(("not seen", "not clear which light"), (result.Why[dark], result.Why[twice]));
+        Assert.All(new[] { hidden, onAnother, sameA, sameB }, led => Assert.Equal("away from their neighbours", result.Why[led]));
+    }
+
+    [Fact]
+    public async Task On_a_wall_an_led_in_front_of_another_and_one_that_only_glows_are_found()
+    {
+        var rig = Rig.Wall();
+        int crossing = rig.Gaps[4], faint = rig.Gaps[8];
+        int below = Enumerable.Range(0, 120).Except(rig.Gaps).Where(i => Math.Abs(i - crossing) > 2).MinBy(i => Vector3.Distance(rig.Truth[i], rig.Truth[crossing]));
+        rig.Inst.Leds[below].Position = rig.Truth[below] = rig.Truth[crossing]; // the net was pushed together there
+        rig.Pixels[0][below] = rig.Pixels[0][crossing];
+        var camera = new FakeCameraSource([rig.Device], lit =>
+        {
+            var picture = SyntheticFrames.Lit(rig.Size.Width, rig.Size.Height, Enumerable.Range(0, lit.Count).Where(i => lit[i] && i != faint).Select(i => rig.Pixels[0][i]!.Value));
+            if (lit[faint])
+                for (int y = -1; y <= 1; y++)
+                    for (int x = -1; x <= 1; x++) picture.Pixels[((int)MathF.Round(rig.Pixels[0][faint]!.Value.Y) + y) * picture.Width + (int)MathF.Round(rig.Pixels[0][faint]!.Value.X) + x] += 30;
+            return picture;
+        });
+
+        var result = await Fast.FillAsync(rig.Inst, rig.Devices, camera, new Dictionary<int, List<LedRay>>(), ct: Ct);
+
+        Assert.True(result.Left.Count == 0, result.Summary);
+        AssertPlacedRight(rig, result, 1.5f * rig.PixelSize);
+    }
+
+    /// <summary>As measured in a real room: an LED sums up to 200 to 4000 in the picture, somebody who moves to 27000, and
+    /// the edges of a bright sign to 2800 when the picture has drifted by one pixel since the dark picture.</summary>
+    [Fact]
+    public async Task Leds_are_found_while_somebody_moves_in_the_picture_and_the_picture_drifts()
+    {
+        var rig = Rig.Wall();
+        int hidden = rig.Gaps[7], shots = 0;
+        rig.Odd[hidden] = [];
+        var camera = new FakeCameraSource([rig.Device], lit =>
+        {
+            var picture = SyntheticFrames.Lit(rig.Size.Width, rig.Size.Height, Enumerable.Range(0, lit.Count).Where(i => lit[i] && !rig.Odd.ContainsKey(i)).Select(i => rig.Pixels[0][i]!.Value));
+            int n = Interlocked.Increment(ref shots);
+            void Add(int left, int top, int width, int height, int by)
+            {
+                for (int y = top; y < Math.Min(top + height, picture.Height); y++)
+                    for (int x = left; x < left + width; x++) picture.Pixels[y * picture.Width + x] = (byte)Math.Min(255, picture.Pixels[y * picture.Width + x] + by);
+            }
+            if (n % 5 < 2) Add(10 + n * 37 % 90, 430, 20, 26, 76);                    // somebody in the lower left corner, now and then
+            for (int stripe = 0; stripe < 4; stripe++) Add(200 + 22 * stripe + n / 25 % 2, 3, 8, 22, 120); // the sign
+            return picture;
+        });
+
+        var result = await Fast.FillAsync(rig.Inst, rig.Devices, camera, new Dictionary<int, List<LedRay>>(), ct: Ct);
+
+        Assert.Null(result.Aborted);
+        Assert.True(result.Left is [var only] && only == hidden, result.Summary);
+        AssertPlacedRight(rig, result, rig.PixelSize);
     }
 
     [Fact]
