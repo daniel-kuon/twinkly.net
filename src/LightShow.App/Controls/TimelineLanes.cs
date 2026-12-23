@@ -232,6 +232,12 @@ public class TimelineLanes : Control
             return;
         }
         bool add = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        if (e.ClickCount == 2 && !add && clip.IsGroupCopy)
+        {
+            _drag = Drag.None; // the lanes show something else now
+            vm.OpenGroup(clip);
+            return;
+        }
         if (add || !clip.IsSelected) vm.Select(clip, add); // pressing a selected clip keeps the selection, to drag it
         (_drag, _clip, _grab) = (add ? Drag.None : part, clip, TimeAt(p) - clip.Start);
     }

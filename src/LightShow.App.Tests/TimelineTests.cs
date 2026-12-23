@@ -300,6 +300,102 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public void A_modifier_applies_to_the_tracks_that_are_ticked()
+    {
+        var below = Solid(0);
+        _vm.AddTrackCommand.Execute(null);
+        _vm.SelectedEffect = Info("trail");
+        _vm.SeekCommand.Execute(0.0);
+        _vm.AddClipCommand.Execute(null);
+        var trail = _vm.SelectedClip!.Clip;
+        _vm.AddTrackCommand.Execute(null);
+        _vm.Select(below);
+        Assert.False(_vm.IsModifierSelected);
+        Select(trail);
+        Assert.True(_vm.IsModifierSelected && _vm.AllTracks);
+        Assert.Empty(_vm.TargetTracks);
+
+        // It starts with what it changed so far: the tracks below it.
+        _vm.AllTracks = false;
+        Assert.Equal([("Track 1", true), ("Track 3", false)], _vm.TargetTracks.Select(t => (t.Track.Name, t.IsOn)));
+        Assert.Equal([_vm.Tracks[0].Track.Id], trail.AppliesTo);
+        _vm.TargetTracks[1].IsOn = true;
+        _vm.TargetTracks[0].IsOn = false;
+        Assert.Equal([_vm.Tracks[2].Track.Id], trail.AppliesTo);
+        _vm.UndoCommand.Execute(null);
+        Select(_vm.Tracks[1].Track.Clips[0]);
+        Assert.Equal([true, true], _vm.TargetTracks.Select(t => t.IsOn));
+
+        // What it changes goes into a group: it changes the group.
+        _vm.Select(_vm.Clips.First(c => c.TrackIndex == 0));
+        _vm.GroupSelectionCommand.Execute(null);
+        Assert.Contains(_vm.Tracks[^1].Track.Id, _vm.Tracks[1].Track.Clips[0].AppliesTo!);
+
+        Select(_vm.Tracks[1].Track.Clips[0]);
+        _vm.AllTracks = true;
+        Assert.Null(_vm.Tracks[1].Track.Clips[0].AppliesTo);
+        Assert.Empty(_vm.TargetTracks);
+
+        void Select(Clip clip) => _vm.Select(_vm.Clips.First(c => c.Clip == clip));
+    }
+
+    [Fact]
+    public async Task Keys_of_a_group_or_a_preset_stretch_with_the_clip()
+    {
+        // A plain clip's keys stay at their seconds, unless they are told to stretch.
+        var clip = Solid(0);
+        Assert.False(Keys(1).StretchKeys);
+        clip.Duration = 4;
+        await Start();
+        Assert.Equal(1, await At(3), 3);
+        Brightness.StretchKeys = true;
+        Assert.Equal([0.0, 25], Brightness.Keys.Select(k => k.Time)); // percent of 4 s
+        clip.Duration = 8;
+        Assert.Equal([0.0, 25], Brightness.Keys.Select(k => k.Time));
+        Assert.Equal(0.5, await At(1), 3);
+        Assert.Equal(1, await At(2), 3);
+
+        // A preset's keys always do.
+        clip.Duration = 2;
+        Brightness.StretchKeys = false;
+        Assert.Equal([0.0, 0.5], Brightness.Keys.Select(k => k.Time));
+        _vm.Library.PresetName = "rise";
+        _vm.Library.SavePresetCommand.Execute(null);
+        _vm.SeekCommand.Execute(10.0);
+        _vm.AddClipCommand.Execute(null);
+        Assert.True(Brightness.StretchKeys);
+        _vm.SelectedClip!.Duration = 4;
+        Assert.Equal(0.5, await At(10.5), 3);
+        Assert.Equal(1, await At(11), 3);
+
+        // So do those made in a group, and its copies stretch as a whole.
+        Solid(20);
+        _vm.GroupSelectionCommand.Execute(null);
+        Assert.Equal(GroupTimeMode.Stretch, _vm.CopyTimeMode);
+        _vm.OpenGroup(_vm.SelectedClip!);
+        Assert.True(_vm.IsEditingGroup);
+        _vm.Select(_vm.Clips.Single());
+        Assert.True(Keys(1).StretchKeys);
+        Assert.Equal([0.0, 50], Brightness.Keys.Select(k => k.Time));
+        _vm.CloseGroupCommand.Execute(null);
+        _vm.Select(_vm.Clips.Single(c => c.IsGroupCopy));
+        _vm.SelectedClip!.Duration = 4;
+        Assert.Equal(0.5, await At(21), 3);
+        Assert.Equal(1, await At(22), 3);
+
+        // The brightness rises from 0 to 1 until that second.
+        ParamViewModel Keys(double until)
+        {
+            Brightness.Value = 0;
+            Brightness.Kind = ParamKind.Keyframes;
+            Brightness.AddKeyCommand.Execute(null);
+            var key = Brightness.Keys[1];
+            (key.Time, key.Value) = (Brightness.StretchKeys ? until / Brightness.Span * 100 : until, 1);
+            return Brightness;
+        }
+    }
+
+    [Fact]
     public async Task Editing_a_group_changes_every_copy()
     {
         TwoCopies();
@@ -1395,9 +1491,14 @@ public sealed class TimelineTests : IDisposable
 
         Solid(0); // on the same track, so only the mask limits it
         Assert.Equal([2, 3, 6, 7], Marked());
+        // The masks belong to the track: they show without a clip too.
+        _vm.Select(null);
+        Assert.Equal([2, 3, 6, 7], Marked());
+        Assert.NotNull(_vm.MaskLines);
         _vm.SelectedTrack!.Track.Mask = null;
         _vm.Select(null);
         Assert.Null(_vm.Area);
+        Assert.Null(_vm.MaskLines);
         _vm.Select(_vm.Clips.Last());
         Assert.Null(_vm.Area); // everywhere: nothing to mark
 

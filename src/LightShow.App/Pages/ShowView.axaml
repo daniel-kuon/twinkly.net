@@ -35,11 +35,11 @@
             <Expander.Header>
               <StackPanel Orientation="Horizontal">
                 <TextBlock Classes="section" Text="Clip groups" />
-                <c:Help Text="A clip group is a piece of timeline to reuse. Its **copies** all follow it." />
+                <c:Help Text="A clip group is a piece of timeline to reuse. Its **copies** all follow it. **Double-click** it to edit it." />
               </StackPanel>
             </Expander.Header>
             <StackPanel Spacing="6">
-              <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90">
+              <ListBox ItemsSource="{Binding Timeline.Groups}" SelectedItem="{Binding Timeline.SelectedGroup}" MaxHeight="90" DoubleTapped="OnGroupDoubleTapped">
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="p:GroupViewModel">
                     <TextBlock Text="{Binding Name}" />
@@ -108,7 +108,7 @@
       <!-- Middle: the lights, then the timeline with its music and the transport right above the lanes. -->
       <Grid Grid.Column="1" RowDefinitions="*,Auto,Auto,Auto,Auto,Auto">
         <c:PointCloudView Grid.Row="0" MinHeight="120" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}"
-                          Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" Area="{Binding Area}" HandleDragCommand="{Binding MoveHandleCommand}" />
+                          Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" Area="{Binding Area}" MaskLines="{Binding MaskLines}" HandleDragCommand="{Binding MoveHandleCommand}" />
 
         <StackPanel Grid.Row="1">
           <Border Classes="banner" IsVisible="{Binding Timeline.IsEditingGroup}">
@@ -212,7 +212,7 @@
                    ToolTip.Tip="Frames per second, from the next start. A frame step is one of these." />
           <TextBlock Classes="unit" Text="fps" Margin="4,0,8,6" />
           <c:Help Margin="0,0,8,6"
-                  Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several, which then move together. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo.&#10;While clips are selected: **arrows** move them (**Shift**: one beat, or 1 s), **Delete** removes them. Click an empty track to move the playhead with the arrows again." />
+                  Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several, which then move together. **Double-click** a clip group to edit it. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo.&#10;While clips are selected: **arrows** move them (**Shift**: one beat, or 1 s), **Delete** removes them. Click an empty track to move the playhead with the arrows again." />
           <ToggleButton Classes="panel left" Content="Effects" IsChecked="{Binding LeftOpen}" Margin="0,0,6,6" />
           <ToggleButton Classes="panel right" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
         </WrapPanel>
@@ -324,6 +324,21 @@
                     <TextBox Grid.Row="1" Grid.Column="4" Text="{Binding SelectedClip.FadeOut, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
                     <TextBlock Grid.Row="1" Grid.Column="5" Classes="unit" Text="s" />
                   </Grid>
+                </StackPanel>
+
+                <!-- A modifier: what it changes -->
+                <StackPanel IsVisible="{Binding IsModifierSelected}">
+                  <StackPanel Orientation="Horizontal">
+                    <CheckBox Name="AllTracks" Content="Applies to everything below it" IsChecked="{Binding AllTracks}" />
+                    <c:Help Text="Untick it to choose the **tracks** this modifier changes, wherever they are. The other tracks stay as they are." />
+                  </StackPanel>
+                  <ItemsControl Name="TargetTracks" ItemsSource="{Binding TargetTracks}" Margin="24,0,0,0">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="p:TrackCheck">
+                        <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Track.Name}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
                 </StackPanel>
 
                 <!-- A copy of a group -->

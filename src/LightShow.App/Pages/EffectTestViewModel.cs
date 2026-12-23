@@ -81,6 +81,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
             AddLayer();
         }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info),
             () => EditedDesign == null ? _show.Designs : [], () => _show); // the designer lists no designed effects: one cannot hold another
+        Library.Seconds = () => _ctx.ClipSeconds;
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += () =>
         {
@@ -168,12 +169,16 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <summary>The LEDs the selected layer can reach when it starts (<see cref="PositionHandles.Area"/>); null for all.</summary>
     [ObservableProperty] public partial IReadOnlyList<bool>? Area { get; private set; }
 
+    /// <summary>The shapes of the selected layer's masks (<see cref="PositionHandles.MaskLines"/>).</summary>
+    [ObservableProperty] public partial IReadOnlyList<ViewLine>? MaskLines { get; private set; }
+
     // ponytail: this screen keeps no preview time, so handles show and set the start of the effect (local time 0);
     // the Timeline places at the playhead.
     private void UpdateHandles()
     {
         Handles = PositionHandles.Of(SelectedLayer, _ctx.Geometry, 0);
         Area = PositionHandles.Area(SelectedLayer, _ctx.Geometry, Handles);
+        MaskLines = PositionHandles.MaskLines(SelectedLayer, _ctx.Geometry, IsFlat);
         DrawStart();
     }
 

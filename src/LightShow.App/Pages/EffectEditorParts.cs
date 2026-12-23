@@ -63,6 +63,10 @@ public sealed class EditorContext(AppSettings settings, Action<Action> edit)
     public LedGeometry? Geometry { get; set; }
     /// <summary>How long the edited effect plays: the clip's length, or the preview's. The key strips span it.</summary>
     public double ClipSeconds { get; set; } = 4;
+    /// <summary>What is edited is a clip, which can be made longer: its keys may stretch with it.</summary>
+    public bool HasLength { get; init; }
+    /// <summary>New keys stretch with the clip (in a clip group, whose copies are stretched).</summary>
+    public bool StretchNewKeys { get; set; }
 
     /// <summary>Runs a change to the show while no frame is being rendered.</summary>
     /// <param name="what">The value that changes, if changing it again shortly after belongs to the same undo step
@@ -207,6 +211,8 @@ public sealed partial class ParamViewModel : ObservableObject
     private readonly bool _loading = true;
     private float? _exact; // the constant to store instead of the rounded number shown, while SetAt sets it
     private readonly Func<ParamScope?>? _scope;
+    private readonly double? _keysLength; // KeyframeParam.Length where it is not shown (a scene): it is kept
+    private bool _converting;
 
     /// <summary>A key made readable: "innerRadius" and "inner_radius" are "Inner radius", "x" is "X".</summary>
     internal static string Humanize(string key)
@@ -233,11 +239,13 @@ public sealed partial class ParamViewModel : ObservableObject
     /// gives no number (it is broken); only asked for then.</param>
     /// <param name="scope">The parameters of the designed effect the value belongs to, which a formula may read by name;
     /// null outside one.</param>
+    /// <param name="hasLength">The effect plays in a clip: its keys may stretch with it (<see cref="StretchKeys"/>).</param>
     public ParamViewModel(string name, ParamValue? value, Action<ParamValue> store, Func<float, double>? toDisplay = null,
         Func<double, float>? fromDisplay = null, (double Min, double Max)? range = null, string unit = "", string? label = null,
-        Func<float>? fallback = null, Func<ParamScope?>? scope = null)
+        Func<float>? fallback = null, Func<ParamScope?>? scope = null, bool hasLength = false)
     {
         _scope = scope;
+        CanStretchKeys = hasLength;
         Name = name;
         Label = label is { Length: > 0 } ? label : Humanize(name);
         Help = ParamHelp.For(label is { Length: > 0 } ? label : name); // by the key, not by the words made of it
@@ -249,7 +257,9 @@ public sealed partial class ParamViewModel : ObservableObject
         {
             case KeyframeParam k:
                 Kind = ParamKind.Keyframes;
-                foreach (var key in k.Keys) Keys.Add(new KeyframeViewModel(key.Time, _toDisplay(key.Value), Store, key.Easing));
+                _keysLength = k.Length;
+                StretchKeys = hasLength && k.Length is > 0 and < double.PositiveInfinity;
+                foreach (var key in k.Keys) Keys.Add(new KeyframeViewModel(StretchKeys ? key.Time / k.Length!.Value * 100 : key.Time, _toDisplay(key.Value), Store, key.Easing));
                 Value = Keys.FirstOrDefault()?.Value ?? 0;
                 break;
             case MusicParam m:
@@ -290,7 +300,29 @@ public sealed partial class ParamViewModel : ObservableObject
     /// <summary>How far an arrow key moves the slider.</summary>
     public double Step { get; init; } = 0.01;
     /// <summary>Seconds the key strip stands for: how long the effect plays.</summary>
-    [ObservableProperty] public partial double Span { get; set; }
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(StripSpan))] public partial double Span { get; set; }
+    /// <summary>The effect plays in a clip, so its keys can stretch with it.</summary>
+    public bool CanStretchKeys { get; }
+    /// <summary>What <see cref="StretchKeys"/> is for the first keys of this parameter.</summary>
+    public bool StretchNewKeys { get; init; }
+    /// <summary>The keys stand at percent of the clip's length, not at seconds: a longer clip plays them slower
+    /// (<see cref="KeyframeParam.Length"/>). The times of <see cref="Keys"/> are 0 to 100 then.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(StripSpan), nameof(KeyUnit))] public partial bool StretchKeys { get; set; }
+    /// <summary>What the key strip stands for, in the unit of the keys' times.</summary>
+    public double StripSpan => StretchKeys ? 100 : Span;
+    public string KeyUnit => StretchKeys ? "%" : "s";
+    /// <summary>One second in the unit of the keys' times.</summary>
+    private double PerSecond => StretchKeys ? 100 / Seconds : 1;
+    private double Seconds => Span > 0 ? Span : 1;
+
+    partial void OnStretchKeysChanged(bool value)
+    {
+        if (_loading) return;
+        _converting = true; // every key moves: one change
+        foreach (var key in Keys) key.Time = Math.Round(value ? key.Time / Seconds * 100 : key.Time * Seconds / 100, 6);
+        _converting = false;
+        Store();
+    }
     /// <summary>What a formula's result is counted in: "m", "0–1" (percent is saved as a share), or empty for a plain number.
     /// Not <see cref="Unit"/>: a formula gives the value as it is saved, not as it is shown.</summary>
     public string FormulaUnit { get; init; } = "";
@@ -361,7 +393,11 @@ public sealed partial class ParamViewModel : ObservableObject
     partial void OnKindChanged(ParamKind value)
     {
         if (_loading) return;
-        if (value == ParamKind.Keyframes && Keys.Count == 0) Keys.Add(new KeyframeViewModel(0, Value, Store));
+        if (value == ParamKind.Keyframes && Keys.Count == 0)
+        {
+            Keys.Add(new KeyframeViewModel(0, Value, Store));
+            StretchKeys = CanStretchKeys && StretchNewKeys;
+        }
         if (value == ParamKind.Music && MusicMin == MusicMax) (MusicMin, MusicMax) = (Min, Value);
         if (value == ParamKind.Formula && string.IsNullOrWhiteSpace(Formula))
             Formula = _fromDisplay(Value).ToString("0.######", CultureInfo.InvariantCulture); // the constant, so nothing jumps
@@ -377,8 +413,34 @@ public sealed partial class ParamViewModel : ObservableObject
     private void AddKey()
     {
         var last = Keys.LastOrDefault();
-        Keys.Add(new KeyframeViewModel((last?.Time ?? -1) + 1, last?.Value ?? Value, Store));
+        Keys.Add(new KeyframeViewModel(last == null ? 0 : last.Time + (StretchKeys ? 10 : 1), last?.Value ?? Value, Store));
         Store();
+    }
+
+    /// <summary>A new key at <paramref name="time"/> (in the unit of the keys' times) with the value there is at that moment, going on as the key
+    /// before it does; it becomes the picked one.</summary>
+    [RelayCommand]
+    private void AddKeyAt(double time)
+    {
+        if (!IsKeyframes || !double.IsFinite(time)) return;
+        var before = Keys.Where(k => k.Time <= time).MaxBy(k => k.Time);
+        float value = Keys.Count == 0 ? _fromDisplay(Value)
+            : new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value), k.Easing))]).Eval(new EffectContext { Geometry = null! }, time);
+        SetKey(time, _toDisplay(value));
+        var key = Keys.MinBy(k => Math.Abs(k.Time - time))!;
+        if (before != null) key.Easing = before.Easing;
+        SelectedKey = key;
+    }
+
+    /// <summary>Puts the list in time order (typing or dragging times can leave it in any other; the effect plays the keys
+    /// by time, same times in list order).</summary>
+    [RelayCommand]
+    private void SortKeys()
+    {
+        var (sorted, selected) = (Keys.OrderBy(k => k.Time).ToList(), SelectedKey);
+        for (int i = 0; i < sorted.Count; i++)
+            if (!ReferenceEquals(Keys[i], sorted[i])) Keys.Move(Keys.IndexOf(sorted[i]), i);
+        SelectedKey = selected; // a list that shows them lets go of one that moves
     }
 
     [RelayCommand]
@@ -405,26 +467,28 @@ public sealed partial class ParamViewModel : ObservableObject
                 _exact = null;
                 return true;
             case ParamKind.Keyframes:
-                if (Keys.FirstOrDefault(k => Math.Abs(k.Time - localTime) <= 0.001) is { } key) key.Value = shown;
-                else
-                {
-                    Keys.Add(new KeyframeViewModel(localTime, shown, Store));
-                    // Typing times can leave the list in any order; the effect plays the keys by time (same times in list order).
-                    var sorted = Keys.OrderBy(k => k.Time).ToList();
-                    for (int i = 0; i < sorted.Count; i++)
-                        if (!ReferenceEquals(Keys[i], sorted[i])) Keys.Move(Keys.IndexOf(sorted[i]), i);
-                    Store();
-                }
+                SetKey(localTime * PerSecond, shown);
                 return true;
             default:
                 return false;
         }
     }
 
+    private void SetKey(double time, double shown)
+    {
+        if (Keys.FirstOrDefault(k => Math.Abs(k.Time - time) <= 0.001 * PerSecond) is { } key) key.Value = shown;
+        else
+        {
+            Keys.Add(new KeyframeViewModel(time, shown, Store));
+            SortKeys();
+            Store();
+        }
+    }
+
     /// <summary>Writes the value as shown to the effect, e.g. after the unit it is stored in changed.</summary>
     public void Store()
     {
-        if (_loading) return;
+        if (_loading || _converting) return;
         // Raising a number comes back here and stores; the store below then repeats it with everything raised.
         if (Value < Floor) Value = Floor;
         foreach (var key in Keys)
@@ -440,7 +504,8 @@ public sealed partial class ParamViewModel : ObservableObject
         FormulaError = formula?.ErrorIn(_scope?.Invoke());
         ParamValue param = Kind switch
         {
-            ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time, _fromDisplay(k.Value), k.Easing))]),
+            ParamKind.Keyframes => new KeyframeParam([.. Keys.Select(k => new Keyframe(k.Time / PerSecond, _fromDisplay(k.Value), k.Easing))],
+                StretchKeys ? Seconds : CanStretchKeys ? null : _keysLength),
             ParamKind.Music => new MusicParam(Input, _fromDisplay(MusicMin), _fromDisplay(MusicMax)),
             ParamKind.Formula => formula!,
             _ => new ConstantParam(_exact ?? _fromDisplay(Value)),
@@ -556,6 +621,14 @@ public sealed record DeviceOption(string Id, string Name)
 public sealed partial class DeviceCheck(DeviceOption option, bool isOn, Action changed) : ObservableObject
 {
     public DeviceOption Option => option;
+    [ObservableProperty] public partial bool IsOn { get; set; } = isOn;
+    partial void OnIsOnChanged(bool value) => changed();
+}
+
+/// <summary>A track a modifier may apply to, with its tick.</summary>
+public sealed partial class TrackCheck(TrackViewModel track, bool isOn, Action changed) : ObservableObject
+{
+    public TrackViewModel Track => track;
     [ObservableProperty] public partial bool IsOn { get; set; } = isOn;
     partial void OnIsOnChanged(bool value) => changed();
 }
@@ -846,6 +919,9 @@ public sealed partial class LayerViewModel : ObservableObject
     [ObservableProperty] public partial bool WhiteLight { get; set; }
     partial void OnWhiteLightChanged(bool value) => Set(() => Layer.WhiteLight = value);
 
+    /// <summary>How long the clip lasts whose effect this is; 0 for a layer of a scene.</summary>
+    public double Seconds => _ctx.HasLength ? _ctx.ClipSeconds : 0;
+
     /// <summary>What is edited plays for another length now (<see cref="EditorContext.ClipSeconds"/>): the key strips span it.</summary>
     public void SpanChanged()
     {
@@ -1119,9 +1195,10 @@ public sealed partial class LayerViewModel : ObservableObject
             float Default() => EffectRegistry.All.Select(i => i.Create()).FirstOrDefault(e => e.GetType() == effect.GetType())
                 ?.Params.GetValueOrDefault(effect is Effects.Balls ? "1." + label : name) is ConstantParam c ? c.Value : 0f;
             return new ParamViewModel(name, effect.Params.GetValueOrDefault(name), Store,
-                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), ParamViewModel.Humanize(label), Default,
-                () => _ctx.Design?.Scope)
+                v => _ctx.ToDisplay(v, Stored(), dim), v => _ctx.FromDisplay(v, Stored(), dim), label == "brightness" ? (0, 1) : _ctx.Range(Stored(), dim), _ctx.UnitLabel(Stored(), dim), ParamViewModel.Humanize(label), Default,
+                () => _ctx.Design?.Scope, _ctx.HasLength)
             {
+                StretchNewKeys = _ctx.StretchNewKeys,
                 Span = _ctx.ClipSeconds,
                 Help = ParamHelp.For(label), // by the key: "colorSpeed", not the words made of it
                 FormulaUnit = dim == Dim.None ? "" : Stored() == CoordinateUnit.Percent ? "0–1" : "m",
@@ -1148,8 +1225,9 @@ public sealed partial class LayerViewModel : ObservableObject
                     bool ranged = p.Min < p.Max; // only then the use's value is kept inside (as it is rendered)
                     Params.Add(new ParamViewModel(name, Inside(use.Params.GetValueOrDefault(name) ?? new ConstantParam(p.Default), p),
                         v => _ctx.Edit(() => use.Params[name] = v, (use, name)), range: ranged ? (p.Min, p.Max) : null, unit: p.Unit ?? "", label: p.Label.Length > 0 ? p.Label : null,
-                        fallback: () => p.Default)
+                        fallback: () => p.Default, hasLength: _ctx.HasLength)
                     {
+                        StretchNewKeys = _ctx.StretchNewKeys,
                         Span = _ctx.ClipSeconds, Help = help, Step = p.Step > 0 ? p.Step : 0.01,
                         Floor = ranged ? p.Min : double.NegativeInfinity, Ceiling = ranged ? p.Max : double.PositiveInfinity,
                     });
@@ -1178,7 +1256,7 @@ public sealed partial class LayerViewModel : ObservableObject
             return value switch
             {
                 ConstantParam c => new ConstantParam(In(c.Value)),
-                KeyframeParam k => new KeyframeParam([.. k.Keys.Select(key => key with { Value = In(key.Value) })]),
+                KeyframeParam k => k with { Keys = [.. k.Keys.Select(key => key with { Value = In(key.Value) })] },
                 MusicParam m => new MusicParam(m.Input, In(m.Min), In(m.Max)),
                 _ => value,
             };

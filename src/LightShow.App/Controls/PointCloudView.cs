@@ -29,6 +29,9 @@ public readonly record struct PointDrag(Vector3 Delta, bool Start);
 /// <param name="Inner">The radius of the hole in its middle, a circle of its own. 0 = none.</param>
 public readonly record struct ViewHandle(Vector3 Position, string Label, Rgb Color, float Radius = 0f, float Inner = 0f);
 
+/// <summary>A line in the view (<see cref="PointCloudView.MaskLines"/>). Meters.</summary>
+public readonly record struct ViewLine(Vector3 A, Vector3 B);
+
 /// <summary>One step of dragging a handle (<see cref="PointCloudView.HandleDragCommand"/>).</summary>
 /// <param name="Index">The handle's place in <see cref="PointCloudView.Handles"/>.</param>
 /// <param name="Position">Where the handle is dragged to, meters.</param>
@@ -66,6 +69,8 @@ public class PointCloudView : Control
         AvaloniaProperty.Register<PointCloudView, IReadOnlyList<ViewHandle>?>(nameof(Handles));
     public static readonly StyledProperty<IReadOnlyList<bool>?> AreaProperty =
         AvaloniaProperty.Register<PointCloudView, IReadOnlyList<bool>?>(nameof(Area));
+    public static readonly StyledProperty<IReadOnlyList<ViewLine>?> MaskLinesProperty =
+        AvaloniaProperty.Register<PointCloudView, IReadOnlyList<ViewLine>?>(nameof(MaskLines));
     public static readonly StyledProperty<System.Windows.Input.ICommand?> HandleDragCommandProperty =
         AvaloniaProperty.Register<PointCloudView, System.Windows.Input.ICommand?>(nameof(HandleDragCommand));
     public static readonly StyledProperty<double> PointSizeProperty =
@@ -97,6 +102,8 @@ public class PointCloudView : Control
     /// <summary>One entry per position: true for the points that something edited can reach. Those are tinted while they
     /// are dark. Null tints none.</summary>
     public IReadOnlyList<bool>? Area { get => GetValue(AreaProperty); set => SetValue(AreaProperty, value); }
+    /// <summary>The outlines of masks, drawn behind the points.</summary>
+    public IReadOnlyList<ViewLine>? MaskLines { get => GetValue(MaskLinesProperty); set => SetValue(MaskLinesProperty, value); }
     /// <summary>Gets a <see cref="HandleDrag"/> per pointer move of a drag that starts on a handle (such a drag neither
     /// orbits nor selects) and one more when it ends; it is expected to move the handle (a new <see cref="Handles"/> list).
     /// Flat: the handle moves on the plane z = its z; otherwise in the screen plane at its depth. In a flat view with
@@ -153,7 +160,7 @@ public class PointCloudView : Control
     static PointCloudView()
     {
         AffectsRender<PointCloudView>(PositionsProperty, ColorsProperty, SelectedIndexProperty, FrustumsProperty, SlicePlaneProperty,
-            DisplayUnitProperty, CameraProperty, PointSizeProperty, GlowProperty, BackgroundProperty, FlatProperty, HandlesProperty, AreaProperty);
+            DisplayUnitProperty, CameraProperty, PointSizeProperty, GlowProperty, BackgroundProperty, FlatProperty, HandlesProperty, AreaProperty, MaskLinesProperty);
         ClipToBoundsProperty.OverrideDefaultValue<PointCloudView>(true);
         FocusableProperty.OverrideDefaultValue<PointCloudView>(true);
     }
@@ -218,6 +225,10 @@ public class PointCloudView : Control
         }
         if (Frustums is { } frustums)
             for (int i = 0; i < frustums.Count; i++) DrawFrustum(context, projection, frustums[i]);
+        if (MaskLines is { } lines)
+            foreach (var line in lines)
+                if (OnScreen(projection, line.A, out var a) && OnScreen(projection, line.B, out var b))
+                    context.DrawLine(SlicePen, new Point(a.X, a.Y), new Point(b.X, b.Y));
         if (Positions is { Count: > 0 } points) DrawPoints(context, projection, points, camera.Distance, slice);
         if (Handles is { } handles) DrawHandles(context, projection, handles);
     }

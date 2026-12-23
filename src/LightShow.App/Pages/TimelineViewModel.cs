@@ -129,6 +129,7 @@ public sealed partial class OverrideViewModel : ObservableObject
 {
     private readonly GroupInstanceEffect _copy;
     private readonly Func<ParamValue> _groupValue;
+    private readonly double _seconds; // how long the clip inside the group lasts
     private readonly Action<Action> _edit;
     private readonly bool _loading = true;
 
@@ -136,9 +137,11 @@ public sealed partial class OverrideViewModel : ObservableObject
     public OverrideViewModel(ExposedParam exposed, GroupInstanceEffect copy, GroupDefinition definition, Action<Action> edit, Show show)
     {
         (Name, _copy, _edit) = (exposed.Name, copy, edit);
+        var inner = definition.Content.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == exposed.ClipId);
+        _seconds = inner?.Duration ?? definition.Length;
         _groupValue = () =>
         {
-            var content = definition.Content.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == exposed.ClipId)?.Content;
+            var content = inner?.Content;
             if (content?.Params.GetValueOrDefault(exposed.ParamName) is { } set) return set;
             var defined = content is DesignedEffectInstance use
                 ? show.Designs?.Find(d => d?.Id == use.DefinitionId)?.Params?.Find(p => p?.Name == exposed.ParamName && p.Type == DesignParamType.Number)
@@ -175,7 +178,7 @@ public sealed partial class OverrideViewModel : ObservableObject
     }
 
     // ponytail: numbers are shown as stored; a sphere's coordinates on a copy are not converted to the display unit.
-    private ParamViewModel Editor(ParamValue value) => new(Name, value, v => _edit(() => _copy.Overrides[Name] = v));
+    private ParamViewModel Editor(ParamValue value) => new(Name, value, v => _edit(() => _copy.Overrides[Name] = v), hasLength: true) { Span = _seconds, StretchNewKeys = true };
 }
 
 /// <summary>The timeline editor: tracks and clips of a show's timeline against its music (waveform, beats, snapping),
@@ -258,7 +261,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             }));
             Changed?.Invoke();
             if (!_building) ShowOnLights();
-        }) { ParamsChanged = ListExposable, EditDesign = id => DesignRequested?.Invoke(id) };
+        }) { HasLength = true, ParamsChanged = ListExposable, EditDesign = id => DesignRequested?.Invoke(id) };
         Changed += UpdateHandles;
         Changed += ShowPlayhead;
         _document.PropertyChanged += (_, e) =>
@@ -277,6 +280,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             SelectedEffect = info;
             AddClip();
         }, workspace.Presets, () => SelectedClip?.Clip.Content, info => _ = PreviewEffect(info), () => _show.Designs, () => _show);
+        Library.Seconds = () => _ctx.ClipSeconds;
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
         _document.Changed += () =>
         {
@@ -403,8 +407,11 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The places of the selected clip's effect to drag in the view (<see cref="PositionHandles"/>), where they
     /// are at the playhead.</summary>
     [ObservableProperty] public partial IReadOnlyList<LightShow.App.Controls.ViewHandle>? Handles { get; private set; }
-    /// <summary>The LEDs the selected clip can reach at the playhead (<see cref="PositionHandles.Area"/>); null for all.</summary>
+    /// <summary>The LEDs the selected clip (without one: the selected track) can reach at the playhead
+    /// (<see cref="PositionHandles.Area"/>); null for all.</summary>
     [ObservableProperty] public partial IReadOnlyList<bool>? Area { get; private set; }
+    /// <summary>The shapes of the selected track's masks (<see cref="PositionHandles.MaskLines"/>).</summary>
+    [ObservableProperty] public partial IReadOnlyList<LightShow.App.Controls.ViewLine>? MaskLines { get; private set; }
 
     private double _handleTime; // the clip time a handle drag started at: the whole drag sets that moment
 
@@ -413,11 +420,13 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     private void UpdateHandles()
     {
-        var now = SelectedClip == null ? null : PositionHandles.Of(Editor, _ctx.Geometry, ClipTime);
+        var now = PositionHandles.Of(Editor, _ctx.Geometry, ClipTime); // none for a track without a selected clip
         // The playhead moves many times a second: the view is told only when something moved.
         if (now == null ? Handles != null : Handles == null || !now.SequenceEqual(Handles)) Handles = now;
-        var area = SelectedClip == null ? null : PositionHandles.Area(Editor, _ctx.Geometry, now);
+        var area = PositionHandles.Area(Editor, _ctx.Geometry, now);
         if (area == null ? Area != null : Area == null || !area.SequenceEqual(Area)) Area = area;
+        var lines = PositionHandles.MaskLines(Editor, _ctx.Geometry, IsFlat);
+        if (lines == null ? MaskLines != null : MaskLines == null || !lines.SequenceEqual(MaskLines)) MaskLines = lines;
     }
 
     partial void OnPositionChanged(double value)
@@ -1253,20 +1262,23 @@ public sealed partial class TimelineViewModel : PageViewModel
         int number = _show.Groups.Count + 1;
         while (_show.Groups.Exists(g => g.Name == $"Group {number}")) number++;
         var group = new GroupDefinition { Name = $"Group {number}", Length = to - from, Content = { Name = $"Group {number}", Length = to - from } };
-        var copy = new Clip { Start = from, Duration = to - from, Content = new GroupInstanceEffect { DefinitionId = group.Id } };
+        var copy = new Clip { Start = from, Duration = to - from, Content = new GroupInstanceEffect { DefinitionId = group.Id, TimeMode = GroupTimeMode.Stretch } };
         Edit(() =>
         {
             var sources = current.Tracks.Where(t => t.Clips.Exists(clips.Contains)).ToList();
             foreach (var track in sources)
             {
-                var inner = new Track { Name = track.Name, Blend = track.Blend, Opacity = track.Opacity, Priority = track.Priority, Mask = track.Mask, WhiteLight = track.WhiteLight };
+                var inner = new Track { Id = track.Id, Name = track.Name, Blend = track.Blend, Opacity = track.Opacity, Priority = track.Priority, Mask = track.Mask, WhiteLight = track.WhiteLight };
                 inner.Clips.AddRange(track.Clips.Where(clips.Contains));
                 track.Clips.RemoveAll(clips.Contains);
                 foreach (var clip in inner.Clips) clip.Start -= from;
                 group.Content.Tracks.Add(inner);
             }
             _show.Groups.Add(group);
-            current.Tracks.Add(new Track { Name = group.Name, Priority = sources.Max(t => t.Priority), Clips = [copy] });
+            var own = new Track { Name = group.Name, Priority = sources.Max(t => t.Priority), Clips = [copy] };
+            // A modifier that stays outside goes on changing the clips it changed.
+            foreach (var applies in current.Tracks.SelectMany(t => t.Clips).Select(c => c.AppliesTo).OfType<List<string>>().Where(ids => sources.Exists(t => ids.Contains(t.Id)))) applies.Add(own.Id);
+            current.Tracks.Add(own);
         });
         RebuildGroups(group);
         Rebuild();
@@ -1279,6 +1291,19 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void EditGroup()
     {
         if (SelectedGroup is { } group) EditingGroup = group.Definition;
+    }
+
+    /// <summary>Opens the group that copy plays, as <see cref="EditGroupCommand"/> does.</summary>
+    public void OpenGroup(ClipViewModel clip)
+    {
+        if (clip.Clip.Content is not GroupInstanceEffect copy) return;
+        if (Groups.FirstOrDefault(g => g.Definition.Id == copy.DefinitionId) is not { } group)
+        {
+            Status = "The group this copy plays is not in the show.";
+            return;
+        }
+        SelectedGroup = group;
+        EditGroup();
     }
 
     /// <summary>Back to the timeline.</summary>
@@ -1295,7 +1320,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             Status = "A group cannot contain itself.";
             return;
         }
-        Place(new GroupInstanceEffect { DefinitionId = group.Definition.Id }, group.Definition.Length > 0 ? group.Definition.Length : 1);
+        Place(new GroupInstanceEffect { DefinitionId = group.Definition.Id, TimeMode = GroupTimeMode.Stretch }, group.Definition.Length > 0 ? group.Definition.Length : 1);
     }
 
     /// <summary>Gives the selected copy a group of its own ("… copy"): editing either group no longer changes the other.</summary>
@@ -1364,6 +1389,31 @@ public sealed partial class TimelineViewModel : PageViewModel
         Exposed.Remove(exposed);
     });
 
+    /// <summary>The selected clip is a modifier: it may be limited to some tracks (<see cref="Clip.AppliesTo"/>).</summary>
+    [ObservableProperty] public partial bool IsModifierSelected { get; private set; }
+    /// <summary>The selected modifier changes everything below it; else only the ticked <see cref="TargetTracks"/>.</summary>
+    [ObservableProperty] public partial bool AllTracks { get; set; } = true;
+    /// <summary>The other tracks, with a tick on those the selected modifier changes. Empty while it changes everything below it.</summary>
+    public ObservableCollection<TrackCheck> TargetTracks { get; } = [];
+
+    partial void OnAllTracksChanged(bool value)
+    {
+        if (_building || SelectedTrack?.Track is not { } own || Current is not { } current) return;
+        // Starts with the tracks below it ticked: what it changed so far.
+        SetTargets(value ? null : [.. current.Tracks.OrderBy(t => t.Priority).TakeWhile(t => t != own).Select(t => t.Id)]);
+        BuildEditor();
+    }
+
+    private void StoreTargets() => SetTargets([.. TargetTracks.Where(t => t.IsOn).Select(t => t.Track.Track.Id)]);
+
+    private void SetTargets(List<string>? ids)
+    {
+        if (SelectedClip is not { Clip: { Content: Modifier } clip }) return;
+        Operation(null, () => Edit(() => clip.AppliesTo = ids));
+        Changed?.Invoke();
+        ShowOnLights();
+    }
+
     /// <summary>Builds what the side panel shows for the selected track and clip.</summary>
     private void BuildEditor()
     {
@@ -1383,7 +1433,14 @@ public sealed partial class TimelineViewModel : PageViewModel
             Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority, WhiteLight = track.WhiteLight,
         };
         _ctx.ClipSeconds = clip?.Duration ?? Length;
+        _ctx.StretchNewKeys = EditingGroup != null; // its copies are stretched
         Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
+
+        IsModifierSelected = clip?.Content is Modifier;
+        AllTracks = clip?.AppliesTo == null;
+        TargetTracks.Clear();
+        if (IsModifierSelected && clip!.AppliesTo is { } ids)
+            foreach (var other in Tracks.Where(t => t.Track != track)) TargetTracks.Add(new TrackCheck(other, ids.Contains(other.Track.Id), StoreTargets));
 
         _copy = clip?.Content as GroupInstanceEffect;
         var definition = _copy == null ? null : _show.Groups.Find(g => g.Id == _copy.DefinitionId);

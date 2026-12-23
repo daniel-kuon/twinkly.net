@@ -7,6 +7,8 @@ public sealed class EffectContext
     public double Time { get; set; }
     /// <summary>Seconds since the previous frame.</summary>
     public double Dt { get; set; }
+    /// <summary>Seconds the clip being rendered lasts; 0 for what has no end (a scene).</summary>
+    public double Length { get; set; }
     public required LedGeometry Geometry { get; set; }
     public MusicFrame Music { get; set; } = MusicFrame.Silent;
     /// <summary>Music analysis at any show time, for effects that add up a music-driven speed over the time already played.

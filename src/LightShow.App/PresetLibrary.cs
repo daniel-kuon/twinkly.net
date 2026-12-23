@@ -58,11 +58,12 @@ public sealed class PresetLibrary
     public static bool IsPreset(EffectInfo info) => info.Family == Family;
 
     /// <summary>Saves a copy of <paramref name="effect"/>'s settings as <paramref name="name"/>, replacing a preset of
-    /// that name (case ignored).</summary>
+    /// that name (case ignored). Its keys stretch with the clips made of it.</summary>
+    /// <param name="seconds">How long the effect plays where it is saved from: what its keys' times are a share of.</param>
     /// <exception cref="ArgumentException">No name, a name too long, or a group copy or designed effect (those only point at something in their show).</exception>
     /// <exception cref="InvalidOperationException"><c>presets.json</c> could not be read when the app started.</exception>
     /// <exception cref="IOException">The file could not be written; nothing changed.</exception>
-    public EffectInfo Save(string name, Effect effect)
+    public EffectInfo Save(string name, Effect effect, double seconds = 0)
     {
         name = name?.Trim() ?? "";
         if (name.Length == 0) throw new ArgumentException("Give the preset a name.");
@@ -71,6 +72,10 @@ public sealed class PresetLibrary
         if (effect is DesignedEffectInstance) throw new ArgumentException("A designed effect lives in its show, so it cannot be a preset.");
         if (LoadError != null) throw new InvalidOperationException($"presets.json could not be read, so nothing is saved over it: {LoadError}");
 
+        effect = Copy(JsonSerializer.Serialize(effect, EffectJson.Options));
+        if (seconds > 0)
+            foreach (var (param, keys) in effect.Params.Where(p => p.Value is KeyframeParam { Length: null }).ToList())
+                effect.Params[param] = (KeyframeParam)keys with { Length = seconds };
         var item = Item(name, effect);
         var items = _items.ToList();
         int at = items.FindIndex(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

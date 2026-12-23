@@ -605,7 +605,8 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
   snapping is on).
 - **Presets**: below the list. Select a layer or a clip, type a name, press **Save as preset**: its effect is
   saved with all its settings (palette, color, parameters, keys, music links, expressions). Presets are listed
-  first, under **My presets**, for every show, with a live demo. Use them like any effect. Each use is a copy;
+  first, under **My presets**, for every show, with a live demo. The keys of a preset stand at percent of the clip,
+  so they stretch with every clip made of it. Use them like any effect. Each use is a copy;
   changing it does not change the preset. Saving under a name that is taken updates that preset (picking a preset
   fills in its name). **Delete preset** removes the selected preset after a second press; layers and clips made from it
   stay. Blend, opacity and masks belong to the layer or track and are not part of a preset. A group copy cannot be
@@ -788,13 +789,13 @@ is something else: a set of lights.)
 1. Select clips (Ctrl+click), **Group selected clips**. They are replaced by one copy of the new clip group. Rename
    the selected one in the box (**Clip group name**) under the list.
 2. **Place a copy at playhead** puts another copy at the playhead on the selected track.
-3. **Edit clip group** opens the group's content in the lanes (purple line above the timeline's bar); changes there
+3. **Edit clip group**, or a double-click on a copy in the lanes or on the group in the list, opens the group's content in the lanes (purple line above the timeline's bar); changes there
    change every copy. **Back to the timeline** returns.
 4. While editing a group: select a clip, pick a parameter under **Adjustable on copies**, **Make adjustable**.
 5. Back on the timeline, select a copy: tick a parameter under **Own values** to give this copy its own value
    (fixed, keys or music); unticked, it follows the group. **Remove these values** drops them again.
-6. A copy **longer or shorter than the group**: **Loop** starts over, **Crop** goes dark, **Stretch** plays slower
-   or faster.
+6. A copy **longer or shorter than the group**: **Stretch** plays slower or faster to fill it (what a new
+   copy does), **Loop** starts over, **Crop** goes dark.
 7. **Make independent** gives the selected copy a group of its own ("… copy"); editing either no longer changes the other.
 
 A clip group cannot contain itself, and clips inside a group are kept within its length.
@@ -831,9 +832,16 @@ One row: the name with its **?**, the value box with its unit, and the **mode sw
 | Mode | Symbol | The value is |
 | --- | --- | --- |
 | **Fixed** | = | One number: slider and box (the box takes values outside the slider's range; the slider then grows to reach them). |
-| **Keys** | ◆ | Keyframes. The **key strip** shows the keys as diamonds from the start to the end of the clip; click one to pick its row. A row is the time ("at N s"), the value with its unit and **✕** to remove it; on its second line, how the value gets from this key to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. The choice on the last key does nothing. **Add key** adds one. On a clip, times count from the clip's start. |
+| **Keys** | ◆ | Keyframes. The **key strip** shows the keys as diamonds from the start to the end of the clip; click one to pick its row, **drag** one to move it in time, click an **empty place** to add one there (it starts with the value there is at that moment). A row is the time ("at N s"), the value with its unit and **✕** to remove it; on its second line, how the value gets from this key to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. The choice on the last key does nothing. **Add key** adds one. On a clip, times count from the clip's start. With **Stretch with clip** ticked they are percent of the clip's length ("at N %"), so a longer clip plays the keys slower; unticked they are seconds. It starts ticked for keys made while editing a clip group and for clips made of a preset. |
 | **Music** | ♫ | An input (Bass, Mid, Treble, Level, BeatPulse) mapped from the value at **Silent** to the value at **Full**. |
 | **Formula** | f(x) | One formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`, with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Fixed starts with the fixed value as the formula. A broken formula is kept, says what is wrong in red and gives 0. The unit beside the box says what the result is counted in: for positions and sizes it is the value as it is saved, not as it is shown: 0 to 1 across the installation (0.5 is the middle), or meters if the effect is saved in meters. |
+
+#### What a modifier changes
+
+A modifier (Trail, Gravity, Drip, …) changes everything below it. On a clip, untick **Applies to everything below
+it** to tick the tracks it changes, wherever they are; the other tracks stay as they are. The result is drawn where
+the topmost ticked track is. With no track ticked it does nothing. When several modifiers share a track, they work
+one after the other on all the tracks of both.
 
 #### Typing a formula
 
@@ -910,6 +918,10 @@ clip, then drag a ring. The view has rings once the installation is scanned.
 A ball and a Sphere also have a circle in their real size (a second one for the hole). On a wall it is where the ball
 cuts the wall; a ball too far in front of the wall has none. LEDs that the selected clip or layer can reach but that
 are dark right now are blue: those inside the ball, and inside the masks if there are any.
+
+**Masks** of the selected layer or track are drawn as blue outlines: slices, height bands, boxes, spheres and angle
+sectors. With several masks an LED must be inside all of them. On a wall you see where a mask cuts the wall; an angle
+sector and a slice through the depth have no outline there, and masks by device or chain only color their LEDs.
 
 - In the 3D view the ring moves in the screen plane, at its own depth; turn the view to move it in depth. A drag
   that starts on a ring does not turn the view.

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using LightShow.App.Pages;
@@ -19,8 +20,16 @@ public partial class App : Application
     /// <summary>Available once a window or main view exists.</summary>
     public static IServiceProvider Services { get; private set; } = null!;
 
-    // Every slider of the app takes the mouse wheel.
-    static App() => LightShow.App.Controls.SliderWheel.Register();
+    static App()
+    {
+        LightShow.App.Controls.SliderWheel.Register(); // every slider of the app takes the mouse wheel
+        // Above the control: at the pointer (the default) a big mouse cursor covers the tooltip.
+        ToolTip.TipProperty.Changed.AddClassHandler<Control>((control, _) =>
+        {
+            control.SetCurrentValue(ToolTip.PlacementProperty, PlacementMode.Top);
+            control.SetCurrentValue(ToolTip.VerticalOffsetProperty, -4);
+        });
+    }
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 

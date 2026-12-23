@@ -39,7 +39,7 @@ public sealed class BakeService(Workspace workspace, DeviceSession session, Outp
             .. scene.Layers.Where(l => l.Enabled).Select(l => new Track
             {
                 Blend = l.Blend, Opacity = l.Opacity, Mask = l.Mask, Priority = l.Priority,
-                Clips = [new Clip { Start = 0, Duration = seconds, Content = l.Content }],
+                Clips = [new Clip { Start = 0, Duration = seconds, Content = l.Content, Endless = true }],
             }),
         ],
     };

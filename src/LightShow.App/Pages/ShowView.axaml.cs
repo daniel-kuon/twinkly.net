@@ -24,6 +24,12 @@ public partial class ShowView : UserControl
     /// showing the screen starts no audio.</summary>
     private void OnMusicOpened(object? sender, EventArgs e) => (DataContext as ShowViewModel)?.Music?.Calibration.RefreshDevice();
 
+    /// <summary>A double-click on a clip group opens it, as on one of its copies in the lanes.</summary>
+    private void OnGroupDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (DataContext is ShowViewModel vm && (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) != null) vm.Timeline.EditGroupCommand.Execute(null);
+    }
+
     /// <summary>The transport's keys, before the focused control gets them. Never while a text box has the focus:
     /// there Space, the arrows and Esc belong to the typing; nor while a part is still switching its lights off. Esc clears the loop selection from anywhere in the
     /// view; the others act while the focus is in the lanes, the transport row or the timeline's bar. While clips are

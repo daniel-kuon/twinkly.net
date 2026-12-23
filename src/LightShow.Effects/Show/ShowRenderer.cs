@@ -136,20 +136,26 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
 
     private void RenderTimeline<T>(Timeline t, double time, MusicFrame music, Span<T> output, ref T[]? latest, Composer<T> compose)
     {
-        IEnumerable<(Layer, double)> Active(double at) =>
-            from track in t.Tracks
-            from clip in track.Clips
-            let local = at - clip.Start
-            where local >= 0 && local < clip.Duration
-            select (new Layer
-            {
-                Content = Placed(clip),
-                Blend = track.Blend,
-                Opacity = track.Opacity * clip.FadeAt(local),
-                Mask = track.Mask,
-                Priority = track.Priority,
-                WhiteLight = track.WhiteLight,
-            }, local);
+        bool targeted = t.Tracks.Exists(track => track.Clips.Exists(c => c is { AppliesTo: not null, Content: Modifier }));
+        IEnumerable<(Layer, double)> Active(double at)
+        {
+            var active =
+                from track in t.Tracks
+                from clip in track.Clips
+                let local = at - clip.Start
+                where local >= 0 && local < clip.Duration
+                select new Part(new Layer
+                {
+                    Content = Placed(clip),
+                    Blend = track.Blend,
+                    Opacity = track.Opacity * clip.FadeAt(local),
+                    Mask = track.Mask,
+                    Priority = track.Priority,
+                    WhiteLight = track.WhiteLight,
+                    Seconds = clip.Endless ? 0 : clip.Duration,
+                }, local, clip, track);
+            return targeted ? Stacked(t, active) : active.Select(p => (p.Layer, p.Local));
+        }
 
         static Effect Placed(Clip clip)
         {
@@ -175,6 +181,48 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
             memory = (memory <= MaxReplaySeconds ? memory : MaxReplaySeconds) + (Modifier.MaxCatchUpSteps + 2) * Modifier.StepSeconds;
             return Math.Max(now.Select(c => c.Start).DefaultIfEmpty(time).Min(), time - memory);
         });
+    }
+
+    private sealed record Part(Layer Layer, double Local, Clip Clip, Track Track);
+
+    /// <summary>The layers of some tracks and the modifier that changes only those, as one picture.</summary>
+    private sealed class StackEffect(List<(Layer, double)> layers) : Effect
+    {
+        public override void Render(EffectContext c, double localTime, ReadOnlySpan<Rgb> below, Span<Rgba> output) =>
+            Compositor.ComposeRgba(layers, c, output);
+    }
+
+    /// <summary>The layers from the bottom up, where each modifier with <see cref="Clip.AppliesTo"/> is put together with its
+    /// tracks. The result takes the place of the topmost of these tracks, so what lies over them still does.</summary>
+    // ponytail: tracks one modifier has put together are one picture for the next: another modifier on just one of them
+    // changes them all. Render such a track twice if that is ever wanted.
+    private static List<(Layer, double)> Stacked(Timeline t, IEnumerable<Part> active)
+    {
+        // The place of each track, bottom to top: by priority, then by list order.
+        var order = t.Tracks.OrderBy(track => track.Priority).ToList();
+        List<(int Place, HashSet<string?> Tracks, Layer Layer, double Local, Clip? Clip)> parts =
+            [.. active.Select(p => (order.IndexOf(p.Track), new HashSet<string?> { p.Track.Id }, p.Layer, p.Local, (Clip?)p.Clip)).OrderBy(p => p.Item1)];
+        foreach (var modifier in parts.Where(p => p.Clip is { AppliesTo: not null, Content: Modifier }).ToList())
+        {
+            if (!parts.Remove(modifier)) continue; // another modifier has already taken it in
+            var changed = parts.Where(p => p.Tracks.Overlaps(modifier.Clip!.AppliesTo!)).ToList();
+            parts.RemoveAll(changed.Contains);
+            int place = order.FindLastIndex(track => modifier.Clip!.AppliesTo!.Contains(track.Id)); // also while they show nothing
+            var layers = changed.Append(modifier).Select((p, i) =>
+            {
+                p.Layer.Priority = i;
+                return (p.Layer, p.Local);
+            }).ToList();
+            var joined = (place < 0 ? modifier.Place : place, changed.Append(modifier).SelectMany(p => p.Tracks).ToHashSet(),
+                new Layer { Content = new StackEffect(layers) }, 0.0, (Clip?)null);
+            int at = parts.FindIndex(p => p.Place > joined.Item1);
+            parts.Insert(at < 0 ? parts.Count : at, joined);
+        }
+        return [.. parts.Select((p, i) =>
+        {
+            p.Layer.Priority = i;
+            return (p.Layer, p.Local);
+        })];
     }
 
     /// <summary>Renders <paramref name="s"/>, <paramref name="time"/> seconds after it was switched on. After a jump in time

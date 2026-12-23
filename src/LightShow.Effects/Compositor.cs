@@ -19,7 +19,8 @@ public static class Compositor
     /// <summary>Like <see cref="Compose"/>, but over nothing instead of black: LEDs no layer touched stay transparent, so the
     /// result can itself be laid over something else. Colors are straight (not multiplied by alpha).
     /// A <see cref="BlendMode.Replace"/> layer covers by its alpha. A <see cref="BlendMode.Add"/> layer only adds light, so it
-    /// covers no more than is needed to carry that light: alpha is at least the brightest channel.</summary>
+    /// covers no more than is needed to carry that light: alpha is at least the brightest channel. Where a <see cref="Modifier"/>
+    /// takes light away (a ball that fell from there) it uncovers in the same measure.</summary>
     public static void ComposeRgba(IEnumerable<(Layer layer, double localTime)> active, EffectContext c, Span<Rgba> output)
     {
         CheckLength(c, output.Length);
@@ -78,7 +79,10 @@ public static class Compositor
         foreach (var (layer, localTime) in active.Where(a => a.layer.Enabled).OrderBy(a => a.layer.Priority))
         {
             rendered.Clear();
+            double length = c.Length;
+            if (layer.Seconds > 0) c.Length = layer.Seconds;
             layer.Content.Render(c, localTime, light, rendered);
+            c.Length = length;
             for (int i = 0; i < rendered.Length; i++)
             {
                 var px = rendered[i];
@@ -94,13 +98,16 @@ public static class Compositor
                 }
                 bool add = layer.Blend == BlendMode.Add;
                 a = add ? a : MathF.Min(a, 1f);
+                float was = Brightness(light[i]);
                 light[i] = add ? light[i] + rgb * a : Rgb.Lerp(light[i], rgb, a);
                 if (cover.IsEmpty) continue;
-                var lit = light[i];
-                cover[i] = add
-                    ? MathF.Max(cover[i], MathF.Min(MathF.Max(lit.R, MathF.Max(lit.G, lit.B)), 1f))
+                float now = MathF.Min(Brightness(light[i]), 1f);
+                cover[i] = !add && layer.Content is Modifier ? (now < was ? cover[i] * (now / was) : MathF.Max(cover[i], now))
+                    : add ? MathF.Max(cover[i], now)
                     : cover[i] + (1f - cover[i]) * a;
             }
         }
+
+        static float Brightness(Rgb c) => MathF.Max(c.R, MathF.Max(c.G, c.B));
     }
 }

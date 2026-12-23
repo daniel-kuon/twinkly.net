@@ -30,8 +30,9 @@
     <Slider IsVisible="{Binding IsConstant}" Minimum="{Binding Min}" Maximum="{Binding Max}" Value="{Binding Value}" SmallChange="{Binding Step, Mode=OneTime}" />
 
     <StackPanel IsVisible="{Binding IsKeyframes}" Spacing="2">
-      <c:KeyStrip Height="16" Margin="0,2" Keys="{Binding Keys}" Span="{Binding Span}" SelectedKey="{Binding SelectedKey}"
-                  ToolTip.Tip="The keys from the start to the end. Click one to pick it." />
+      <c:KeyStrip Height="16" Margin="0,2" Keys="{Binding Keys}" Span="{Binding StripSpan}" SelectedKey="{Binding SelectedKey}"
+                  AddCommand="{Binding AddKeyAtCommand}" MovedCommand="{Binding SortKeysCommand}"
+                  ToolTip.Tip="The keys from the start to the end. Click an empty place to add one, drag one to move it in time." />
       <ListBox Classes="keys" ItemsSource="{Binding Keys}" SelectedItem="{Binding SelectedKey}">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="p:KeyframeViewModel">
@@ -43,7 +44,7 @@
                 <StackPanel Orientation="Horizontal">
                   <TextBlock Text="at" VerticalAlignment="Center" Margin="0,0,6,0" />
                   <TextBox Classes="num" Width="64" Text="{Binding Time, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
-                  <TextBlock Classes="unit" Text="s" />
+                  <TextBlock Classes="unit" Text="{Binding $parent[ListBox].((p:ParamViewModel)DataContext).KeyUnit}" />
                   <TextBox Classes="num" Width="80" Margin="12,0,0,0" Text="{Binding Value, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
                   <TextBlock Classes="unit" Text="{Binding $parent[ListBox].((p:ParamViewModel)DataContext).Unit}" />
                 </StackPanel>
@@ -60,7 +61,11 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-      <Button Content="Add key" Command="{Binding AddKeyCommand}" />
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <Button Content="Add key" Command="{Binding AddKeyCommand}" />
+        <CheckBox Content="Stretch with clip" IsChecked="{Binding StretchKeys}" IsVisible="{Binding CanStretchKeys, Mode=OneTime}"
+                  ToolTip.Tip="The keys stand at percent of the clip's length: a longer clip plays them slower. Off: at seconds, whatever the length." />
+      </StackPanel>
     </StackPanel>
 
     <WrapPanel IsVisible="{Binding IsMusic}">

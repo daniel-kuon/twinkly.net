@@ -108,6 +108,108 @@ public class ModifierTests
         Assert.Equal([0, 1, 2, 3, 4], LitIn(Play(t, 4)));
     }
 
+    /// <summary>A white ball on LEDs 26 to 30 of the line (track "ball"), dropped from the start; everything green (track "sky").</summary>
+    private static (Track Ball, Track Sky, Track Modifier) BallAndSky(Effect modifier, params string[] appliesTo)
+    {
+        var ball = Kit.Track(0, Kit.Clip(Kit.Solid(Rgb.White)));
+        (ball.Id, ball.Mask) = ("ball", new ChainRangeMask("a", 26, 30));
+        var sky = Kit.Track(0, Kit.Clip(Kit.Solid(new Rgb(0, 0.5f, 0))));
+        sky.Id = "sky";
+        var fall = Kit.Track(0, Kit.Clip(modifier));
+        (fall.Id, fall.Clips[0].AppliesTo) = ("fall", [.. appliesTo]);
+        return (ball, sky, fall);
+    }
+
+    private static Fall Drop() => new Fall().With(("gravity", 3f), ("bounce", 0f));
+
+    [Fact]
+    public void AModifier_ChangesOnlyTheTracksItAppliesTo()
+    {
+        var sky = new Rgb(0, 0.5f, 0);
+        // The ball falls in front of the sky, which shows again where the ball was. The tracks in any order.
+        var (b, s, f) = BallAndSky(Drop(), "ball");
+        foreach (var t in new[] { Kit.Timeline(s, b, f), Kit.Timeline(f, s, b) })
+        {
+            Assert.Equal([26, 27, 28, 29, 30], LitIn(Play(t, 0)));
+            var down = Play(t, 1.5);
+            Assert.Equal([0, 1, 2, 3, 4], LitIn(down));
+            Assert.All(down[6..], c => Assert.Equal(sky, c));
+        }
+
+        // The sky lies over the ball, and still does.
+        Assert.All(Play(Kit.Timeline(b, s, f), 1.5), c => Assert.Equal(sky, c));
+
+        // Without a choice everything below falls, the sky too: it already lies on the floor, with the ball in it.
+        f.Clips[0].AppliesTo = null;
+        Assert.Equal([26, 27, 28, 29, 30], LitIn(Play(Kit.Timeline(s, b, f), 1.5)));
+
+        // No track, or none that is still there: nothing is changed.
+        foreach (string[] none in new string[][] { [], ["gone"] })
+        {
+            f.Clips[0].AppliesTo = [.. none];
+            Assert.Equal([26, 27, 28, 29, 30], LitIn(Play(Kit.Timeline(s, b, f), 1.5)));
+        }
+    }
+
+    [Fact]
+    public void Modifiers_OnTheSameTrackWorkOneAfterTheOther()
+    {
+        var (b, s, f) = BallAndSky(Drop(), "ball");
+        var trail = Kit.Track(0, Kit.Clip(new Trail().With(("decay", 0.9f))));
+        trail.Clips[0].AppliesTo = ["ball"];
+        var o = Play(Kit.Timeline(s, b, f, trail), 1.5);
+        Assert.True(o[2].R > 0.9f && o[15].R > 0.5f, $"{o[2]} {o[15]}"); // the ball on the floor and the trail of its fall
+        Assert.True(o[15].G >= 0.5f); // in front of the sky
+    }
+
+    [Fact]
+    public void AModifierInAGroup_LeavesNoHoleWhereItTookTheLightAway()
+    {
+        var (b, s, f) = BallAndSky(Drop());
+        f.Clips[0].AppliesTo = null;
+        var show = new Show { Groups = [new GroupDefinition { Id = "g", Length = 100, Content = Kit.Timeline(b, f) }] };
+        var down = new ShowRenderer(show, Line).Play(Kit.Timeline(s, Kit.Track(0, Kit.Clip(new GroupInstanceEffect { DefinitionId = "g" }))), 1.5, 30, Line);
+        Assert.Equal([0, 1, 2, 3, 4], LitIn(down));
+        Assert.All(down[6..], c => Assert.Equal(new Rgb(0, 0.5f, 0), c));
+    }
+
+    [Fact]
+    public void KeysWithALength_StretchWithTheClip()
+    {
+        // Made for 2 s: full after 1 s.
+        var rise = Kit.Solid(Rgb.White);
+        rise.Params["brightness"] = new KeyframeParam([new Keyframe(0, 0f), new Keyframe(1, 1f)], 2);
+        float At(Timeline t, double time) => new ShowRenderer(new Show(), Line).At(t, time, Line)[0].R;
+        Assert.Equal(0.5f, At(Kit.Timeline(Kit.Track(0, Kit.Clip(rise, duration: 2))), 0.5), 3);
+        Assert.Equal(0.5f, At(Kit.Timeline(Kit.Track(0, Kit.Clip(rise, start: 3, duration: 8))), 5), 3);
+        Assert.Equal(0.5f, At(Kit.Timeline(Kit.Track(0, new Clip { Content = rise, Duration = 8, Endless = true })), 0.5), 3);
+
+        // Together with a modifier for its track too; a scene has no length: seconds.
+        var (b, _, f) = BallAndSky(new Trail().With(("decay", 0f)), "ball");
+        b.Clips = [Kit.Clip(rise, duration: 8)];
+        b.Mask = null;
+        Assert.Equal(0.5f, At(Kit.Timeline(b, f), 2), 2);
+        var o = new Rgb[Line.Count];
+        new ShowRenderer(new Show(), Line).RenderScene(new Scene { Layers = [new Layer { Content = rise }] }, 0.5, MusicFrame.Silent, o);
+        Assert.Equal(0.5f, o[0].R, 3);
+
+        EffectRegistry.EnsureRegistered();
+        string json = System.Text.Json.JsonSerializer.Serialize<ParamValue>(rise.Params["brightness"], EffectJson.Options);
+        Assert.Equal(2, Assert.IsType<KeyframeParam>(System.Text.Json.JsonSerializer.Deserialize<ParamValue>(json, EffectJson.Options)).Length);
+    }
+
+    [Fact]
+    public void TheTracksAModifierAppliesTo_AreSavedWithTheShow()
+    {
+        var (b, s, f) = BallAndSky(Drop(), "ball");
+        EffectRegistry.EnsureRegistered();
+        var options = EffectJson.Options;
+        var back = System.Text.Json.JsonSerializer.Deserialize<Timeline>(System.Text.Json.JsonSerializer.Serialize(Kit.Timeline(s, b, f), options), options)!;
+        Assert.Equal(["sky", "ball", "fall"], back.Tracks.Select(t => t.Id));
+        Assert.Equal(["ball"], back.Tracks[2].Clips[0].AppliesTo);
+        Assert.Equal([0, 1, 2, 3, 4], LitIn(Play(back, 1.5)));
+    }
+
     [Fact]
     public void Gravity_ParticlesFallBounceAndFade()
     {

@@ -90,7 +90,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
             case nameof(Notice):
                 JoinNotices();
                 break;
-            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(Area) or nameof(IsFlat) or nameof(DisplayUnit):
+            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(Area) or nameof(MaskLines) or nameof(IsFlat) or nameof(DisplayUnit):
                 if (part == Active) OnPropertyChanged(name);
                 break;
             case nameof(Selected):
@@ -152,7 +152,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         foreach (string name in (string[])
                  [
-                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(IsDesignMode), nameof(IsEffectsMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles), nameof(Area),
+                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(IsDesignMode), nameof(IsEffectsMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles), nameof(Area), nameof(MaskLines),
                      nameof(IsFlat), nameof(DisplayUnit), nameof(MoveHandleCommand), nameof(IsPlaying), nameof(PlayGlyph),
                  ])
             OnPropertyChanged(name);
@@ -270,6 +270,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     public IReadOnlyList<Rgb>? Colors => IsEffectsMode ? Effects.Colors : Timeline.Colors;
     public IReadOnlyList<ViewHandle>? Handles => IsEffectsMode ? Effects.Handles : Timeline.Handles;
     public IReadOnlyList<bool>? Area => IsEffectsMode ? Effects.Area : Timeline.Area;
+    public IReadOnlyList<ViewLine>? MaskLines => IsEffectsMode ? Effects.MaskLines : Timeline.MaskLines;
     public bool IsFlat => IsEffectsMode ? Effects.IsFlat : Timeline.IsFlat;
     public CoordinateUnit DisplayUnit => Timeline.DisplayUnit;
     public IRelayCommand<HandleDrag> MoveHandleCommand => IsEffectsMode ? Effects.MoveHandleCommand : Timeline.MoveHandleCommand;

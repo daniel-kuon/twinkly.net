@@ -90,7 +90,7 @@ public sealed class DesignedEffectInstance : Effect
         // also reads them for the moments before: exact for fixed values, approximate after a jump back for moving ones.
         Compositor.ComposeRgba(_layers.Select(l => (l, localTime)), new EffectContext
         {
-            Time = c.Time, Dt = c.Dt, Geometry = c.Geometry, Music = c.Music, MusicAt = c.MusicAt, Seed = c.Seed, Renderer = owner,
+            Time = c.Time, Dt = c.Dt, Length = c.Length, Geometry = c.Geometry, Music = c.Music, MusicAt = c.MusicAt, Seed = c.Seed, Renderer = owner,
             Design = new DesignValues(scope, slots, palettes),
         }, output);
     }

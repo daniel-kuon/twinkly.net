@@ -547,6 +547,38 @@ public sealed class ShowTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public void A_double_click_opens_a_clip_group()
+    {
+        var (window, view) = Open(1400);
+        var timeline = _show.Timeline;
+        var lanes = view.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        timeline.OnLights = false;
+        timeline.SelectedEffect = timeline.Effects.First(e => e.TypeName == "solid");
+        timeline.AddClipCommand.Execute(null);
+        DoubleClick(0);
+        Assert.Null(timeline.EditingGroup); // no group
+        timeline.GroupSelectionCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        DoubleClick(timeline.Clips.Single().TrackIndex);
+        Assert.Same(timeline.Groups.Single().Definition, timeline.EditingGroup);
+        double start = timeline.Clips.Single().Start;
+        window.MouseMove(At(0, 300)); // the press that opened it drags nothing
+        Assert.Equal(start, timeline.Clips.Single().Start);
+        window.Close();
+
+        Point At(int track, double x) => lanes.TranslatePoint(new Point(x, 56 + 40 * track + 20), window)!.Value;
+        void DoubleClick(int track)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                window.MouseDown(At(track, 40), MouseButton.Left);
+                window.MouseUp(At(track, 40), MouseButton.Left);
+            }
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
     public void A_press_in_the_lanes_ends_scene_editing()
     {
         var (window, view) = Open(1400);

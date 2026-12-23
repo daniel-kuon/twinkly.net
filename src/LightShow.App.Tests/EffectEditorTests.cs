@@ -1402,6 +1402,119 @@ public sealed class EffectEditorTests : IDisposable
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Keys_are_added_and_moved_with_the_mouse()
+    {
+        _vm.PreviewSeconds = 4;
+        Add("solid");
+        var x = Param("brightness");
+        Assert.Equal((0, 1), (x.Min, x.Max)); // 1 is full
+        x.Kind = ParamKind.Keyframes;
+        x.AddKeyCommand.Execute(null);
+        (x.Keys[1].Time, x.Keys[1].Value) = (4, 0);
+        var view = new ParamEditorView { DataContext = x };
+        var window = Shown(view, 330, 400);
+        var strip = Assert.Single(view.GetVisualDescendants().OfType<KeyStrip>());
+
+        Press(1);
+        Assert.Equal([0.0, 1, 4], x.Keys.Select(k => k.Time));
+        Assert.Equal(0.75, x.Keys[1].Value, 3); // on the way from 1 to 0: nothing jumps
+        Assert.Same(x.Keys[1], x.SelectedKey);
+
+        var added = x.Keys[1];
+        Move(3); // the same press goes on as a drag
+        Assert.Equal(3, added.Time);
+        Release(3);
+
+        // Past the last key and off the end: it stops at the end, the strip keeps its scale, and the list is in time order again.
+        var first = x.Keys[0];
+        Press(0);
+        Move(2);
+        Assert.Equal(2, first.Time);
+        Move(3.5);
+        Assert.Equal(3.5, first.Time);
+        Release(3.5);
+        Assert.Equal([3.0, 3.5, 4], x.Keys.Select(k => k.Time));
+        Assert.Same(first, x.SelectedKey);
+        Press(3.5);
+        Move(9);
+        Release(9);
+        Assert.Equal(4, first.Time);
+        Assert.Equal([3.0, 4, 4], ((KeyframeParam)_vm.SelectedLayer!.Layer.Content.Params["brightness"]).Keys.Select(k => k.Time));
+
+        // A click alone moves nothing.
+        added.Time = 1.23456;
+        Press(1.24);
+        Release(1.24);
+        Assert.Equal(1.23456, added.Time);
+        window.Close();
+
+        Point Pixel(double seconds) => strip.TranslatePoint(new Point(6 + seconds / 4 * (strip.Bounds.Width - 12), strip.Bounds.Height / 2), window)!.Value;
+        void Press(double seconds) => window.MouseDown(Pixel(seconds), Avalonia.Input.MouseButton.Left);
+        void Move(double seconds) => window.MouseMove(Pixel(seconds));
+        void Release(double seconds)
+        {
+            window.MouseUp(Pixel(seconds), Avalonia.Input.MouseButton.Left);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void Tooltips_stand_above_the_control_where_the_pointer_does_not_cover_them() =>
+        Assert.All((Avalonia.Controls.Control[])[new Avalonia.Controls.Button { [Avalonia.Controls.ToolTip.TipProperty] = "tip" }, new Help { Text = "help" }], c =>
+            Assert.Equal((Avalonia.Controls.PlacementMode.Top, -4.0), (Avalonia.Controls.ToolTip.GetPlacement(c), Avalonia.Controls.ToolTip.GetVerticalOffset(c))));
+
+    [Fact]
+    public void Masks_are_drawn_as_their_shape()
+    {
+        var inst = Installation.CreateUnscanned([new DeviceInfo("d", "virtual", "d", "D", 8, ColorFormat.Rgb)]);
+        for (int i = 0; i < 8; i++) inst.Leds[i].Position = new Vector3(i % 2 * 2, i / 2 % 2, i / 4);
+        var room = LedGeometry.From(inst); // 2 x 1 x 1 m
+        foreach (var led in inst.Leds) led.Position = led.Position with { Z = 0.5f };
+        var wall = LedGeometry.From(inst);
+
+        // A height band goes around the whole room; on a wall it is a rectangle.
+        var (low, high) = Bounds(new HeightBandMask(0.25f, 0.75f), room, false);
+        Assert.True(low.X < 0 && low.Z < 0 && high.X > 2 && high.Z > 1);
+        Assert.Equal((0.25f, 0.75f), (low.Y, high.Y));
+        Assert.Equal(4, Lines(new HeightBandMask(0.25f, 0.75f), wall, true)!.Count);
+
+        (low, high) = Bounds(new SliceMask(Axis.X, 1f, 0.5f, CoordinateUnit.Meters), room, false);
+        Assert.Equal((0.75f, 1.25f), (low.X, high.X));
+        Assert.Null(Lines(new SliceMask(Axis.Z, 0.5f, 0.5f), wall, true)); // cuts the depth: nothing to see from the front
+
+        (low, high) = Bounds(new BoxMask(new Vector3(0.5f, 0, 0), new Vector3(1, 0.5f, 9)), room, false);
+        Assert.Equal((new Vector3(1, 0, 0), new Vector3(2, 0.5f, 1.06f)), (low, high)); // no farther out than the room
+
+        // In percent a sphere is as wide as the room is; on a wall it is what it cuts out of it.
+        (low, high) = Bounds(new SphereMask(new Vector3(0.5f), 0.5f), room, false);
+        Near(new Vector3(0, 0, 0), low);
+        Near(new Vector3(2, 1, 1), high);
+        (low, high) = Bounds(new SphereMask(new Vector3(1, 0.5f, 0.1f), 0.5f, CoordinateUnit.Meters), wall, true);
+        Near(new Vector3(0.7f, 0.2f, 0.5f), low);
+        Near(new Vector3(1.3f, 0.8f, 0.5f), high);
+        Assert.Null(Lines(new SphereMask(new Vector3(1, 0.5f, -1f), 0.5f, CoordinateUnit.Meters), wall, true)); // it does not reach the wall
+
+        (low, _) = Bounds(new AngleSectorMask(-1, 1), room, false);
+        Assert.Equal(1, low.X, 4); // a wedge from the middle to +X
+        Assert.Null(Lines(new AngleSectorMask(-1, 1), wall, true));
+
+        // Every one of several masks; none for a mask that is no shape, or numbers that are none.
+        Assert.Equal(16, Lines(new AllMask([new HeightBandMask(0, 1), new AllMask([new HeightBandMask(0, 1), new ChainRangeMask("d", 0, 1), new HeightBandMask(0, 1)]), new HeightBandMask(0, 1)]), wall, true)!.Count);
+        Assert.Null(Lines(new ChainRangeMask("d", 0, 1), room, false));
+        Assert.Null(Lines(new SphereMask(new Vector3(float.NaN), float.NaN), room, false));
+        Assert.Null(Lines(null, room, false));
+
+        IReadOnlyList<ViewLine>? Lines(Mask? mask, LedGeometry geometry, bool flat) => PositionHandles.MaskLines(
+            new LayerViewModel(new Layer { Content = new Solid(), Mask = mask }, new EditorContext(new AppSettings(), change => change()) { Geometry = geometry }), geometry, flat);
+        (Vector3, Vector3) Bounds(Mask mask, LedGeometry geometry, bool flat)
+        {
+            var ends = Lines(mask, geometry, flat)!.SelectMany(l => new[] { l.A, l.B }).ToList();
+            return (ends.Aggregate(Vector3.Min), ends.Aggregate(Vector3.Max));
+        }
+        static void Near(Vector3 expected, Vector3 actual) => Assert.True(Vector3.Distance(expected, actual) < 0.01f, $"{expected} {actual}");
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
     public void Key_rows_fit_a_360_pixel_panel()
     {
         _vm.PreviewSeconds = 4;
@@ -1443,7 +1556,8 @@ public sealed class EffectEditorTests : IDisposable
         Press(strip.Bounds.Width - 1);
         Assert.Same(x.Keys[1], x.SelectedKey);
         Press(strip.Bounds.Width / 2);
-        Assert.Same(x.Keys[1], x.SelectedKey); // nothing there
+        Assert.Equal([0.0, 2, 4], x.Keys.Select(k => k.Time)); // nothing there: a new key
+        Assert.Same(x.Keys[1], x.SelectedKey);
 
         // Up and Down in a number box belong to the box: the other key is not picked and the box keeps the focus.
         boxes[0].Focus();

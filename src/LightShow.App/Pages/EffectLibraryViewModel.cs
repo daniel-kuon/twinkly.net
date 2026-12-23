@@ -61,6 +61,9 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
         }
     }
 
+    /// <summary>How long the effect plays that <see cref="SavePresetCommand"/> saves; its keys stretch with that.</summary>
+    public Func<double>? Seconds { get; set; }
+
     /// <summary>The effects that match <see cref="Search"/>, family by family.</summary>
     public ObservableCollection<EffectLibraryItem> Items { get; }
 
@@ -189,7 +192,7 @@ public sealed partial class EffectLibraryViewModel : ObservableObject
         try
         {
             bool replaced = _presets.All.Any(i => i.DisplayName.Equals(PresetName.Trim(), StringComparison.OrdinalIgnoreCase));
-            var info = _presets.Save(PresetName, effect);
+            var info = _presets.Save(PresetName, effect, Seconds?.Invoke() ?? 0);
             Show(info);
             _picked(info); // the screen adds the new settings, not the ones of a preset this replaced
             PresetStatus = replaced ? $"Preset '{info.DisplayName}' updated." : $"Saved as preset '{info.DisplayName}'.";

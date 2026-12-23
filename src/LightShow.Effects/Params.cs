@@ -88,7 +88,10 @@ public sealed record Keyframe(double Time, float Value, Easing Easing = Easing.L
 /// The keys are kept sorted by <see cref="Keyframe.Time"/> whatever order they are given or loaded in. Two keys at the same
 /// time make a step: the earlier one (in the given order) ends the ramp before it, the later one applies from that time on.
 /// Keys whose time or value is not a finite number are dropped, so the result is never NaN.</summary>
-public sealed record KeyframeParam(IReadOnlyList<Keyframe> Keys) : ParamValue
+/// <param name="Length">The keys stretch with the clip: their times are meant for a clip of this many seconds, and play
+/// slower or faster in a longer or shorter one. Null, or where nothing has a length (a scene): seconds as they are.</param>
+public sealed record KeyframeParam(IReadOnlyList<Keyframe> Keys,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Length = null) : ParamValue
 {
     public IReadOnlyList<Keyframe> Keys { get; init => field = Sorted(value); } = Sorted(Keys);
 
@@ -99,6 +102,7 @@ public sealed record KeyframeParam(IReadOnlyList<Keyframe> Keys) : ParamValue
     public override float Eval(EffectContext c, double localTime)
     {
         if (Keys.Count == 0) return 0f;
+        if (Length is > 0 and < double.PositiveInfinity and var made && c.Length > 0) localTime *= made / c.Length;
         if (localTime < Keys[0].Time) return Keys[0].Value;
         for (int i = 1; i < Keys.Count; i++)
         {

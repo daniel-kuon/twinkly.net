@@ -10,7 +10,7 @@ using LightShow.App.Pages;
 namespace LightShow.App.Controls;
 
 /// <summary>A parameter's keys as diamonds on a line from the clip's start to its end (half a diamond in from either
-/// edge). A press selects the key under the pointer.</summary>
+/// edge). A press selects the key under the pointer, a drag moves it in time, and a press beside the keys adds one there.</summary>
 public sealed class KeyStrip : Control
 {
     public static readonly StyledProperty<IList<KeyframeViewModel>?> KeysProperty =
@@ -19,6 +19,18 @@ public sealed class KeyStrip : Control
     public static readonly StyledProperty<double> SpanProperty = AvaloniaProperty.Register<KeyStrip, double>(nameof(Span));
     public static readonly StyledProperty<KeyframeViewModel?> SelectedKeyProperty =
         AvaloniaProperty.Register<KeyStrip, KeyframeViewModel?>(nameof(SelectedKey), defaultBindingMode: BindingMode.TwoWay);
+
+    /// <summary>Gets the time (seconds) a press beside the keys asks for a new key at.</summary>
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> AddCommandProperty =
+        AvaloniaProperty.Register<KeyStrip, System.Windows.Input.ICommand?>(nameof(AddCommand));
+    /// <summary>Runs when a key was let go after a drag.</summary>
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> MovedCommandProperty =
+        AvaloniaProperty.Register<KeyStrip, System.Windows.Input.ICommand?>(nameof(MovedCommand));
+
+    private static Cursor? _move;
+    private KeyframeViewModel? _dragged;
+    private double _pressed, _grab, _scale; // where the press was; from there to the key; the seconds the strip stands for
+    private bool _moved;
 
     private static readonly IBrush Track = new SolidColorBrush(Colors.Gray, 0.25);
     private readonly List<KeyframeViewModel> _watched = [];
@@ -29,6 +41,9 @@ public sealed class KeyStrip : Control
     public IList<KeyframeViewModel>? Keys { get => GetValue(KeysProperty); set => SetValue(KeysProperty, value); }
     public double Span { get => GetValue(SpanProperty); set => SetValue(SpanProperty, value); }
     public KeyframeViewModel? SelectedKey { get => GetValue(SelectedKeyProperty); set => SetValue(SelectedKeyProperty, value); }
+
+    public System.Windows.Input.ICommand? AddCommand { get => GetValue(AddCommandProperty); set => SetValue(AddCommandProperty, value); }
+    public System.Windows.Input.ICommand? MovedCommand { get => GetValue(MovedCommandProperty); set => SetValue(MovedCommandProperty, value); }
 
     /// <summary>The key drawn nearest to <paramref name="x"/> and within <paramref name="tolerance"/> pixels of it; -1 for none.
     /// The strip is as long as the latest of: <paramref name="span"/>, the last key, one second.</summary>
@@ -90,10 +105,64 @@ public sealed class KeyStrip : Control
     {
         base.OnPointerPressed(e);
         if (Keys is not { } keys) return;
-        int at = KeyAt([.. keys.Select(k => k.Time)], Span, Bounds.Width - 2 * Radius, e.GetPosition(this).X - Radius);
-        if (at < 0) return;
-        SelectedKey = keys[at];
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        double x = e.GetPosition(this).X;
+        _scale = Seconds([.. keys.Select(k => k.Time)], Span);
+        int at = At(x);
+        if (at < 0)
+        {
+            double time = TimeAt(x);
+            if (AddCommand?.CanExecute(time) != true) return;
+            AddCommand.Execute(time);
+            at = At(x);
+            if (at < 0) return;
+        }
+        SelectedKey = _dragged = keys[at];
+        (_pressed, _grab, _moved) = (x, Radius + _dragged.Time / _scale * (Bounds.Width - 2 * Radius) - x, false);
+        e.Pointer.Capture(this);
         e.Handled = true;
+    }
+
+    private int At(double x) => KeyAt([.. (Keys ?? []).Select(k => k.Time)], Span, Bounds.Width - 2 * Radius, x - Radius);
+
+    /// <summary>The time under that pixel, to a hundredth of a second and inside the strip.</summary>
+    private double TimeAt(double x) => Math.Clamp(Math.Round((x - Radius) / Math.Max(1, Bounds.Width - 2 * Radius) * _scale, 2), 0, _scale);
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        double x = e.GetPosition(this).X;
+        if (_dragged == null)
+        {
+            Cursor = At(x) >= 0 ? _move ??= new Cursor(StandardCursorType.SizeWestEast) : Cursor.Default;
+            return;
+        }
+        _moved |= Math.Abs(x - _pressed) > 2; // a click leaves the key's time as it is
+        if (_moved) _dragged.Time = TimeAt(x + _grab);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_dragged == null) return;
+        EndDrag();
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        EndDrag();
+    }
+
+    private void EndDrag()
+    {
+        bool moved = _dragged != null && _moved;
+        _dragged = null;
+        if (moved) MovedCommand?.Execute(null);
+        InvalidateVisual();
     }
 
     public override void Render(DrawingContext context)
@@ -105,7 +174,7 @@ public sealed class KeyStrip : Control
         var accent = this.TryFindResource("SystemAccentColor", ActualThemeVariant, out object? found) && found is Color c ? c : Colors.DodgerBlue;
         IBrush fill = new SolidColorBrush(accent);
         var selected = new Pen(this.TryFindResource("SystemControlForegroundBaseHighBrush", ActualThemeVariant, out found) && found is IBrush b ? b : Brushes.White, 2);
-        double seconds = Seconds([.. keys.Select(k => k.Time)], Span);
+        double seconds = _dragged != null ? _scale : Seconds([.. keys.Select(k => k.Time)], Span); // a drag does not stretch the strip
         foreach (var key in keys)
         {
             double x = r + key.Time / seconds * w;

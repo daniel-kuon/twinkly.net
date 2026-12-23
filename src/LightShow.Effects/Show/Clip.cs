@@ -12,6 +12,12 @@ public sealed class Clip
     public double FadeIn { get; set; }
     public double FadeOut { get; set; }
     public required Effect Content { get; set; }
+    /// <summary>The clip stands for a layer of a scene, which has no length its keys could stretch to
+    /// (<see cref="KeyframeParam.Length"/>). Not saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Endless { get; init; }
+    /// <summary>For a <see cref="Modifier"/>: the <see cref="Track.Id"/>s of the tracks it changes, wherever they are; the other
+    /// tracks stay as they are. Null: everything below it.</summary>
+    public List<string>? AppliesTo { get; set; }
 
     /// <summary>0..1 multiplier on the clip's alpha from its fades, <paramref name="localTime"/> seconds after its start.</summary>
     public float FadeAt(double localTime)
