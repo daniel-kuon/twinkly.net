@@ -17,6 +17,8 @@ dotnet build src/LightShow.App.Android -c Release -f net10.0-android
 adb install -r src/LightShow.App.Android/bin/Release/net10.0-android/net.lightshow.app-Signed.apk
 ```
 
+Or download the APK that GitHub builds (Actions, **Android APK**, a run, Artifacts); see the guide.
+
 Data is saved in `Documents\LightShow` (set `LIGHTSHOW_WORKSPACE` to use another folder; on Android it is the
 app's own files folder). Starting the app never lights anything.
 

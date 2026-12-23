@@ -90,6 +90,18 @@ adb devices
 adb install -r src/LightShow.App.Android/bin/Release/net10.0-android/net.lightshow.app-Signed.apk
 ```
 
+- Without building: the GitHub Action **Android APK** builds one for every pull request and every change of `main` under
+  `src/` (or by hand: Actions, Android APK, Run workflow). Open the run on GitHub, signed in, and download
+  `lightshow-<number>.apk` under Artifacts.
+- Android installs an update only if it is signed with the same key as the app on the phone; else uninstall first, which
+  deletes the app's data. The Action signs with the key in the repository secret `ANDROID_DEBUG_KEYSTORE` (the
+  `debug.keystore` of the PC that builds the app, as base64); without it every APK has a new key. On that PC, in
+  PowerShell:
+
+  ```
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:LOCALAPPDATA\Xamarin\Mono for Android\debug.keystore")) | gh secret set ANDROID_DEBUG_KEYSTORE --repo daniel-kuon/twinkly.net
+  ```
+
 - App id `net.lightshow.app`, label "LightShow". `adb uninstall net.lightshow.app` removes it together with its data.
 - For a debug build let the SDK deploy it: `dotnet build src/LightShow.App.Android -f net10.0-android -t:Install`.
   A Debug APK copied by hand with `adb install` may not start, because Debug builds can leave the assemblies out of

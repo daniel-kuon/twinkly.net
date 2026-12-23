@@ -1,0 +1,55 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', '.github/workflows/android-apk.yml']
+  pull_request:
+    paths: ['src/**', '.github/workflows/android-apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install the Android workload
+        run: dotnet workload install android
+
+      # Android only installs an update that is signed with the same key as the app on the phone. Without the secret
+      # (also for pull requests from forks, which never get it) the build makes a new key each time.
+      - name: Build the APK
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          sign=()
+          if [ -n "$KEYSTORE" ]; then
+            base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/debug.keystore"
+            sign=(-p:AndroidKeyStore=true "-p:AndroidSigningKeyStore=$RUNNER_TEMP/debug.keystore"
+                  -p:AndroidSigningKeyAlias=androiddebugkey -p:AndroidSigningKeyPass=android -p:AndroidSigningStorePass=android)
+          else
+            echo "::warning::No ANDROID_DEBUG_KEYSTORE secret: this APK has a key of its own, so the app must be uninstalled before it can be installed."
+          fi
+          dotnet build src/LightShow.App.Android -c Release -f net10.0-android "${sign[@]}"
+          mv src/LightShow.App.Android/bin/Release/net10.0-android/net.lightshow.app-Signed.apk "lightshow-${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: lightshow-${{ github.run_number }}.apk
+          archive: false
+          if-no-files-found: error
