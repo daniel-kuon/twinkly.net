@@ -10,7 +10,7 @@ using LightShow.Core;
 namespace LightShow.App.Pages;
 
 /// <summary>The steps of the "New lights" page.</summary>
-public enum SetupStep { Lights, Installation, Speed, Scan, Fix, Check, Done }
+public enum SetupStep { Lights, Installation, Speed, Scan, Done }
 
 /// <summary>A device of the device list with a tick: "set this one up".</summary>
 public sealed partial class SetupDevice(DeviceItemViewModel item, bool use) : ObservableObject
@@ -41,7 +41,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     private bool _switching;   // the step that was left is still stopping
     private bool _busy;        // Next is checking or writing
     private bool _searched;    // this run has searched the network
-    private bool _scanEntered; // the Scan screen's view model is entered (for one of the steps Scan, Fix, Check)
+    private bool _scanEntered; // the Scan screen's view model is entered (for the step Scan)
     private bool _enter;       // the page was shown while Next was at work: the step is entered when Next is done
     private bool _nameEdited, _settingName;
     private (ScanMode Mode, double Tree, double Wall)? _ownShape; // the shape picked for a new installation, while an existing one's shows
@@ -62,10 +62,6 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         scanPage.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanPageViewModel.IsSwitching)) Refresh(); };
         scanPage.Scan.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ScanViewModel.IsBusy)) Refresh(); };
         scanPage.Scan.Loaded += PushShape; // also after the question about another installation's unsaved stops was answered
-        scanPage.Correction.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(CorrectionViewModel.NeedsALook) or nameof(CorrectionViewModel.IsFlat)) OnPropertyChanged(nameof(Hint));
-        };
     }
 
     /// <summary>How long a step waits for the one before to stop; then it is entered anyway (as the shell's).</summary>
@@ -78,7 +74,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public bool HasCamera { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsLights), nameof(IsInstallation), nameof(IsSpeed), nameof(IsScan), nameof(IsFix), nameof(IsFixOrCheck), nameof(IsDone), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(IsLights), nameof(IsInstallation), nameof(IsSpeed), nameof(IsScan), nameof(IsDone), nameof(Hint))]
     public partial SetupStep Step { get; private set; }
     public IReadOnlyList<SetupStep> Steps { get; } = Enum.GetValues<SetupStep>();
     public static FuncValueConverter<SetupStep, string> StepLabel { get; } = new(s => $"{(int)s + 1} {s}");
@@ -87,8 +83,6 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public bool IsInstallation => Step == SetupStep.Installation;
     public bool IsSpeed => Step == SetupStep.Speed;
     public bool IsScan => Step == SetupStep.Scan;
-    public bool IsFix => Step == SetupStep.Fix;
-    public bool IsFixOrCheck => Step is SetupStep.Fix or SetupStep.Check;
     public bool IsDone => Step == SetupStep.Done;
 
     /// <summary>The step that was left is still stopping what it did, or Next is at work: nothing can be done meanwhile.</summary>
@@ -104,11 +98,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         SetupStep.Lights => "Tick the lights to set up. Test colors shows which string is which.",
         SetupStep.Installation => "Where do these lights hang? Name it and pick its shape.",
         SetupStep.Speed => "Optional: test how fast each controller shows frames. Next skips it.",
-        SetupStep.Scan => HasCamera ? "Capture the lights with the camera, then save." : "No camera here: press Scan later and scan on a phone.",
-        SetupStep.Fix => ScanPage.Correction.NeedsALook is var n && n == 0 ? "Nothing to fix: every LED was found."
-            : $"{n} LEDs need a look. Fix automatically, then check the rest in the list.",
-        SetupStep.Check => ScanPage.Correction.IsFlat ? "Switch the slice on and move it: the lit band should stay clean."
-            : "Stand where you did not scan from, then Capture and check.",
+        SetupStep.Scan => HasCamera ? "Start the camera and do what the line below it says. Next when you are done." : "No camera here: press Scan later and scan on a phone.",
         _ => "Ready. Pick what to do next.",
     };
 
@@ -166,12 +156,6 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>The installation the wizard works on, once Next of step 2 wrote it.</summary>
     public string? InstallationId { get; private set; }
 
-    // ----- step 5: fix -----
-
-    /// <summary>What the last "Fix automatically" did: what its camera pass said (how many LEDs it placed, or why it
-    /// could not run), then how many strays were put between their neighbours; null before it and after the step was left.</summary>
-    [ObservableProperty] public partial string? FixStatus { get; private set; }
-
     // ----- done, cancel -----
 
     /// <summary>What was set up, a line each.</summary>
@@ -198,7 +182,6 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         BackCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         ScanLaterCommand.NotifyCanExecuteChanged();
-        FixAllCommand.NotifyCanExecuteChanged();
         ContinueCommand.NotifyCanExecuteChanged();
         NotNowCommand.NotifyCanExecuteChanged();
     }
@@ -286,26 +269,11 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     // ponytail: the shape of ScanPageViewModel.SwitchAsync, copied (that code was just reviewed and is not touched).
     // A third copy is the moment to share one helper with the shell and the Scan screen.
 
-    private static bool IsScanPart(SetupStep step) => step is SetupStep.Scan or SetupStep.Fix or SetupStep.Check;
-
     /// <summary>Stops what the step does; when the task is done its lights are off.</summary>
-    /// <param name="to">The step that follows, or null when the wizard itself is left.</param>
-    private async Task Leave(SetupStep from, SetupStep? to)
+    private async Task Leave(SetupStep from)
     {
-        if (from == SetupStep.Fix)
+        if (from == SetupStep.Scan)
         {
-            // "Fix automatically" ends first (its camera pass switches the lights off as it ends); then what was
-            // corrected is saved, wherever the wizard goes from here.
-            FixAllCancelCommand.Execute(null);
-            try { await (FixAllCommand.ExecutionTask ?? Task.CompletedTask); }
-            catch (OperationCanceledException) { /* ended, as asked */ }
-            catch (Exception e) { Warn("Fix automatically failed: " + e.Message); } // the step is left all the same: its lights go off below
-            ScanPage.Correction.SaveCommand.Execute(null);
-            FixStatus = null;
-        }
-        if (IsScanPart(from))
-        {
-            if (to is { } next && IsScanPart(next)) return; // the Scan screen's own step change stops what its part did
             _scanEntered = false;
             await ScanPage.LeaveAsync();
             return;
@@ -325,9 +293,9 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     /// <summary>What the current step does has ended (its lights are off) when this returns, or <see cref="LeaveWait"/>
     /// is over: a step that hangs while stopping does not lock the wizard; what it still holds, it holds through the
     /// hardware lease. False if the step was left again meanwhile: that change goes on from here.</summary>
-    private async Task<bool> LeaveStepAsync(SetupStep? to)
+    private async Task<bool> LeaveStepAsync()
     {
-        var all = _leaving = Task.WhenAll(_leaving, Quiet(Leave(Step, to))); // also a step that was left before and is not done yet
+        var all = _leaving = Task.WhenAll(_leaving, Quiet(Leave(Step))); // also a step that was left before and is not done yet
         _switching = true;
         Refresh();
         try { await all.WaitAsync(LeaveWait); }
@@ -341,7 +309,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
 
     private async Task GoAsync(SetupStep to)
     {
-        if (await LeaveStepAsync(to)) Show(to);
+        if (await LeaveStepAsync()) Show(to);
     }
 
     /// <summary>The step shows; it is entered now if the page is showing, else when it is shown again.</summary>
@@ -373,9 +341,8 @@ public sealed partial class SetupWizardViewModel : PageViewModel
                 ShowShape();
                 if (ScannedWarning() is { } warning) Warning = warning; // else what is there stays (a step that was slow to stop)
                 break;
-            case SetupStep.Scan or SetupStep.Fix or SetupStep.Check:
-                // The Scan screen's own step change stops what the step before did (IsSwitching says when it is done).
-                ScanPage.Step = Step switch { SetupStep.Scan => ScanStep.Scan, SetupStep.Fix => ScanStep.Correct, _ => ScanStep.Check };
+            case SetupStep.Scan:
+                ScanPage.Step = ScanStep.Scan;
                 if (InstallationId is { } gone && Read(gone) == null)
                 {
                     // Deleted (on the Installations screen, while the wizard was left): nothing to scan and nothing
@@ -432,7 +399,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     public override Task LeaveAsync()
     {
         _isCurrent = false;
-        return Task.WhenAll(_leaving, Quiet(Leave(Step, null)));
+        return Task.WhenAll(_leaving, Quiet(Leave(Step)));
     }
 
     // ----- Back, Next -----
@@ -482,7 +449,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     {
         var ticked = Ticked.ToList();
         if (ticked.Count == 0) return Warn("Tick at least one device.");
-        if (!await LeaveStepAsync(SetupStep.Installation)) return false;
+        if (!await LeaveStepAsync()) return false;
         if (Devices.Busy() is { } busy) return Warn(busy); // e.g. a bake that goes on: its devices are not connected again under it
         foreach (var item in ticked)
         {
@@ -503,7 +470,12 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         var scan = ScanPage.Scan;
         if (InstallationId is { } id && scan.Selected?.Id == id)
         {
-            if (scan.Unsaved && scan.SaveCommand.CanExecute(null)) await scan.SaveCommand.ExecuteAsync(null); // never throws: what went wrong is its status
+            if (scan.Unsaved && scan.SaveCommand.CanExecute(null))
+            {
+                ScanPage.SaveNow(); // a correction that waits must not be written over the new scan later
+                await scan.SaveCommand.ExecuteAsync(null); // never throws: what went wrong is its status
+                if (!scan.Unsaved) ScanPage.Correction.Refresh();
+            }
             if (!scan.Unsaved && Read(id) is { } inst && InstallationsViewModel.StateOf(inst) == ScanState.Scanned) return true;
         }
         else if (InstallationId is { } mine && scan.ConfirmText == null && !scan.IsBusy && scan.Installations.FirstOrDefault(c => c.Id == mine) is { } choice)
@@ -574,32 +546,6 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         (InstallationId, _shape) = (choice.Id, null);
         Share(choice.Id);
         await GoAsync(SetupStep.Scan);
-    }
-
-    // ----- Fix automatically -----
-
-    private bool CanFix => IsFix && CanUse;
-
-    /// <summary>One press: looks for the LEDs the scan did not see with the camera (only with a camera and such LEDs;
-    /// this lights them one at a time), puts stray LEDs between their neighbours, and saves. Cancel ends the camera
-    /// pass (lights off) and leaves the rest undone.</summary>
-    [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanFix))]
-    private async Task FixAll(CancellationToken ct)
-    {
-        var correction = ScanPage.Correction;
-        if (InstallationId is not { } id || correction.Selected?.Id != id) return;
-        FixStatus = null;
-        correction.SaveCommand.Execute(null); // corrections that are pending: the file is what gets fixed
-        if (HasCamera && Read(id) is { } inst && GapFillService.Gaps(inst.Leds).Count > 0)
-        {
-            using var cancel = ct.Register(() => correction.FillGapsCancelCommand.Execute(null));
-            await correction.FillGapsCommand.ExecuteAsync(null); // never throws; the lights are off when it ends
-            FixStatus = Clip(correction.Status, 120);
-        }
-        if (ct.IsCancellationRequested || correction.Selected?.Id != id) return;
-        correction.PlaceStraysCommand.Execute(null);
-        FixStatus = Clip(FixStatus is { } pass ? $"{pass} {correction.Status}" : correction.Status, 120); // "Saved." comes next
-        correction.SaveCommand.Execute(null);
     }
 
     /// <summary>Writes the installation: a new one (the same file every time Next is pressed) or the ticked devices at
@@ -730,7 +676,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     [RelayCommand]
     private async Task RestartAsync()
     {
-        if (!await LeaveStepAsync(null)) return;
+        if (!await LeaveStepAsync()) return;
         Reset();
         if (_isCurrent) Enter();
     }
@@ -742,7 +688,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private async Task CancelAsync()
     {
-        if (!await LeaveStepAsync(null)) return;
+        if (!await LeaveStepAsync()) return;
         if (_createdId == null) End();
         else ConfirmText = $"Keep '{Clip(_createdName ?? "", 40)}' to finish later, or delete it?";
     }
@@ -793,7 +739,7 @@ public sealed partial class SetupWizardViewModel : PageViewModel
         Step = SetupStep.Lights;
         (InstallationId, _createdId, _createdName, _searched, _shape, _ownShape, _nameEdited) = (null, null, null, false, null, null, false);
         _ticks.Clear();
-        (ConfirmText, Warning, Summary, FixStatus, IsNew, ExistingChoice) = (null, null, "", null, true, null);
+        (ConfirmText, Warning, Summary, IsNew, ExistingChoice) = (null, null, "", true, null);
         SetName("");
     }
 }

@@ -133,6 +133,8 @@ public sealed class ShellViewTests : IDisposable
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
         shell.NavigateCommand.Execute("Scan");
         await Until(() => shell.CanInteract && !page.IsSwitching, "the Scan screen");
+        page.IsAdvanced = true;
+        await Until(() => !page.IsSwitching, "the advanced steps");
         page.Step = step;
         await Until(() => !page.IsSwitching, "the step to change");
     }

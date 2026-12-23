@@ -59,7 +59,7 @@ public sealed class ScanPageTests : IDisposable
     {
         var session = new DeviceSession((_, _) => _device, _time);
         return new ScanPageViewModel(new ScanViewModel(_ws, _settings, camera, session, _engine, a => a()) { HoldMs = 0, SettleTime = TimeSpan.Zero },
-            new CorrectionViewModel(_ws, _settings, _engine, session, camera, a => a())) { LeaveWait = leaveWait ?? TimeSpan.FromSeconds(5) };
+            new CorrectionViewModel(_ws, _settings, _engine, session, camera, a => a())) { LeaveWait = leaveWait ?? TimeSpan.FromSeconds(5), IsAdvanced = true };
     }
 
     private async Task Until(Func<bool> condition, string what = "the step to change")
@@ -264,6 +264,7 @@ public sealed class ScanPageTests : IDisposable
     {
         var shell = TestShell.Create(_ws, _settings);
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        page.IsAdvanced = true;
         shell.NavigateCommand.Execute("Scan");
         page.Step = ScanStep.Correct;
         shell.NavigateCommand.Execute("Installations");
@@ -285,6 +286,7 @@ public sealed class ScanPageTests : IDisposable
         window.Show();
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
         var picker = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "InstallationPicker");
+        page.IsAdvanced = true;
         shell.NavigateCommand.Execute("Scan");
         Dispatcher.UIThread.RunJobs();
         picker.SelectedItem = page.Scan.Installations.Single(i => i.Id == "b");
@@ -505,6 +507,7 @@ public sealed class ScanPageTests : IDisposable
         var window = new Window { Width = 1400, Height = 860, Content = new MainView { DataContext = shell } };
         window.Show();
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
+        page.IsAdvanced = true;
         shell.NavigateCommand.Execute("Scan");
         page.Step = ScanStep.Correct;
         await Until(() => !page.IsSwitching);

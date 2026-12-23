@@ -131,7 +131,7 @@ public sealed partial class GuidedScanViewModel : ObservableObject
             GuidePhase.Aim when tree => Scan.Guidance,
             GuidePhase.Aim => "Move the camera until all lights are in the picture, then hold it still.",
             GuidePhase.Scanning => "Scanning. Hold the camera still.",
-            GuidePhase.LineUp => "Drag the circles onto the lights. The mouse wheel makes them bigger or smaller.",
+            GuidePhase.LineUp => "Drag the circles onto the lights. The mouse wheel or two fingers make them bigger or smaller.",
             GuidePhase.Check when _fix == null && !IsFresh => "The camera's place is not known yet.",
             GuidePhase.Check => $"Does every circle sit on a light? {found}. Click a circle that is wrong.",
             GuidePhase.Searching => _fix == null ? "Finding the camera's place…" : "Looking for the missing LEDs…",
@@ -148,14 +148,14 @@ public sealed partial class GuidedScanViewModel : ObservableObject
                     : tree && Scan.Stops.Count > 0 ? [new("Remove last view", RemoveViewCommand), stop] : (IReadOnlyList<GuideAction>)[stop]),
             GuidePhase.Scanning => (null, [new("Stop scan", StopCommand)]),
             GuidePhase.LineUp => (new GuideAction("They fit", FitsCommand),
-                [new("Smaller", SmallerCommand), new("Larger", LargerCommand), new("Turn left", TurnLeftCommand), new("Turn right", TurnRightCommand), new("Scan from here", StartOverCommand), stop]),
+                [new("Try again", LocateCommand), new("Smaller", SmallerCommand), new("Larger", LargerCommand), new("Turn left", TurnLeftCommand), new("Turn right", TurnRightCommand), new("Scan from here", StartOverCommand), stop]),
             GuidePhase.Check => (_fix == null && !IsFresh ? new GuideAction("Find the camera's place", LocateCommand)
                     : missing > 0 ? new GuideAction("Find the missing LEDs", GoOnCommand) : new GuideAction("Done", GoOnCommand),
                 (IReadOnlyList<GuideAction>)[.. _fix == null ? [] : new GuideAction[] { new("Move the circles", LineUpCommand) },
                     new(tree ? "Add a side" : "Scan again", AgainCommand), new("Start over", StartOverCommand),
                     .. Correction.UndoCommand.CanExecute(null) && !IsFresh ? new GuideAction[] { new("Undo", UndoCommand) } : [], stop]),
             GuidePhase.Searching => (null, [new("Stop search", StopCommand)]),
-            _ => (null, _oneOnly ? [new("It is right", SkipCommand)] : [new("Skip", SkipCommand), new("Back", BackCommand), new("Finish", FinishCommand)]),
+            _ => (null, _oneOnly ? [new("It is right", SkipCommand)] : [new("Skip", SkipCommand), .. _at > 0 ? new GuideAction[] { new("Back", BackCommand) } : [], new("Finish", FinishCommand)]),
         };
         if (Phase == GuidePhase.Asking && !_oneOnly) Progress = 100.0 * _at / Math.Max(1, _queue.Count);
         else if (Phase != GuidePhase.Searching) Progress = null;
@@ -256,12 +256,16 @@ public sealed partial class GuidedScanViewModel : ObservableObject
             if (Scan.SavedView(inst) is { } view && (view.Width, view.Height) == (PictureWidth, PictureHeight)) _fix = Fix(view, inst.Leds, inst.Mode, inst.Calibration, out _);
             if (inst.Mode == ScanMode.Wall2D) _fix ??= CameraFix.Guess(inst.Leds, PictureWidth, PictureHeight);
         }
+        if (_fix == null)
+        {
+            await SettleAsync();
+            if (!string.IsNullOrEmpty(why)) Note = why;
+            return;
+        }
+        if (!_entered) return;
+        (_afterLineUp, ShowLights, Phase) = (then, true, GuidePhase.LineUp); // before the lights go on: what they say is not the user's to read
         if (!string.IsNullOrEmpty(why)) Note = why;
-        if (_fix == null) { await SettleAsync(); return; }
-        _afterLineUp = then;
-        ShowLights = true;
         if (!await Correction.ShowAllAsync(true)) Note = Correction.Status;
-        if (_entered) Phase = GuidePhase.LineUp;
     }
 
     [RelayCommand] private Task LineUp() => Run(_ => LineUpAsync("", _ => SettleAsync()));

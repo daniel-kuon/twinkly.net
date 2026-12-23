@@ -158,28 +158,12 @@
         </ScrollViewer>
       </Panel>
 
-      <!-- 4 Scan: the Scan screen's first step as it is -->
+      <!-- 4 Scan: the Scan screen as it is -->
       <Panel IsVisible="{Binding IsScan}">
-        <p:ScanView DataContext="{Binding ScanPage.Scan}" />
+        <p:ScanPageView DataContext="{Binding ScanPage}" />
       </Panel>
 
-      <!-- 5 Fix and 6 Check: the Scan screen's Correct and Check steps as they are -->
-      <DockPanel IsVisible="{Binding IsFixOrCheck}">
-        <!-- 5 Fix: one press for what can be fixed without looking -->
-        <WrapPanel DockPanel.Dock="Top" IsVisible="{Binding IsFix}">
-          <Button Content="Fix automatically" Classes="accent" Command="{Binding FixAllCommand}" Margin="0,0,8,8" />
-          <Button Content="Stop fixing" Command="{Binding FixAllCancelCommand}" IsVisible="{Binding FixAllCommand.IsRunning}" Margin="0,0,8,8" />
-          <c:Help Margin="4,0,12,8" Text="With a camera: looks for every LED the scan **did not see** (Fill gaps). Then puts uncertain or unseen LEDs that lie **far from their neighbours** on the line between them, and saves.&#10;**Undo** takes a step back. What is still red or orange is in the list below." />
-          <Border Classes="warning" Margin="0,0,0,8" IsVisible="{Binding HasCamera}">
-            <TextBlock Text="Lights LEDs one at a time. Keep the camera still where it sees the lights." />
-          </Border>
-        </WrapPanel>
-        <TextBlock Name="FixStatus" DockPanel.Dock="Top" Classes="hint" MaxWidth="Infinity" Margin="0,0,0,8" Text="{Binding FixStatus}"
-                   IsVisible="{Binding FixStatus, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <p:CorrectionView DataContext="{Binding ScanPage.Correction}" />
-      </DockPanel>
-
-      <!-- 7 Done -->
+      <!-- 5 Done -->
       <StackPanel IsVisible="{Binding IsDone}" Spacing="12">
         <TextBlock Name="Summary" Text="{Binding Summary}" />
         <WrapPanel>

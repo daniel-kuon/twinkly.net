@@ -80,6 +80,7 @@ public sealed class TopBarTests : IDisposable
     {
         var (window, shell) = Show();
         var scanPage = shell.Pages.OfType<ScanPageViewModel>().Single();
+        scanPage.IsAdvanced = true;
         foreach (var (title, step) in ((string, ScanStep)[])[("Scan", ScanStep.Scan), ("Scan", ScanStep.Correct), ("Show", default), ("Bake", default)])
         {
             shell.NavigateCommand.Execute(title);
@@ -222,6 +223,7 @@ public sealed class TopBarTests : IDisposable
         var (window, shell) = Show();
         var page = shell.Pages.OfType<ScanPageViewModel>().Single();
         var correct = page.Correction;
+        page.IsAdvanced = true;
         page.Step = ScanStep.Correct;
         shell.NavigateCommand.Execute("Scan");
         Dispatcher.UIThread.RunJobs();

@@ -68,7 +68,7 @@ public sealed class TextTests
             where Regex.IsMatch(command, @"(Cancel\w*Command|StopPlacingCommand)\}$")
             where !(e.File.EndsWith("SetupWizardView.axaml") && command == "{Binding CancelCommand}") // the wizard's own Cancel leaves it
             select e).ToList();
-        Assert.True(halting.Count >= 10, "The halting buttons were not found.");
+        Assert.True(halting.Count >= 9, "The halting buttons were not found.");
         Assert.Empty(halting.Where(e => !(Literal(e.Element, "Content")?.StartsWith("Stop ") ?? false)).Select(Where));
         Assert.Empty(halting.Where(e => e.Element.Attribute("IsVisible") == null).Select(Where)); // no disabled grey button
     }
@@ -78,10 +78,10 @@ public sealed class TextTests
     {
         var texts = Elements().SelectMany(e => new[] { "Text", "Content", "PlaceholderText" }.Select(n => Literal(e.Element, n))).OfType<string>().ToHashSet();
         string[] gone = ["Capture stop", "Remove last stop", "Unsaved stops", "Real lights", "Place copy", "Edit group", "Edit design…", "Group the selected clips",
-            "Preview a group", "Preview a device group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show."];
-        string[] there = ["Capture this view", "Stop capture", "Stop camera", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop fixing", "Stop baking", "Stop copying",
+            "Preview a group", "Preview a device group", "Saved in", "− Clips", "Groups", "Group name", "Keep", "Percent", "Remove this effect from the show.", "Stop fixing", "Fix automatically"];
+        string[] there = ["Capture this view", "Stop capture", "Stop camera", "Stop search", "Stop filling", "Stop placing", "Stop check", "Stop baking", "Stop copying",
             "Stop loading", "Delete effect…", "Delete the effect", "Edit effect…", "Clip groups", "Delete preset", "Keep it", "Delete it", "Continue setup", "Meters",
-            "Percent of the installation", "Preview a clip group", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group"];
+            "Percent of the installation", "Preview a clip group", "Name in formulas", "Unit", "On the real lights", "Delete the effect", "Place a copy at playhead", "Edit clip group", "Show scanned lights"];
         Assert.Equal("", string.Join(", ", gone.Where(texts.Contains)));
         Assert.Equal("", string.Join(", ", there.Where(t => !texts.Contains(t))));
         Assert.Contains(Elements(), e => Literal(e.Element, "Content") == "Delete the effect" && e.Element.Attribute("IsEnabled")?.Value == "{Binding Effects.IsDesignUnused}"); // off while clips or layers use it

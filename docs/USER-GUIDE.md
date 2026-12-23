@@ -11,16 +11,16 @@ in the navigation are groups:
 | **Setup** | **New lights** | A wizard from new lights to a checked scan. |
 | | **Devices** | The controllers, their addresses, the frame-rate test. |
 | | **Installations** | Which devices hang together (the tree, the wall), device groups. |
-| – | **Scan** | Three steps on one page: **1 Scan**, **2 Fix**, **3 Check**. |
+| – | **Scan** | One camera picture from the start to the last missing LED. **Advanced** has the single steps **1 Scan**, **2 Fix**, **3 Check**. |
 | – | **Show** | Effects, scenes, the timeline with its music, and the properties of what is selected. |
 | **Output** | **Bake** | Stores a stretch of the open show on the controllers as a movie. |
 | | **Backup** | The movies baked so far, and copying movies from the devices. |
 | – | **Settings** | Units, the workspace folder, packages (export and import). |
 
-Earlier versions had separate Correct, Effects, Timeline and Music screens. Fix (once called Correct) is now a step of **Scan**;
+Earlier versions had separate Correct, Effects, Timeline and Music screens. Fix (once called Correct) is now a step of **Scan** under **Advanced**;
 Effects, Timeline and Music are one screen, **Show**.
 
-On a phone the steps of Scan, Fix and Check scroll as one page: the side column first, then the camera picture and
+On a phone the **Advanced** steps of Scan scroll as one page: the side column first, then the camera picture and
 the 3D view below it. On Show, the side panels fold away on a small window (see Show).
 
 ### The top bar
@@ -46,7 +46,7 @@ Only safety warnings stay in view, in an amber box (flashing patterns, deleting 
 ### Rules that hold everywhere
 
 - Starting the app never lights anything. Lights come on only when you press something that says so (Identify,
-  Test colors, Capture this view, Fix automatically, ▶, Preview, a click in the effect list, "On the real lights",
+  Test colors, Start camera, Capture this view, ▶, Preview, a click in the effect list, "On the real lights",
   Start calibration, Bake). **On the real lights** is one checkbox (on Show, Fix and Check): it also plays on the
   lights, not only in the view.
 - Leaving a screen stops what that screen lit and switches the lights off; so does going to another step of Scan,
@@ -113,7 +113,7 @@ dotnet run --project src/LightShow.App.Desktop -- --off <ip>
 | `--scan` | A wall (2D) scan of one device, saved as an installation that is just that device (reused if it exists). Defaults: 1.0 m, `400+`, 0.5, camera 0, exposure -8. `400+` = hold 400 ms for the two reference pictures, then take each picture as soon as the camera shows the change; a plain number holds that long for every picture. |
 | `--dump <folder>` | With `--scan`: saves every captured picture and the decoder statistics. |
 | `--decode` | Runs the decoder again on a dump folder (no lights, no camera), prints why LEDs were dropped, writes `decoded.csv`. |
-| `--fill-gaps` | Fills the gaps of a saved scan (see Scan, Step 2, Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the file as it was before the first such save is kept beside it as `<id>.json.before-gaps` (later passes do not replace it; delete it to start a new one). **Ctrl+C** ends the pass and switches the lights off. |
+| `--fill-gaps` | Fills the gaps of a saved scan (see Scan, Advanced, Step 2, Filling gaps) and prints what was placed and why the rest was left. Defaults: camera 0, exposure -8, hold 400 ms. Nothing is written without `--save`; with it the installation is saved if every placed LED lies where its string neighbours are, and the file as it was before the first such save is kept beside it as `<id>.json.before-gaps` (later passes do not replace it; delete it to start a new one). **Ctrl+C** ends the pass and switches the lights off. |
 | `--cameras` | Lists the cameras by index. One shown with 0 formats is busy or stuck. |
 | `--off` | Switches a device off, e.g. after a killed scan. |
 
@@ -166,19 +166,10 @@ did not go on.
    so). **Next** saves the installation and makes it the one every screen works on.
 3. **Speed** (optional): per ticked device its frame timing and **Test…**, the frame-rate test (see Devices) in
    place of the list. **Next** without testing skips it.
-4. **Scan**: step 1 of the Scan screen (section 4), set to the shape and size of step 2. The button that ends a
-   capture is **Stop capture**, as there; while a capture runs the wizard's Cancel waits for it. **Next** saves a
-   result that is computed and not saved yet; without a saved scan it stays. **Scan later** (bottom bar, left of
+4. **Scan**: the Scan screen (section 4), set to the shape and size of step 2: camera, scan, missing LEDs.
+   **Next** saves a scan that is not saved yet; without a scan it stays. **Scan later** (bottom bar, left of
    **Back**) ends the wizard without a scan: the installation is kept.
-5. **Fix**: **Fix automatically** does what needs no looking, in one press: with a
-   camera it looks for the LEDs the scan did not see (Fill gaps, see Scan step 2), then puts uncertain or unseen
-   LEDs that lie far from their string neighbours on the line between them (they stay red: guesses), then saves.
-   The line below says what it did, or why the camera pass could not run. **Stop fixing** beside it ends the camera pass
-   and switches the lights off; the rest is then left undone. Below is the Fix step as on the Scan screen, for
-   single LEDs; **Undo** there takes the last step back (the strays are one step).
-6. **Check** (optional): the Check step as on the Scan screen (tree: **Capture and check** from a new spot; wall:
-   the slice).
-7. **Done**: what was set up (devices, LEDs, what the scan found, how many devices have a measured speed), and
+5. **Done**: what was set up (devices, LEDs, what the scan found, how many devices have a measured speed), and
    **Open Show**, **Scan screen**, **Set up more lights** (the wizard again from step 1).
 
 **Back** and **Next** first stop what the step lit; the next step can be used when the lights are off (a step that
@@ -190,9 +181,9 @@ What is saved when:
 - Devices: when they are found or added, as on the Devices screen.
 - The installation: on **Next** of step 2.
 - Frame timing: on the test's **Fit & save**.
-- The scan: on its **Save**, or on **Next** of step 4. Captured views that are not saved are kept as on the Scan
+- The scan: on **Find the missing LEDs** or **Done** in its step, or on **Next** of step 4. Captured views that are not saved are kept as on the Scan
   screen and offered again.
-- Corrections: on **Fix automatically**, on leaving step 5 or 6, and on the Fix step's own **Save**.
+- LEDs that were found or placed afterwards: at once.
 
 **Cancel** (bottom left) stops the step, ends the wizard and goes to Devices; the next visit starts at step 1.
 
@@ -228,8 +219,7 @@ What lights the string in the wizard, and nothing else does:
 | --- | --- |
 | Lights | **Test colors**: red, green, blue, white, then off. |
 | Speed | **Start** in the frame-rate test (it blinks and flashes; read its amber box). **Close (lights off)** ends it. |
-| Scan | **Capture this view** (flashing patterns). |
-| Fix | **Fix automatically** with a camera, **Fill gaps**, **Find camera**, **On the real lights**. |
+| Scan | **Start camera** (all lights on, some flash), **Start scan** (flashing patterns), **Find the missing LEDs** (one at a time). Under **Advanced** also the buttons of the single steps. |
 | Check | **Capture and check**, the slice switch. |
 
 Opening the wizard and the network search light nothing. Every Back, Next, Cancel and Scan later, leaving the
@@ -292,7 +282,7 @@ An installation is a named set of devices that hang together (the tree, the wall
 - **Device groups**: **Add group**, name it, tick its members. Effects can be limited to a group (mask "DeviceGroup"),
   e.g. "inner string" and "outer string".
 - **Duplicate** copies everything including positions. **Delete** removes the installation and its scan.
-- **Scan** opens the Scan screen (step 1) on the selected installation.
+- **Scan** opens the Scan screen on the selected installation.
 - The line under the name says **Not scanned**, **Scanned, N uncertain**, or **Devices changed, needs a rescan**.
   The last one appears when devices were ticked or unticked (or a device's LED count changed): LEDs of devices that
   stayed keep their positions, new ones have none, and the saved views no longer fit. Scan again from the start.
@@ -301,7 +291,47 @@ Every change here is saved at once.
 
 ## 4. Scan
 
-One page with three steps, picked with the buttons at the top: **1 Scan** (capture the lights with the camera),
+The screen is one camera picture, in colour and as large as the window lets it be. The line below it says what to do
+now, the highlighted button goes on. The mouse wheel (two fingers) zooms the picture, a drag moves it.
+
+1. Pick the installation in the top bar. Before a first scan also what it is: **Tree (3D, walk around it)** with its
+   height, or **Wall (2D, one picture)** with its width. Make the room dark.
+2. **Start camera**: the camera comes on and all lights light, so that you can point it. The camera is only on until
+   you are done, press **Stop camera** or leave the screen. The slider beside **Show scanned lights** makes the
+   picture darker or brighter: the lights should be small separate dots.
+3. **Start scan** (not yet scanned): the lights flash in patterns. Hold the camera still. A wall
+   needs one scan. For a tree walk an eighth of the way around and press **Scan this side**, about 8 times; **Enough
+   sides** goes on.
+4. **Does every circle sit on a light?** Each scanned LED is drawn as a circle: green measured, orange uncertain, red
+   not seen (a guess), blue placed by you. **Show scanned lights** switches them off and on. Click a circle that is
+   wrong: its LED blinks, click where it really is. (A scan that is new must be saved first: go on once.)
+5. **Find the missing LEDs** saves the scan and lights every missing LED alone. What the app sees it places itself.
+   For each LED it cannot place it asks: the LED blinks, click it in the picture, or **Skip** it. **Back** goes to
+   the one before, **Finish** ends it. The circles are hidden meanwhile.
+6. When nothing is left everything is saved, and lights and camera go off. A tree LED clicked or found from one side
+   only is orange: start the camera again on another side to measure it.
+
+#### An installation that is scanned already
+
+**Start camera** flashes a few known LEDs and works out where the camera stands, so the circles fit also after the
+camera was moved. If that does not work, the app says why. Point the camera at the
+lights, which are lit now, and press **Try again**; or line the circles up yourself: drag the circles onto the lights, the
+mouse wheel (two fingers) makes them bigger or smaller, **Smaller**, **Larger**, **Turn left** and **Turn right** do
+it in small steps. Then **They fit**. **Move the circles** starts the same by hand. For a tree this only works from about where a view was
+scanned: circles that are moved in the picture do not turn around the tree.
+
+- **Scan again** (wall): keeps every position there is and adds the LEDs that were missing, from wherever the camera
+  stands now. **Add a side** (tree): one more view; all positions are then computed again, and LEDs placed by hand
+  are lost (the app warns).
+- **Start over**: a new scan from nothing. What is saved stays until the new scan is saved.
+- **Undo** takes the last search or click back.
+
+**Advanced: single steps, 3D view, positions as numbers** (below the picture) shows the three steps this is made of,
+with everything there is to set.
+
+### Advanced
+
+Three steps, picked with the buttons at the top: **1 Scan** (capture the lights with the camera),
 **2 Fix** (fix single LEDs, fill gaps), **3 Check** (slice check, automatic check). The steps share the
 installation from the top bar and its point cloud. Going to another step stops what the step before lit.
 Fix and Check work on the same corrections: they are saved by **Save**, when you go back to step 1 and when

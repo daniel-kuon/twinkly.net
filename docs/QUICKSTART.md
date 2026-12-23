@@ -26,22 +26,18 @@ The installation picked in the bar at the top is the one every screen works on. 
 field explains it (hover, or click).
 
 On the first start the app opens **New lights**, a wizard that does steps 1 to 4 below in order: tick the lights,
-name the installation and pick its shape, (optionally) test the speed, scan, **Fix automatically**, check. Later it
+name the installation and pick its shape, (optionally) test the speed, scan. Later it
 is in the navigation and behind **Set up new lights…** on Devices and Installations. **Cancel** leaves it; the
 steps by hand:
 
 1. **Devices**: press **Search the network**, or type the controller's IP (e.g. `192.168.178.52`) and press **Add**.
    **Identify (blink)** or **Test colors** shows which string it is.
 2. **Installations**: **New**, give it a name, tick its devices. Then **Scan** (opens the Scan screen on it).
-3. **Scan**, step **1 Scan**: choose **Tree (3D, walk around it)** or **Wall (2D, one picture)** and enter the height
-   or width in meters. Darken the room. **Start camera**; with **Fixed exposure** on the picture should be dark with
-   the lights as small bright dots (slider left = darker). Capturing flashes the lights. Each place you take a
-   picture from is a **view**.
-   - Wall: stand in front, hold still, **Capture this view**, then **Save**.
-   - Tree: **Capture this view**, walk an eighth of the way around, capture again, about 8 times. The text above
-     the button says what to do next and the ring shows which sides are covered. Then **Save**.
-4. **Scan**, steps **2 Fix** and **3 Check** (optional): look at the orange and red LEDs, fix the wrong ones
-   or press **Fill gaps**, **Save**.
+3. **Scan**: choose **Tree (3D, walk around it)** or **Wall (2D, one picture)** and enter the height or width in
+   meters. Darken the room, press **Start camera** and point it at the lights. **Start scan** flashes them: hold still.
+   For a tree walk an eighth of the way around and press **Scan this side**, about 8 times, then **Enough sides**.
+4. Check that every circle in the picture sits on a light, then press **Find the missing LEDs**: the app looks for
+   each one, and asks you to click those it cannot place. After the last one all is saved and switched off.
 5. **Show**: double-click an effect in the list on the left (it becomes a clip on the timeline), tick **On the real
    lights** in the row above the lanes and press **▶**. **■** or **Turn off** in the top bar stops and switches the lights off. **◀|** and **|▶**
    step one frame; **Music…** picks a song for the timeline. **Save** in the top bar.
