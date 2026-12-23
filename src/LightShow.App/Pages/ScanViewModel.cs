@@ -370,8 +370,30 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
     /// <summary>The camera runs for this screen: it was started and shows its picture, or a capture uses it.</summary>
     [ObservableProperty] public partial bool CameraOn { get; private set; }
 
+    /// <summary>The guided scan goes on with the camera after a capture and a save, and stops it itself.</summary>
+    internal bool KeepCamera { get; set; }
+    /// <summary>The view captured last, if there is one that is part of the scan as it is in memory.</summary>
+    internal StopObservations? LastView => _stops.LastOrDefault();
+    internal ScanSolution? Solution => _solution;
+
+    /// <summary>The last view the installation was scanned from, if its devices are still the same.</summary>
+    internal StopObservations? SavedView(Installation inst)
+    {
+        try { return Selected is { } choice && _workspace.LoadStops(choice.Id) is { Demo: false } s && s.Chain.SequenceEqual(ScanSolver.Chain(inst)) ? s.Stops.LastOrDefault() : null; }
+        catch (Exception) { return null; } // only a help for lining up
+    }
+
+    /// <summary>Captures a view without making it part of the scan. Null if that failed: <see cref="Status"/> says why.</summary>
+    internal async Task<StopObservations?> CaptureViewAsync(CancellationToken ct)
+    {
+        StopObservations? seen = null;
+        if (!IsBusy && Selected is { } choice)
+            await Busy(async () => seen = (await CaptureAsync(_workspace.LoadInstallation(choice.Id), IsTree, demo: false, ct)).Observations);
+        return seen;
+    }
+
     /// <summary>Switches the camera off and its picture away. Never throws.</summary>
-    private async Task StopCameraAsync()
+    internal async Task StopCameraAsync()
     {
         if (_camera == null) return;
         try { await _camera.StopAsync().WaitAsync(CameraStartTimeout); }
@@ -511,6 +533,33 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         if (inst.Leds.Count == 0) throw new InvalidOperationException("The installation has no LEDs. Add a device to it first.");
         if (!(size > 0)) throw new InvalidOperationException(tree ? "The tree height must be above zero." : "The wall width must be above zero.");
 
+        var stop = await CaptureAsync(inst, tree, demo, ct);
+
+        var seen = stop.Observations;
+        if (tree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
+            throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier views are {_stops[0].Width} x {_stops[0].Height}: " +
+                                                "hold the camera the same way round as before (or start over).");
+        // A stop during which the camera moved would spoil a 3D solve; a wall has only this one picture, so it is shown.
+        if (tree && stop.Retake)
+            throw new InvalidOperationException($"The camera moved during this view, so it was not used. Hold it still (lean it on something) and capture " +
+                                                $"view {_stops.Count + 1} again from the same spot.");
+        if (seen.ById.Count == 0)
+            throw new InvalidOperationException("No LED could be identified in this view. Check that the camera sees the lights and the room is " +
+                                                "not too bright; try a lower brightness or a longer hold time.");
+        if (!tree) { _stops.Clear(); _angles.Clear(); }
+        // A wall needs one picture, so the camera is done. For a tree it stays on to aim the next view.
+        if (!tree && !demo && !stop.Retake && !KeepCamera) await StopCameraAsync();
+        _stops.Add(seen);
+        _angles.Add(null);
+        StopsChanged(choice.Id, inst, mode, size, demo); // before the solve: the stop is safe whatever happens next
+        await SolveAsync(inst, mode, size, ct);
+        StopsChanged(choice.Id, inst, mode, size, demo);
+        if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
+    });
+
+    /// <summary>Captures one view with the camera (or, in demo mode, a simulated one). The lights are off afterwards.</summary>
+    private async Task<StopResult> CaptureAsync(Installation inst, bool tree, bool demo, CancellationToken ct)
+    {
         var capture = new StopCaptureService { Warmup = SettleTime, WaitForChange = WaitForChange, Hold = TimeSpan.FromMilliseconds(Math.Max(0, HoldMs)), Brightness = (float)Brightness, RetakeDriftPixels = RetakeDriftPixels };
         void Progress(string s) => _post(() => Status = s);
         StopResult stop;
@@ -550,28 +599,8 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
         }
         if (SaveDebugFrames)
             await Task.Run(() => QuickScan.DumpStop(stop, Path.Combine(_workspace.Root, "scan-debug", DateTime.Now.ToString("yyyyMMdd-HHmmss"))), ct);
-
-        var seen = stop.Observations;
-        if (tree && _stops.Count > 0 && (seen.Width, seen.Height) != (_stops[0].Width, _stops[0].Height))
-            throw new InvalidOperationException($"This picture is {seen.Width} x {seen.Height}, the earlier views are {_stops[0].Width} x {_stops[0].Height}: " +
-                                                "hold the camera the same way round as before (or start over).");
-        // A stop during which the camera moved would spoil a 3D solve; a wall has only this one picture, so it is shown.
-        if (tree && stop.Retake)
-            throw new InvalidOperationException($"The camera moved during this view, so it was not used. Hold it still (lean it on something) and capture " +
-                                                $"view {_stops.Count + 1} again from the same spot.");
-        if (seen.ById.Count == 0)
-            throw new InvalidOperationException("No LED could be identified in this view. Check that the camera sees the lights and the room is " +
-                                                "not too bright; try a lower brightness or a longer hold time.");
-        if (!tree) { _stops.Clear(); _angles.Clear(); }
-        // A wall needs one picture, so the camera is done. For a tree it stays on to aim the next view.
-        if (!tree && !demo && !stop.Retake) await StopCameraAsync();
-        _stops.Add(seen);
-        _angles.Add(null);
-        StopsChanged(choice.Id, inst, mode, size, demo); // before the solve: the stop is safe whatever happens next
-        await SolveAsync(inst, mode, size, ct);
-        StopsChanged(choice.Id, inst, mode, size, demo);
-        if (stop.Retake) _post(() => Status += " The camera moved during the capture: if the picture looks wrong, hold it still and capture again.");
-    });
+        return stop;
+    }
 
     /// <summary>Solves the stops there are (off the UI thread) and shows the result; nothing is saved. If it fails,
     /// the stops keep where the last solve placed them.</summary>
@@ -673,7 +702,7 @@ public sealed partial class ScanViewModel : PageViewModel, IInstallationPage
             _workspace.SaveInstallation(choice.Id, inst);
             if (!demo) _workspace.DeleteStopsDraft(choice.Id);
             _settings.LastInstallationId = choice.Id;
-            if (!demo) _ = StopCameraAsync(); // the scan is done; never throws
+            if (!demo && !KeepCamera) _ = StopCameraAsync(); // the scan is done; never throws
             (RescanWarning, Unsaved) = (null, false);
             Status = $"Saved: {inst.Leds.Count(l => l.Status == LedStatus.Measured)} of {inst.Leds.Count} LEDs measured, {inst.Leds.Count(l => l.Status == LedStatus.Uncertain)} uncertain."
                      + (solution.Mode == ScanMode.Tree3D ? " To improve it later, come back and add a view." : "");

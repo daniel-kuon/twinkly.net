@@ -15,6 +15,8 @@ public sealed class GrayImage
     public int Width { get; }
     public int Height { get; }
     public byte[] Pixels { get; }
+    /// <summary>The same picture in colour (BGRA, 4 bytes a pixel) to look at, if the camera gave one; never used for measuring.</summary>
+    public byte[]? Bgra { get; init; }
 
     public byte this[int x, int y] => Pixels[y * Width + x];
 }

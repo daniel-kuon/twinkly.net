@@ -826,7 +826,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
 
     private void EndPlacing()
     {
-        (IsPlacing, _fix, CameraImage, Freeze) = (false, null, null, false);
+        (IsPlacing, _fix, CameraImage, Freeze, _oneByOne) = (false, null, null, false, false);
         _clickedHere.Clear();
     }
 
@@ -884,7 +884,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
             else
             {
                 Status = "Placed.";
-                SelectNextGap(index);
+                if (!_oneByOne) SelectNextGap(index);
             }
         }
         else if (LedPlacer.Disagree(lines))
@@ -941,7 +941,8 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
             {
                 _again = false;
                 if (_left) OnLights = false; // asked for after the screen was left: the switch does not stay on for the next visit
-                _sliceFrame = OnLights ? Slice.Frame((float)Math.Clamp(Brightness, 0.02, 1)) : null;
+                float level = (float)Math.Clamp(Brightness, 0.02, 1);
+                _sliceFrame = !OnLights ? null : AllOn ? [.. Enumerable.Repeat(Rgb.White * level, _inst?.Leds.Count ?? 0)] : Slice.Frame(level);
                 _blink = OnLights && HasSelection ? SelectedIndex : -1;
                 bool want = !_left && _inst != null && (_sliceFrame != null || _blink >= 0);
                 if (want && !_mine)
@@ -984,6 +985,7 @@ public sealed partial class CorrectionViewModel : PageViewModel, IInstallationPa
     public override async Task LeaveAsync()
     {
         _left = true; // first: whatever ends late from here on lights nothing
+        AllOn = false;
         try
         {
             Verification.CaptureCancelCommand.Execute(null);

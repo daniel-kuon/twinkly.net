@@ -1,0 +1,72 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Pages.GuidedScanView"
+             x:DataType="p:GuidedScanViewModel">
+  <DockPanel>
+    <!-- What is scanned: only until the scan has begun. -->
+    <WrapPanel Name="SetUp" DockPanel.Dock="Top" IsVisible="{Binding CanSetUp}">
+      <ComboBox Name="ModeBox" SelectedIndex="{Binding Scan.ModeIndex}" Margin="0,0,12,8">
+        <ComboBoxItem Content="Tree (3D, walk around it)" />
+        <ComboBoxItem Content="Wall (2D, one picture)" />
+      </ComboBox>
+      <StackPanel Orientation="Horizontal" Margin="0,0,12,8" IsVisible="{Binding Scan.IsTree}" ToolTip.Tip="Height of the lit part of the tree: the scan is scaled to it">
+        <TextBlock Text="Tree height" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <TextBox Classes="num" Width="80" Text="{Binding Scan.TreeHeight, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+        <TextBlock Classes="unit" Text="m" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Margin="0,0,12,8" IsVisible="{Binding !Scan.IsTree}" ToolTip.Tip="Width of the lit area: the scan is scaled to it">
+        <TextBlock Text="Wall width" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <TextBox Classes="num" Width="80" Text="{Binding Scan.WallWidth, Converter={x:Static c:NumberText.Three}, UpdateSourceTrigger=LostFocus}" />
+        <TextBlock Classes="unit" Text="m" />
+      </StackPanel>
+      <ComboBox Name="CameraBox" ItemsSource="{Binding Scan.Cameras}" SelectedIndex="{Binding Scan.CameraIndex}" Margin="0,0,12,8"
+                IsVisible="{Binding !!Scan.Cameras.Count}" />
+    </WrapPanel>
+
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="question" IsVisible="{Binding Scan.ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <WrapPanel>
+          <TextBlock Text="{Binding Scan.ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" Margin="0,0,8,0" />
+          <Button Content="Yes" Command="{Binding ConfirmCommand}" Margin="0,0,8,0" />
+          <Button Content="No" Command="{Binding Scan.DismissCommand}" />
+        </WrapPanel>
+      </Border>
+      <TextBlock Name="Say" Text="{Binding Say}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
+      <TextBlock Name="Note" Text="{Binding Note}" TextWrapping="Wrap" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      <ProgressBar Name="SearchProgress" Minimum="0" Maximum="100" Value="{Binding Progress, TargetNullValue=0}" IsVisible="{Binding Progress, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <WrapPanel>
+        <Button Name="MainButton" Classes="accent" Content="{Binding Main.Label}" Command="{Binding Main.Command}" Margin="0,0,8,0"
+                IsVisible="{Binding Main, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ItemsControl Name="OtherButtons" ItemsSource="{Binding Others}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="p:GuideAction">
+              <Button Content="{Binding Label}" Command="{Binding Command}" Margin="0,0,8,0" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </WrapPanel>
+      <WrapPanel IsVisible="{Binding Scan.CameraOn}">
+        <CheckBox Name="ShowLightsBox" Content="Show scanned lights" IsChecked="{Binding ShowLights}" Margin="0,0,12,0"
+                  IsEnabled="{Binding Lights, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <c:Help Margin="0,0,16,0" Text="Circles where the scan has each LED: **green** measured, **orange** uncertain, **red** not seen (a guess), **blue** placed by you.&#10;The mouse wheel zooms the picture, a drag moves it." />
+        <CheckBox Content="{x:Static p:ScanViewModel.ExposureLabel}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}"
+                  IsChecked="{Binding Scan.ManualExposure}" IsVisible="{Binding Scan.CanSetExposure}" Margin="0,0,8,0" />
+        <Slider Width="180" Minimum="{Binding Scan.ExposureMin}" Maximum="{Binding Scan.ExposureMax}" Value="{Binding Scan.Exposure}" TickFrequency="1"
+                IsSnapToTickEnabled="True" IsVisible="{Binding Scan.CanSetExposure}" IsEnabled="{Binding Scan.ManualExposure}" ToolTip.Tip="{x:Static p:ScanViewModel.ExposureTip}" />
+      </WrapPanel>
+    </StackPanel>
+
+    <!-- The camera, as large as the window lets it be -->
+    <Border Background="Black" MinHeight="160">
+      <p:GrayImageView Name="Picture" Source="{Binding Scan.Preview}" Lights="{Binding Lights}" ShowLights="{Binding ShowLights}"
+                       ClickCommand="{Binding ClickCommand}" MoveCommand="{Binding MoveCommand}" IsLiningUp="{Binding IsLiningUp}" Cursor="Cross" />
+    </Border>
+  </DockPanel>
+</UserControl>

@@ -19,6 +19,8 @@ public sealed record GapFillResult(IReadOnlyDictionary<int, GapPlacement> Placed
 {
     /// <summary>Why a gap stays, in a few words, for the gaps the pass looked at.</summary>
     public IReadOnlyDictionary<int, string> Why { get; init; } = new Dictionary<int, string>();
+    /// <summary>Where the camera stood at the end of the pass; null if that could not be worked out.</summary>
+    public CameraFix? Fix { get; init; }
 
     public string Summary
     {
@@ -70,6 +72,9 @@ public sealed class GapFillService
 
     /// <summary>How long the devices get to switch off when the first try at the end of a pass failed.</summary>
     public TimeSpan OffRetryLimit { get; set; } = TimeSpan.FromSeconds(6);
+
+    /// <summary>Told which LED is looked for: how many were before it, of how many.</summary>
+    public Action<int, int>? Looking { get; set; }
 
     private volatile bool _lightsMayBeOn;
 
@@ -142,8 +147,11 @@ public sealed class GapFillService
     /// <param name="devices">Connected devices by id.</param>
     /// <param name="camera">Running.</param>
     /// <param name="rays">Lines of sight per LED from earlier passes at other camera positions (tree); this pass adds its own.</param>
+    /// <param name="known">Where the camera stands, if that is known already or was lined up by hand: it is only
+    /// checked, not worked out from the beginning.</param>
+    /// <param name="keepOnCancel">Cancelling ends the pass early with what it placed so far instead of throwing.</param>
     public async Task<GapFillResult> FillAsync(Installation inst, IReadOnlyDictionary<string, ILightDevice> devices, ICameraSource camera,
-        IDictionary<int, List<LedRay>> rays, Action<string>? progress = null, CancellationToken ct = default)
+        IDictionary<int, List<LedRay>> rays, Action<string>? progress = null, CancellationToken ct = default, CameraFix? known = null, bool keepOnCancel = false)
     {
         var gaps = Gaps(inst.Leds);
         var placed = new Dictionary<int, GapPlacement>();
@@ -157,7 +165,7 @@ public sealed class GapFillService
         var pass = new Pass(this, inst, devices, camera, progress, ct);
         try
         {
-            await pass.StartAsync();
+            await pass.StartAsync(known);
             for (int moves = 0; done < gaps.Count;)
             {
                 int[] batch = [.. gaps.Skip(done).Take(BatchSize)];
@@ -166,6 +174,7 @@ public sealed class GapFillService
                 for (int i = 0; i < batch.Length; i++)
                 {
                     progress?.Invoke($"Looking for LED {done + i + 1} of {gaps.Count}…");
+                    Looking?.Invoke(done + i, gaps.Count);
                     var (pixel, lights) = await pass.SingleAsync(batch[i], dark);
                     if (pixel is { } at) found[batch[i]] = at;
                     else why[batch[i]] = lights == 0 ? "not seen" : "not clear which light";
@@ -224,6 +233,7 @@ public sealed class GapFillService
         // The camera's place could not be worked out, or the lights or the camera stopped answering: what was placed
         // until then is good. (A cancellation is neither.)
         catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException) { aborted = e.Message; }
+        catch (OperationCanceledException) when (keepOnCancel) { aborted = "Stopped."; }
         finally { await pass.EndAsync(); }
 
         foreach (int led in AwayFromNeighbours(inst.Leds, placed.Where(p => p.Value.Certain).Select(p => p.Key).ToArray(), NeighbourFitFactor,
@@ -233,7 +243,7 @@ public sealed class GapFillService
             if (added.Remove(led)) rays[led].RemoveAt(rays[led].Count - 1);
             why[led] = "away from their neighbours";
         }
-        return new GapFillResult(placed, [.. gaps.Where(g => !placed.ContainsKey(g))], aborted) { Why = why };
+        return new GapFillResult(placed, [.. gaps.Where(g => !placed.ContainsKey(g))], aborted) { Why = why, Fix = pass.Fix };
     }
 
     /// <summary>Up to <paramref name="count"/> placed LEDs spread over the installation: the one farthest from the
@@ -262,20 +272,34 @@ public sealed class GapFillService
         private readonly Rgb[] _frame = new Rgb[inst.Leds.Count];
         private Dictionary<int, Vector2> _together = []; // the anchors as they look when all are lit at once
         private (int Width, int Height)? _size;
+        private bool _unchecked; // lined up by hand, and too few known LEDs are seen to watch whether the camera moves
 
         public CameraFix Fix { get; private set; } = null!;
 
-        public async Task StartAsync()
+        /// <summary>Checks a place that is known already (moved a little, or lined up roughly by hand) by lighting known
+        /// LEDs together, and works it out again from where they are. False if that does not do.</summary>
+        private async Task<bool> CheckAsync(CameraFix known, IReadOnlyList<int> anchors)
+        {
+            var dark = await ShotAsync(_ => false);
+            _together = await TogetherAsync(dark, anchors.Select(i => (Led: i, Pixel: known.PixelOf(inst.Leds[i].Position)))
+                .Where(a => a.Pixel is { } p && p.X >= 0 && p.Y >= 0 && p.X < dark.Width && p.Y < dark.Height).ToDictionary(a => a.Led, a => a.Pixel!.Value));
+            if (CameraFix.From(inst.Leds, inst.Mode, inst.Calibration, _together, dark.Width, dark.Height, out string _) is { } fix) Fix = fix;
+            else if (known.IsByHand) (Fix, _unchecked) = (known, true); // the user says so
+            else return false;
+            return true;
+        }
+
+        public async Task StartAsync(CameraFix? known = null)
         {
             int wanted = inst.Mode == ScanMode.Wall2D ? s.WallAnchors : s.TreeAnchors;
             int[] candidates = Spread(inst.Leds, wanted * s.AnchorTries);
-            if (candidates.Length < CameraFix.MinLeds(inst.Mode))
+            if (candidates.Length < CameraFix.MinLeds(inst.Mode) && known is not { IsByHand: true })
                 throw new InvalidOperationException("Too few LEDs have a measured position to tell where the camera stands. Scan the installation first.");
             progress?.Invoke("Lights on…");
             await ShowAsync(candidates.Take(wanted).Contains);
             await Task.Delay(s.Warmup, ct);
             camera.LockExposureAndWhiteBalance(); // best effort
-            await LocateAsync(candidates, wanted);
+            if (known == null || !await CheckAsync(known, [.. candidates.Take(2 * wanted)])) await LocateAsync(candidates, wanted);
         }
 
         /// <summary>Lights off (never throws), camera unlocked. A switch-off that fails is tried once more with more
@@ -375,6 +399,7 @@ public sealed class GapFillService
         /// fewer than half of them are still found.</summary>
         public async Task<float> DriftAsync(GrayImage dark)
         {
+            if (_unchecked) return 0;
             var now = await TogetherAsync(dark, _together);
             if (now.Count < CameraFix.MinLeds(inst.Mode) || 2 * now.Count < _together.Count) return float.PositiveInfinity;
             float[] moved = [.. now.Select(n => Vector2.Distance(n.Value, _together[n.Key])).Order()];

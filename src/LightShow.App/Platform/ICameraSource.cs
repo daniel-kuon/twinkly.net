@@ -34,6 +34,7 @@ public interface ICameraSource
     int Orientation { get; }
     /// <summary>The first frame that arrives after this call.</summary>
     Task<GrayImage> NextFrameAsync(CancellationToken ct = default);
-    /// <summary>Every frame, raised on the camera's own thread.</summary>
+    /// <summary>The frames to show, in colour (<see cref="GrayImage.Bgra"/>) where the camera has it, raised on the camera's
+    /// own thread. A source may leave some out; <see cref="NextFrameAsync"/> gives every one, gray only.</summary>
     event Action<GrayImage>? FrameArrived;
 }

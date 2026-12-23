@@ -133,8 +133,11 @@ public sealed class FlashCapCameraSource : ICameraSource
             var image = new GrayImage(w, h, gray);
             TaskCompletionSource<GrayImage>? waiting;
             lock (_gate) (waiting, _next) = (_next, null);
-            waiting?.TrySetResult(image);
-            FrameArrived?.Invoke(image);
+            waiting?.TrySetResult(image); // gray only: a scan keeps dozens of these
+            if (FrameArrived is not { } show) return;
+            var color = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) src.Slice(y * stride, w * 4).CopyTo(color.AsSpan(y * w * 4));
+            show(new GrayImage(w, h, gray) { Bgra = color });
         }
         catch (Exception)
         {

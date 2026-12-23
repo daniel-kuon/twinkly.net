@@ -20,6 +20,38 @@ public static class FrameOps
         return new GrayImage(width, height, pixels);
     }
 
+    /// <summary>A YUV 4:2:0 camera frame in colour (BGRA). <paramref name="y"/> is the full-size brightness plane without
+    /// padding; the colour planes have a quarter of the pixels, with the given strides.</summary>
+    public static byte[] ToBgra(ReadOnlySpan<byte> y, ReadOnlySpan<byte> u, ReadOnlySpan<byte> v, int width, int height, int rowStride, int pixelStride)
+    {
+        var to = new byte[width * height * 4];
+        for (int row = 0, i = 0; row < height; row++)
+            for (int x = 0; x < width; x++, i++)
+            {
+                int c = row / 2 * rowStride + x / 2 * pixelStride, l = y[i], cb = u[c] - 128, cr = v[c] - 128; // JPEG range, as Android's cameras give it
+                to[4 * i] = (byte)Math.Clamp(l + (454 * cb >> 8), 0, 255);
+                to[4 * i + 1] = (byte)Math.Clamp(l - (88 * cb + 183 * cr >> 8), 0, 255);
+                to[4 * i + 2] = (byte)Math.Clamp(l + (359 * cr >> 8), 0, 255);
+                to[4 * i + 3] = 255;
+            }
+        return to;
+    }
+
+    /// <summary>A BGRA picture turned clockwise by 0, 90, 180 or 270 degrees, as <see cref="Rotate"/>.</summary>
+    public static byte[] RotateBgra(byte[] bgra, int width, int height, int degreesClockwise)
+    {
+        int turn = ((degreesClockwise % 360) + 360) % 360;
+        if (turn == 0) return bgra;
+        var from = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bgra.AsSpan());
+        var turned = new byte[bgra.Length];
+        var to = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(turned.AsSpan());
+        for (int y = 0, i = 0; y < height; y++)
+            for (int x = 0; x < width; x++, i++)
+                to[turn switch { 90 => x * height + (height - 1 - y), 180 => from.Length - 1 - i, 270 => (width - 1 - x) * height + y,
+                    _ => throw new ArgumentException("Only quarter turns.", nameof(degreesClockwise)) }] = from[i];
+        return turned;
+    }
+
     /// <summary>The image turned clockwise by 0, 90, 180 or 270 degrees.</summary>
     public static GrayImage Rotate(GrayImage src, int degreesClockwise)
     {

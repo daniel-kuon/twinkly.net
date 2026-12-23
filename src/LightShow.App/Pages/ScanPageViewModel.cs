@@ -8,7 +8,8 @@ namespace LightShow.App.Pages;
 /// <summary>The steps of the Scan screen.</summary>
 public enum ScanStep { Scan, Correct, Check }
 
-/// <summary>The Scan screen: the scan wizard (<see cref="Scan"/>) and the correction with its checks
+/// <summary>The Scan screen. It shows the guided scan (<see cref="Guided"/>): one process on the camera picture, for
+/// which both parts are entered at once. With <see cref="IsAdvanced"/> it shows their own steps instead: the scan wizard (<see cref="Scan"/>) and the correction with its checks
 /// (<see cref="Correction"/>) as steps of one page, on one installation. The step that shows is the one that is
 /// entered; changing between the wizard and the correction stops what the one that is left does (a capture, the
 /// blinking LED, the slice) before the other is entered, so the two never drive the lights at once.</summary>
@@ -20,7 +21,7 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
 
     public ScanPageViewModel(ScanViewModel scan, CorrectionViewModel correction) : base("Scan")
     {
-        (Scan, Correction) = (scan, correction);
+        (Scan, Correction, Guided) = (scan, correction, new GuidedScanViewModel(scan, correction));
         scan.PropertyChanged += (_, e) => PartChanged(scan, e.PropertyName);
         correction.PropertyChanged += (_, e) => PartChanged(correction, e.PropertyName);
     }
@@ -30,6 +31,20 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
 
     public ScanViewModel Scan { get; }
     public CorrectionViewModel Correction { get; }
+    public GuidedScanViewModel Guided { get; }
+
+    /// <summary>The single steps with the 3D view, positions as numbers, the list of LEDs and the checks, instead of the guided scan.</summary>
+    [ObservableProperty] public partial bool IsAdvanced { get; set; }
+
+    partial void OnIsAdvancedChanged(bool value)
+    {
+        Step = ScanStep.Scan; // the guided scan has no steps; the advanced ones begin with the first
+        OnPropertyChanged(nameof(Installations)); // both have the scan's now
+        _enter = true;
+        if (_isCurrent) _ = SwitchAsync(LeavePartsAsync());
+    }
+
+    private Task LeavePartsAsync() => Task.WhenAll(Guided.LeaveAsync(), Scan.LeaveAsync(), Correction.LeaveAsync());
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsScanStep))]
     public partial ScanStep Step { get; set; }
@@ -61,9 +76,9 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
             foreach (string name in Scan.Cameras) Correction.Verification.Cameras.Add(name);
             Correction.Verification.CameraIndex = Scan.CameraIndex;
         }
-        if (!_isCurrent)
+        if (!_isCurrent || !IsAdvanced)
         {
-            _enter |= otherPart; // nothing runs: Entered() enters the step later
+            _enter |= otherPart; // nothing runs, or both parts are left: they are entered later
             return;
         }
         _enter |= otherPart;
@@ -98,7 +113,13 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
     private void Enter()
     {
         _enter = false;
-        Active.Entered();
+        if (IsAdvanced) Active.Entered();
+        else
+        {
+            Scan.Entered();
+            Correction.Entered();
+            Guided.Entered();
+        }
         OnPropertyChanged(nameof(Selected));
     }
 
@@ -116,7 +137,7 @@ public sealed partial class ScanPageViewModel : PageViewModel, IInstallationPage
     public override Task LeaveAsync()
     {
         _isCurrent = false;
-        return Task.WhenAll(Scan.LeaveAsync(), Correction.LeaveAsync());
+        return LeavePartsAsync();
     }
 
     // ----- installation (the top bar): the part's that shows -----

@@ -19,11 +19,33 @@ public sealed class CameraFix
     private readonly Similarity2D _toWall, _toPicture; // wall: (u, −v) ↔ (x, y)
     private readonly Scene? _scene;                     // tree: one posed camera
     private readonly double _cx, _cy;
+    private readonly Similarity2D _moved = Similarity2D.Identity; // by hand, in the picture
 
     private CameraFix(Similarity2D toWall) => (_toWall, _toPicture) = (toWall, toWall.Inverse());
     private CameraFix(Scene scene, double cx, double cy) => (_scene, _cx, _cy) = (scene, cx, cy);
 
     public bool IsWall => _scene == null;
+    /// <summary>Lined up by the user (<see cref="Moved"/>, <see cref="Guess"/>), not measured.</summary>
+    public bool IsByHand { get; private init; }
+
+    /// <summary>The same place with everything shown shifted, scaled and turned in the picture: the user lines the known
+    /// LEDs up with the lights. For a tree that is an approximation, good for a camera that stands nearly where it stood.</summary>
+    public CameraFix Moved(Similarity2D inPicture) => new(this, _moved.Then(inPicture)) { IsByHand = true };
+
+    private CameraFix(CameraFix of, Similarity2D moved) =>
+        (_toWall, _toPicture, _scene, _cx, _cy, _moved) = (of._toWall, of._toPicture, of._scene, of._cx, of._cy, moved);
+
+    /// <summary>A wall seen straight on that fills most of the picture: something to line up by hand when nothing is
+    /// known about the camera. Null without two LEDs in different places.</summary>
+    public static CameraFix? Guess(IReadOnlyList<Led> leds, int width, int height)
+    {
+        if (leds.Count == 0 || width <= 0 || height <= 0) return null;
+        Vector2 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (var l in leds) (min, max) = (Vector2.Min(min, new(l.Position.X, l.Position.Y)), Vector2.Max(max, new(l.Position.X, l.Position.Y)));
+        float metersPerPixel = Math.Max((max.X - min.X) / width, (max.Y - min.Y) / height) / 0.8f;
+        if (!(metersPerPixel > 0) || !float.IsFinite(metersPerPixel)) return null;
+        return new CameraFix(new Similarity2D(metersPerPixel, 0, (min + max) / 2 - metersPerPixel * new Vector2(width / 2f, -height / 2f))) { IsByHand = true };
+    }
     /// <summary>The known LEDs that are seen where the fix says they should be.</summary>
     public IReadOnlyList<int> Agreeing { get; private init; } = [];
 
@@ -96,15 +118,16 @@ public sealed class CameraFix
         if (_scene == null)
         {
             var p = _toPicture.Apply(new Vector2(position.X, position.Y));
-            return new Vector2(p.X, -p.Y);
+            return _moved.Apply(new Vector2(p.X, -p.Y));
         }
         return _scene.Project(_scene.Cams[0]!, new V3(position.X, position.Y, position.Z), out double u, out double v)
-            ? new Vector2((float)(u + _cx), (float)(v + _cy)) : null;
+            ? _moved.Apply(new Vector2((float)(u + _cx), (float)(v + _cy))) : null;
     }
 
     /// <summary>The line of sight through a pixel.</summary>
     public LedRay Ray(Vector2 pixel)
     {
+        pixel = _moved.Inverse().Apply(pixel);
         if (_scene == null)
         {
             var p = _toWall.Apply(new Vector2(pixel.X, -pixel.Y));

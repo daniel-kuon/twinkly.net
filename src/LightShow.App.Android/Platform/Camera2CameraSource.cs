@@ -42,6 +42,7 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
     private byte[] _plane = [];
     private int _sensorOrientation, _orientation;
     private bool _front;
+    private long _shown;
 
     public event Action<GrayImage>? FrameArrived;
     public bool IsRunning => _session != null;
@@ -220,8 +221,20 @@ public sealed class Camera2CameraSource(Func<Activity?> activity) : ICameraSourc
 
             TaskCompletionSource<GrayImage>? waiting;
             lock (_gate) (waiting, _next) = (_next, null);
-            waiting?.TrySetResult(gray);
-            FrameArrived?.Invoke(gray);
+            waiting?.TrySetResult(gray); // gray only: a scan keeps dozens of these
+            // In colour to look at, at most 15 a second: turning every frame into colour would keep a phone busy.
+            if (FrameArrived is not { } show || System.Diagnostics.Stopwatch.GetElapsedTime(_shown) < TimeSpan.FromMilliseconds(66)) return;
+            _shown = System.Diagnostics.Stopwatch.GetTimestamp();
+            var (u, v) = (image.GetPlanes()![1], image.GetPlanes()![2]);
+            byte[] Bytes(Image.Plane plane)
+            {
+                var bytes = new byte[plane.Buffer!.Remaining()];
+                plane.Buffer.Get(bytes, 0, bytes.Length);
+                return bytes;
+            }
+            var color = FrameOps.ToBgra(FrameOps.FromPlane(_plane.AsSpan(0, length), image.Width, image.Height, y.RowStride, y.PixelStride).Pixels,
+                Bytes(u), Bytes(v), image.Width, image.Height, u.RowStride, u.PixelStride);
+            show(new GrayImage(gray.Width, gray.Height, gray.Pixels) { Bgra = FrameOps.RotateBgra(color, image.Width, image.Height, turn) });
         }
         catch (Exception)
         {

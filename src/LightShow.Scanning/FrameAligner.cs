@@ -19,6 +19,16 @@ public readonly record struct Similarity2D(float Scale, float Rotation, Vector2 
         return inverse with { Translation = -inverse.Apply(Translation) };
     }
 
+    /// <summary>This one first, then <paramref name="next"/>.</summary>
+    public Similarity2D Then(Similarity2D next) => new(Scale * next.Scale, Rotation + next.Rotation, next.Apply(Translation));
+
+    /// <summary>Scales and turns about a point that stays where it is.</summary>
+    public static Similarity2D About(Vector2 center, float scale, float rotation = 0)
+    {
+        var turn = new Similarity2D(scale, rotation, Vector2.Zero);
+        return turn with { Translation = center - turn.Apply(center) };
+    }
+
     /// <summary>The least-squares similarity that takes each <c>From</c> to its <c>To</c>. One pair, or pairs that all
     /// start at one point, give a plain shift.</summary>
     public static Similarity2D Fit(IReadOnlyList<(Vector2 From, Vector2 To)> pairs)
