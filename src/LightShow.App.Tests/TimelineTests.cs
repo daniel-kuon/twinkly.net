@@ -512,6 +512,95 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
+    public void Selected_clips_move_together_and_stop_together()
+    {
+        _vm.AddTrackCommand.Execute(null);
+        _vm.AddTrackCommand.Execute(null);
+        _vm.SelectTrack(0);
+        var first = Solid(1); // 1 to 3 s
+        _vm.SelectTrack(1);
+        var second = Solid(4); // 4 to 6 s
+        _vm.SelectTrack(1);
+        var other = Solid(8);
+        _vm.Select(first);
+        _vm.Select(second, add: true);
+        (double, int, double, int) Places() => (first.Clip.Start, first.TrackIndex, second.Clip.Start, second.TrackIndex);
+
+        _vm.MoveClip(second, 5, 2);
+        Assert.Equal((2.0, 1, 5.0, 2), Places());
+        Assert.Contains(first.Clip, _vm.Current!.Tracks[1].Clips);
+        Assert.Contains(second.Clip, _vm.Current.Tracks[2].Clips);
+        _vm.MoveClip(second, 5, 9); // the lower one is on the last track: neither goes on
+        Assert.Equal((2.0, 1, 5.0, 2), Places());
+        _vm.MoveClip(second, 0.5, 2); // the first one is at the start before the dragged one is
+        Assert.Equal((0.0, 1, 3.0, 2), Places());
+        _vm.MoveClip(second, 4, 0); // only one track up is possible
+        Assert.Equal((1.0, 0, 4.0, 1), Places());
+        Assert.Equal((8.0, 1), (other.Clip.Start, other.TrackIndex)); // not selected
+        _vm.EndDrag();
+        _vm.UndoCommand.Execute(null); // the whole drag, of both
+        Assert.Equal([1.0, 4.0, 8.0], _vm.Clips.Select(c => c.Start));
+        Assert.Equal([0, 1, 1], _vm.Clips.Select(c => c.TrackIndex));
+
+        // A clip that is not selected moves alone; a timeline grows at its end.
+        _vm.Select(_vm.Clips[0]);
+        _vm.MoveClip(_vm.Clips[2], _vm.Length, 1);
+        Assert.Equal((1.0, _vm.Length - 2), (_vm.Clips[0].Start, _vm.Clips[2].Start));
+
+        // In a group the end is an end.
+        _vm.Select(_vm.Clips[0]);
+        _vm.Select(_vm.Clips[1], add: true);
+        _vm.GroupSelectionCommand.Execute(null);
+        _vm.EditGroupCommand.Execute(null); // 5 s: 0 to 2 and 3 to 5
+        _vm.Length = 6;
+        _vm.Select(_vm.Clips[0]);
+        _vm.Select(_vm.Clips[1], add: true);
+        _vm.MoveClip(_vm.Clips[0], 4, 0);
+        Assert.Equal([1.0, 4.0], _vm.Clips.Select(c => c.Clip.Start));
+        Assert.Equal(6, _vm.Length);
+        Assert.Contains("clips were kept inside the group", _vm.Status);
+    }
+
+    [Fact]
+    public async Task Arrow_steps_move_the_selected_clips_by_frames_beats_and_tracks()
+    {
+        Assert.False(_vm.NudgeClips(1, false, 0)); // nothing selected
+        _vm.AddTrackCommand.Execute(null);
+        _vm.SelectTrack(0);
+        var first = Solid(1);
+        _vm.SelectTrack(0);
+        var second = Solid(4);
+        _vm.Select(first, add: true); // shown in the side panel
+        Assert.Same(first, _vm.SelectedClip);
+
+        Assert.True(_vm.NudgeClips(1, false, 0));
+        _vm.NudgeClips(1, false, 1);
+        Assert.Equal((1 + 2 * _vm.FrameSeconds, 4 + 2 * _vm.FrameSeconds), (first.Clip.Start, second.Clip.Start), new Close());
+        Assert.Equal((1, 1), (first.TrackIndex, second.TrackIndex));
+        _vm.NudgeClips(-1, true, 0); // no beats: 1 s
+        _vm.NudgeClips(-1, true, 0);
+        Assert.Equal((0.0, 3.0), (first.Clip.Start, second.Clip.Start), new Close());
+        _vm.UndoCommand.Execute(null); // quick presses are one step
+        Assert.Equal([1.0, 4.0], _vm.Clips.Select(c => c.Start));
+
+        string song = Path.Combine(_root, "song.wav");
+        File.WriteAllBytes(song, [1, 2, 3]);
+        await _vm.LoadMusicAsync(song);
+        var beats = _vm.Music!.Beats;
+        _vm.Select(_vm.Clips[0]);
+        _vm.NudgeClips(1, true, 0);
+        Assert.Equal(beats.First(b => b > 1 + 1e-6), _vm.Clips[0].Clip.Start);
+        _vm.NudgeClips(1, false, 0); // a frame off the beat: it does not snap back
+        Assert.Equal(beats.First(b => b > 1 + 1e-6) + _vm.FrameSeconds, _vm.Clips[0].Clip.Start, 9);
+    }
+
+    private sealed class Close : IEqualityComparer<(double, double)>
+    {
+        public bool Equals((double, double) a, (double, double) b) => Math.Abs(a.Item1 - b.Item1) < 1e-9 && Math.Abs(a.Item2 - b.Item2) < 1e-9;
+        public int GetHashCode((double, double) x) => 0;
+    }
+
+    [Fact]
     public void Undo_and_redo_step_through_clip_track_and_group_operations()
     {
         Assert.False(_vm.CanUndo);

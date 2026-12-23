@@ -163,7 +163,7 @@
           <!-- Short labels: the row fits one line beside the two side panels. -->
           <Button Content="+ Clip" Command="{Binding Timeline.AddClipCommand}" Margin="0,0,4,6"
                   ToolTip.Tip="Add a clip of the selected effect at the playhead, on the selected track" />
-          <Button Content="− Clip" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,10,6" ToolTip.Tip="Remove the selected clips" />
+          <Button Content="− Clip" Command="{Binding Timeline.RemoveClipsCommand}" Margin="0,0,10,6" ToolTip.Tip="Remove the selected clips (Delete)" />
           <Button Content="+ Track" Command="{Binding Timeline.AddTrackCommand}" Margin="0,0,4,6" ToolTip.Tip="Add a track" />
           <Button Content="− Track" Command="{Binding Timeline.RemoveTrackCommand}" Margin="0,0,0,6" ToolTip.Tip="Remove the selected track with its clips" />
         </WrapPanel>
@@ -212,7 +212,7 @@
                    ToolTip.Tip="Frames per second, from the next start. A frame step is one of these." />
           <TextBlock Classes="unit" Text="fps" Margin="4,0,8,6" />
           <c:Help Margin="0,0,8,6"
-                  Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo." />
+                  Text="**Top band**: move the playhead. **Drag a clip** to move it, its edges to resize; **Ctrl+click** selects several, which then move together. **Wheel** scrolls, **Ctrl+wheel** zooms, the **tilt wheel** moves the playhead. **Drag an effect** from the list onto a track to make a clip. **Right-drag** draws a stretch to loop; right-click or **Esc** clears it.&#10;**Space** play or pause · **Left/Right** one frame · **Shift+Left/Right** one beat (1 s without beats) · **Ctrl+Z/Ctrl+Y** undo, redo.&#10;While clips are selected: **arrows** move them (**Shift**: one beat, or 1 s), **Delete** removes them. Click an empty track to move the playhead with the arrows again." />
           <ToggleButton Classes="panel left" Content="Effects" IsChecked="{Binding LeftOpen}" Margin="0,0,6,6" />
           <ToggleButton Classes="panel right" Content="Properties" IsChecked="{Binding RightOpen}" Margin="0,0,6,6" />
         </WrapPanel>

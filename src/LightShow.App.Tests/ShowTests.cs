@@ -507,6 +507,46 @@ public sealed class ShowTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public void Keys_move_and_delete_the_selected_clips_also_in_a_group()
+    {
+        var (window, view) = Open(1400);
+        var timeline = _show.Timeline;
+        var lanes = view.GetVisualDescendants().OfType<TimelineLanes>().Single();
+        void Press(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None) => window.KeyPressQwerty(key, modifiers);
+        timeline.OnLights = false;
+        timeline.SelectedEffect = timeline.Effects.First(e => e.TypeName == "solid");
+        timeline.AddClipCommand.Execute(null);
+        timeline.GroupSelectionCommand.Execute(null);
+        timeline.EditGroupCommand.Execute(null);
+        timeline.Length = 5;
+        timeline.Select(timeline.Clips.Single());
+        Assert.True(lanes.Focus());
+        double at = timeline.Position;
+
+        Press(PhysicalKey.ArrowRight);
+        Assert.Equal(timeline.FrameSeconds, timeline.Clips[0].Clip.Start, 9);
+        Press(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+        Assert.Equal(timeline.FrameSeconds + 1, timeline.Clips[0].Clip.Start, 9);
+        Assert.Equal(at, timeline.Position); // the playhead stays
+
+        // In a text box the keys are the text box's.
+        Assert.True(view.GetVisualDescendants().OfType<EffectLibraryView>().Single().GetVisualDescendants().OfType<TextBox>().First().Focus());
+        Press(PhysicalKey.Delete);
+        Assert.Single(timeline.Clips);
+
+        Assert.True(lanes.Focus());
+        Press(PhysicalKey.Delete);
+        Assert.Empty(timeline.Clips);
+        Assert.NotNull(timeline.EditingGroup);
+        Press(PhysicalKey.Delete); // nothing left to delete
+        Press(PhysicalKey.ArrowRight); // nothing selected: the playhead again
+        Assert.Equal(at + timeline.FrameSeconds, timeline.Position, 9);
+        timeline.UndoCommand.Execute(null);
+        Assert.Single(timeline.Clips);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void A_press_in_the_lanes_ends_scene_editing()
     {
         var (window, view) = Open(1400);

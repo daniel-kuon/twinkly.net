@@ -26,7 +26,8 @@ public partial class ShowView : UserControl
 
     /// <summary>The transport's keys, before the focused control gets them. Never while a text box has the focus:
     /// there Space, the arrows and Esc belong to the typing; nor while a part is still switching its lights off. Esc clears the loop selection from anywhere in the
-    /// view; the others act while the focus is in the lanes or the transport row.</summary>
+    /// view; the others act while the focus is in the lanes, the transport row or the timeline's bar. While clips are
+    /// selected the arrows in the lanes move those, not the playhead; Delete removes them.</summary>
     private void OnKey(object? sender, KeyEventArgs e)
     {
         if (DataContext is not ShowViewModel { IsSwitching: false } vm || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused || focused is TextBox or ComboBox { IsDropDownOpen: true }) return;
@@ -39,10 +40,17 @@ public partial class ShowView : UserControl
         }
         else
         {
+            if (e.Key == Key.Delete && !shift && vm.IsTimelineMode && vm.Timeline.SelectedClip != null && (Within(Transport) || Within(LanesHost) || Within(TimelineBar)))
+            {
+                vm.Timeline.RemoveClipsCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
             if (!Within(Transport) && !Within(LanesHost)) return;
             if (e.Key == Key.Space && focused is Button) return; // Space presses the button (or ticks the box) that has the focus
-            int step = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0;
+            int step = e.Key == Key.Left ? -1 : e.Key == Key.Right ? 1 : 0, tracks = e.Key == Key.Up ? -1 : e.Key == Key.Down ? 1 : 0;
             if (e.Key == Key.Space && !shift) vm.PlayPauseCommand.Execute(null);
+            else if ((step != 0 || tracks != 0) && vm.IsTimelineMode && Within(LanesHost) && vm.Timeline.NudgeClips(step, shift, tracks)) { }
             else if (step == 0 || !vm.IsTimelineMode) return; // a scene has no playhead: the arrows move the focus as usual
             else if (shift) vm.Timeline.StepBeat(step);
             else vm.Timeline.StepFrame(step);

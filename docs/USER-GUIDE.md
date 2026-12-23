@@ -630,7 +630,7 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
 ### The timeline's bar
 
 The timeline picker (**+** adds another timeline), **Length** in seconds (it grows when a clip is put past the
-end), **+ Clip**, **− Clip** (removes the selected clips), **+ Track**, **− Track** (removes the selected track
+end), **+ Clip**, **− Clip** (removes the selected clips, like the **Delete** key), **+ Track**, **− Track** (removes the selected track
 with its clips).
 
 ### Music strip and the Music… flyout
@@ -708,13 +708,17 @@ the text box.
 | **Space** | Play or pause. |
 | **Left** / **Right** | One frame back / forward (pauses). |
 | **Shift+Left** / **Shift+Right** | One beat back / forward if the music has beats, else 1 s. Does not pause. |
+| **Arrow keys** with clips selected | Move the clips instead of the playhead: **Left** / **Right** one frame, with **Shift** one beat (1 s without beats), **Up** / **Down** one track. Click an empty track to select nothing; then the arrows move the playhead again. |
+| **Delete** | Removes the selected clips, also inside a clip group. |
 | **Esc** | Clears the loop selection. |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo. |
 
 ### Lanes
 
 - The top band moves the playhead. Drag a clip to move it (also to another track), drag its edges to resize.
-  Ctrl+click selects several. Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
+  Ctrl+click selects several; dragging one of them moves them all by the same amount. When one of them is at the
+  start, at the end of the clip group you are editing or on the outermost track, none goes further (a timeline
+  grows at its end instead). Wheel scrolls, Ctrl+wheel zooms. The **tilt wheel** (the second wheel, or tilting the
   wheel sideways) moves the playhead: right is forwards, left is back, one beat per notch if the timeline has music
   and **Snap to beats** is on, else 0.25 s per notch. Which way counts as right follows the system's scroll
   settings; a trackpad's sideways swipe does the same, one step per full notch of travel.

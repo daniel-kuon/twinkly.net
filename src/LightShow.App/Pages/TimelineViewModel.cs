@@ -931,14 +931,14 @@ public sealed partial class TimelineViewModel : PageViewModel
     private (double Start, double Duration) Fit(double start, double duration, bool moved)
     {
         if (start + duration <= Length) return (start, duration);
-        if (EditingGroup is not { } group)
+        if (EditingGroup == null)
         {
             SetLength(start + duration);
             return (start, duration);
         }
         start = Math.Min(start, Math.Max(0, Length - (moved ? Math.Min(duration, Length) : MinClipSeconds)));
         duration = Math.Max(MinClipSeconds, Math.Min(duration, Length - start));
-        Status = $"The clip was kept inside the group's {Length:0.##} s. To make '{group.Name}' longer, change its Length.";
+        Status = KeptInside("The clip was");
         return (start, duration);
     }
 
@@ -978,25 +978,63 @@ public sealed partial class TimelineViewModel : PageViewModel
         Changed?.Invoke();
     }
 
-    /// <summary>Puts the clip's start at <paramref name="start"/> seconds (snapped) on the track with that index.</summary>
+    /// <summary>Puts the clip's start at <paramref name="start"/> seconds (snapped) on the track with that index. If it is
+    /// one of the selected clips, all of them move along (see <see cref="Shift"/>).</summary>
     // ponytail: clips on one track may be dropped onto each other (both then play); refuse or push when that annoys.
-    public void MoveClip(ClipViewModel clip, double start, int trackIndex) => Operation((clip.Clip, "move"), () =>
+    public void MoveClip(ClipViewModel clip, double start, int trackIndex) => Shift(clip, Snap(start), trackIndex, change => Operation((clip.Clip, "move"), change));
+
+    /// <summary>An arrow key moves the selected clips: by one frame, with <paramref name="far"/> the clip the side panel
+    /// shows goes from beat to beat (1 s without beats) and the others move along; and by whole tracks. It does not snap.
+    /// Presses in quick succession are one undo step.</summary>
+    /// <returns>False if no clip is selected.</returns>
+    public bool NudgeClips(int steps, bool far, int tracks)
     {
-        if (Current is not { } current || current.Tracks.Count == 0) return;
-        trackIndex = Math.Clamp(trackIndex, 0, current.Tracks.Count - 1);
-        if (trackIndex != clip.TrackIndex)
+        if (SelectedClip is not { } clip) return false;
+        double start = clip.Start;
+        if (steps != 0)
+            start = !far ? start + steps * FrameSeconds
+                : Music is { Beats.Length: > 0 } ? BeatFrom(start, steps) ?? (steps > 0 ? start : 0)
+                : start + steps * KeyStepSeconds;
+        Shift(clip, start, clip.TrackIndex + tracks, change => _document.Operation("nudge", change, TimeSpan.FromSeconds(1)));
+        return true;
+    }
+
+    /// <summary>Moves <paramref name="clip"/> there, and with it the other selected clips if it is selected, all by the same
+    /// time and number of tracks: when one of them is at the start, at the end of a group or on the outermost track, none
+    /// goes further. A timeline grows at its end.</summary>
+    /// <param name="step">Runs the change as an undo step.</param>
+    private void Shift(ClipViewModel clip, double start, int trackIndex, Action<Action> step)
+    {
+        if (Current is not { } current || !double.IsFinite(start)) return;
+        List<ClipViewModel> moved = clip.IsSelected ? [.. Clips.Where(c => c.IsSelected)] : [clip];
+        double from = clip.Start - moved.Min(c => c.Start), end = moved.Max(c => c.End);
+        double to = EditingGroup == null ? double.PositiveInfinity : clip.Start + Math.Max(0, Length - end);
+        if (start > to) Status = KeptInside(moved.Count == 1 ? "The clip was" : "The clips were");
+        start = Math.Clamp(start, from, to);
+        double by = start - clip.Start;
+        int rows = Math.Clamp(trackIndex - clip.TrackIndex, -moved.Min(c => c.TrackIndex), current.Tracks.Count - 1 - moved.Max(c => c.TrackIndex));
+        if (by == 0 && rows == 0) return;
+        step(() =>
         {
+            if (EditingGroup == null && end + by > Length) SetLength(end + by);
             Edit(() =>
             {
-                current.Tracks[clip.TrackIndex].Clips.Remove(clip.Clip);
-                current.Tracks[trackIndex].Clips.Add(clip.Clip);
+                foreach (var c in moved)
+                {
+                    c.Clip.Start = c == clip ? start : Math.Max(0, c.Start + by);
+                    if (rows == 0) continue;
+                    current.Tracks[c.TrackIndex].Clips.Remove(c.Clip);
+                    current.Tracks[c.TrackIndex + rows].Clips.Add(c.Clip);
+                }
             });
-            clip.TrackIndex = trackIndex;
-            if (clip == SelectedClip) SelectedTrack = Tracks[trackIndex];
-        }
-        clip.Start = Math.Max(0, Snap(start));
-        Changed?.Invoke(); // also when only the track changed
-    });
+            foreach (var c in moved) c.Load(c.TrackIndex + rows, c.Title);
+            if (rows != 0 && SelectedClip is { } shown && moved.Contains(shown)) SelectedTrack = Tracks[shown.TrackIndex];
+            Changed?.Invoke();
+        });
+    }
+
+    private string KeptInside(string what) =>
+        $"{what} kept inside the group's {Length:0.##} s. To make '{EditingGroup?.Name}' longer, change its Length.";
 
     /// <summary>A drag in the lanes ended: the next one is an undo step of its own.</summary>
     public void EndDrag() => _document.EndStep();
@@ -1658,22 +1696,20 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         if (notches == 0 || !double.IsFinite(notches)) return;
         if (IsPlaying) CatchUp();
-        if (!byBeats || Music is not { Beats: { Length: > 0 } beats })
-        {
-            Seek(Position + notches * seconds);
-            return;
-        }
-        const double same = 1e-6; // closer than this the playhead is on the beat
+        Seek(!byBeats || Music is not { Beats.Length: > 0 } ? Position + notches * seconds
+            : BeatFrom(Position, notches) ?? (notches > 0 ? Length : 0));
+    }
+
+    /// <summary>The beat that many beats after (or before) <paramref name="time"/>; null past the last or the first one.</summary>
+    private double? BeatFrom(double time, double notches)
+    {
+        var beats = Music?.Beats ?? [];
+        const double same = 1e-6; // closer than this the time is on the beat
         int count = Math.Max(1, (int)Math.Round(Math.Abs(notches)));
-        int after = Array.FindIndex(beats, b => b > Position + same); // the first beat past the playhead
-        if (after < 0) after = beats.Length;
-        if (notches > 0) Seek(after + count - 1 < beats.Length ? beats[after + count - 1] : Length);
-        else
-        {
-            int before = after - 1;
-            while (before >= 0 && beats[before] >= Position - same) before--;
-            Seek(before - (count - 1) >= 0 ? beats[before - (count - 1)] : 0);
-        }
+        int at = notches > 0 ? Array.FindIndex(beats, b => b > time + same) : Array.FindLastIndex(beats, b => b < time - same);
+        if (at < 0) return null;
+        at += notches > 0 ? count - 1 : 1 - count;
+        return at >= 0 && at < beats.Length ? beats[at] : null;
     }
 
     /// <summary>One notch of the tilt wheel without beats to go by.</summary>
