@@ -475,7 +475,7 @@ public sealed class InstallationsViewModelTests : IDisposable
         Assert.Contains("could not be read", vm.Notice);
     }
 
-    [Fact]
+    [Avalonia.Headless.XUnit.AvaloniaFact]
     public void Shell_shows_the_installations_screen_and_open_scan_navigates_to_scan()
     {
         SaveScanned("tree");

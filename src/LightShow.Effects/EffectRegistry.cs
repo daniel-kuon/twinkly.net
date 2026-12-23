@@ -48,7 +48,8 @@ public static class EffectRegistry
         Add<ExpressionEffect>("expression", "Expression", "Expression", "Your own formulas for color per LED, from position, time and music.");
 
         Add<Trail>("trail", "Trail", "Modifier", "Modifier: leaves a fading afterglow behind everything below it.");
-        Add<Gravity>("gravity", "Gravity", "Modifier", "Modifier: lit LEDs below it drip particles that fall and bounce.");
+        Add<Fall>("fall", "Gravity", "Modifier", "Modifier: everything lit below it falls down as one piece and bounces.");
+        Add<Gravity>("gravity", "Drip", "Modifier", "Modifier: lit LEDs below it drip sparks that fall and bounce.");
         Add<Drift>("drift", "Drift", "Modifier", "Modifier: lit LEDs below it shed particles that float away.");
         Add<Spread>("spread", "Spread", "Modifier", "Modifier: softens what is below by mixing each LED with its neighbors.");
 

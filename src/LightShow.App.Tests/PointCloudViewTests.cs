@@ -371,6 +371,23 @@ public sealed class PointCloudViewTests(ITestOutputHelper output)
         Assert.Equal((0.5f, 0.5f), (drags[0].Position.Y, drags[0].Position.Z));
     }
 
+    [AvaloniaFact]
+    public void A_balls_circle_is_as_big_as_the_ball_is_on_the_wall()
+    {
+        var (_, view) = Show(new PointCloudView
+        {
+            Flat = true, Positions = Wall(), Colors = new Rgb[231], Area = [.. Enumerable.Range(0, 231).Select(i => i < 50)],
+            Handles = [new ViewHandle(new Vector3(0.5f, 0.5f, 0f), "Ball 1", Rgb.White, 0.3f, 0.1f), new ViewHandle(new Vector3(0.5f, 0.5f, 0f), "Ball 2", Rgb.White, float.NaN)],
+        });
+        var projection = view.Camera.Projection(800, 600);
+        Assert.True(projection.Project(new Vector3(0.5f, 0.5f, 0f), out var middle, out _) & projection.Project(new Vector3(0.8f, 0.5f, 0f), out var edge, out _));
+        Assert.Equal(edge.X - middle.X, view.PixelRadius(projection, new Vector3(0.5f, 0.5f, 0f), 0.3f), 1);
+        Assert.Equal((edge.X - middle.X) * 0.8, view.PixelRadius(projection, new Vector3(0.5f, 0.5f, 0.18f), 0.3f), 1); // in front of the wall: where it cuts it
+        Assert.Equal(0, view.PixelRadius(projection, new Vector3(0.5f, 0.5f, 0.4f), 0.3f)); // it does not reach the wall
+        Assert.Equal(0, view.PixelRadius(projection, new Vector3(0.5f, 0.5f, 0f), float.NaN));
+        Assert.Equal(0, view.PixelRadius(projection, new Vector3(0.5f, 0.5f, 0f), 0f));
+    }
+
     [Fact]
     public void An_axis_label_stays_inside_the_view()
     {

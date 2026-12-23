@@ -16,7 +16,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace LightShow.App.Tests;
 
 /// <summary>The effect designer: a mode of the Show screen that edits the layers and parameters of a designed effect.</summary>
-public sealed class DesignerTests : IDisposable
+public sealed class DesignerTests : IAsyncDisposable
 {
     private const int Leds = 8;
 
@@ -60,11 +60,12 @@ public sealed class DesignerTests : IDisposable
         _show = new ShowViewModel(effects, timeline, music, _engine);
     }
 
-    public void Dispose()
+    // Awaited, not blocked on: switching the lights off comes back to the UI thread this runs on.
+    public async ValueTask DisposeAsync()
     {
-        _show.LeaveAsync().Wait(TimeSpan.FromSeconds(10));
-        _engine.StopAsync().Wait(TimeSpan.FromSeconds(10));
-        _doc.Writing.Wait(TimeSpan.FromSeconds(10));
+        await _show.LeaveAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _doc.Writing.WaitAsync(TimeSpan.FromSeconds(10));
         try { Directory.Delete(_root, true); }
         catch (IOException) { }
     }
@@ -595,6 +596,7 @@ public sealed class DesignerTests : IDisposable
         _show.Timeline.Editor.EditDesignCommand.Execute(null);
         Assert.Equal(ShowMode.Design, _show.Mode);
         Assert.Same(design, _show.Effects.EditedDesign);
+        await Until(() => !_show.IsSwitching, "the timeline's lights to go off");
         Assert.False(_engine.IsRunning);
 
         // What the designer changed shows on the clip when it is done.

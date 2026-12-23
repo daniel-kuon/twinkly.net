@@ -227,6 +227,13 @@ public sealed partial class TimelineViewModel : PageViewModel
     private bool _away;            // another screen is showing
     private EffectInfo? _listed;   // the effect list's preview that plays (or is about to)
     private bool _listedWasOn;     // the output was on when that began
+    private Task<bool> _starting = Task.FromResult(false); // the last start of the output, which may still be connecting
+    private bool _startFailed;     // the lights did not answer: only Play tries them again
+    private int _stops;            // counts the stops: a start that was waiting when one came does not start any more
+    private string? _loadedId;     // the installation the view and the editor show
+    private bool _building;        // the editor is being built: what it sets is no edit by the user
+    private bool _drawing;         // a drawing of the playhead's frame is on its way
+    private LedGeometry? _leds;    // the LEDs it is drawn for
 
     /// <param name="music">Reads and analyses music files (and loads them into <paramref name="player"/>); without it
     /// timelines play without sound.</param>
@@ -250,8 +257,10 @@ public sealed partial class TimelineViewModel : PageViewModel
                 if (_proxy is { } p && _proxyTrack is { } t) (t.Blend, t.Opacity, t.Priority, t.Mask, t.WhiteLight) = (p.Blend, p.Opacity, p.Priority, p.Mask, p.WhiteLight);
             }));
             Changed?.Invoke();
+            if (!_building) ShowOnLights();
         }) { ParamsChanged = ListExposable, EditDesign = id => DesignRequested?.Invoke(id) };
         Changed += UpdateHandles;
+        Changed += ShowPlayhead;
         _document.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(CanUndo) or nameof(CanRedo)) OnPropertyChanged(e.PropertyName);
@@ -373,12 +382,16 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The playhead is moving.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PlayText))] public partial bool IsPlaying { get; private set; }
     public string PlayText => IsPlaying ? "Pause" : "Play";
-    /// <summary>The engine renders the playhead's frame (to the lights and/or the 3D view), also while paused.</summary>
+    /// <summary>The engine renders the playhead's frame (to the lights and/or the 3D view), also while paused. While it
+    /// is off this screen draws that frame for the 3D view itself.</summary>
     [ObservableProperty] public partial bool IsOutputOn { get; private set; }
+    partial void OnIsOutputOnChanged(bool value) => ShowPlayhead();
     /// <summary>Play on the real lights. Applies from the next start.</summary>
     [ObservableProperty] public partial bool OnLights { get; set; } = true;
     /// <summary>Show what plays in the 3D view. With <see cref="OnLights"/> off nothing is sent to the lights.</summary>
     [ObservableProperty] public partial bool In3D { get; set; } = true;
+    partial void OnIn3DChanged(bool value) => ShowPlayhead();
+    partial void OnOnLightsChanged(bool value) => _startFailed = false;
     /// <summary>Frames per second rendered; applies from the next start.</summary>
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FrameSeconds), nameof(FrameNumber), nameof(FrameText))]
     public partial double Fps { get; set; } = 15;
@@ -390,6 +403,8 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>The places of the selected clip's effect to drag in the view (<see cref="PositionHandles"/>), where they
     /// are at the playhead.</summary>
     [ObservableProperty] public partial IReadOnlyList<LightShow.App.Controls.ViewHandle>? Handles { get; private set; }
+    /// <summary>The LEDs the selected clip can reach at the playhead (<see cref="PositionHandles.Area"/>); null for all.</summary>
+    [ObservableProperty] public partial IReadOnlyList<bool>? Area { get; private set; }
 
     private double _handleTime; // the clip time a handle drag started at: the whole drag sets that moment
 
@@ -399,11 +414,52 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void UpdateHandles()
     {
         var now = SelectedClip == null ? null : PositionHandles.Of(Editor, _ctx.Geometry, ClipTime);
-        // The playhead moves many times a second: the view is told only when a handle moved.
+        // The playhead moves many times a second: the view is told only when something moved.
         if (now == null ? Handles != null : Handles == null || !now.SequenceEqual(Handles)) Handles = now;
+        var area = SelectedClip == null ? null : PositionHandles.Area(Editor, _ctx.Geometry, now);
+        if (area == null ? Area != null : Area == null || !area.SequenceEqual(Area)) Area = area;
     }
 
-    partial void OnPositionChanged(double value) => UpdateHandles();
+    partial void OnPositionChanged(double value)
+    {
+        UpdateHandles();
+        if (!IsPlaying) ShowPlayhead(); // playing, the engine follows by its clock
+    }
+
+    /// <summary>What the playhead shows may have changed: the engine renders it anew while paused (its modifiers
+    /// then remember what was before the playhead, however it got there), or it is drawn here while no engine renders.</summary>
+    private void ShowPlayhead()
+    {
+        if (!IsOutputOn || _connecting) DrawPlayhead();
+        else if (!IsPlaying && Current is { } current) _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
+    }
+
+    /// <summary>Draws the playhead's frame for the 3D view, without an engine and without the lights.</summary>
+    // ponytail: on the UI thread, once per change; a long trail replays its memory each time. On a thread of its own if dragging ever stutters.
+    private void DrawPlayhead()
+    {
+        if (_drawing || _away || !In3D) return;
+        _drawing = true; // several changes in a row are one drawing
+        (_post ?? (a => Dispatcher.UIThread.Post(a)))(() =>
+        {
+            _drawing = false;
+            if (_away || IsOutputOn && !_connecting) return;
+            if (Current is not { } current || _leds is not { } geometry)
+            {
+                Colors = null;
+                return;
+            }
+            var music = UsesAudio ? Analysis : null;
+            var frame = new Rgb[geometry.Count];
+            try
+            {
+                Edit(() => new ShowRenderer(_show, geometry) { MusicAt = music == null ? null : music.At }
+                    .RenderTimeline(current, Position, music?.At(Position) ?? MusicFrame.Silent, frame));
+                Colors = frame;
+            }
+            catch (Exception e) { Status = e.Message; }
+        });
+    }
     partial void OnEditorChanged(LayerViewModel? value) => UpdateHandles();
 
     /// <summary>A handle was dragged in the view: its position parameters follow, at the playhead. A drag is one undo step.</summary>
@@ -419,6 +475,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         }
         if (!PositionHandles.Move(layer, geometry, drag.Index, drag.Position, _handleTime, IsFlat) && drag.Start) Status = PositionHandles.Refused; // once per drag
         if (drag.End) _document.EndStep();
+        ShowOnLights();
     }
 
     public ObservableCollection<GroupViewModel> Groups { get; } = [];
@@ -474,8 +531,10 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     private bool UsesAudio => Music != null && _player != null;
     private double Now => UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds;
-    // The engine shows a clock's time late by the speaker latency; without sound there is nothing to wait for.
-    private double EngineTime => UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds + _active.LatencySeconds;
+    // The engine shows a clock's time late by the speaker latency. Without sound there is nothing to wait for, and paused
+    // it shows the playhead: a hair after it, or rounding could put a clip that starts there just out of reach.
+    private double EngineTime => !IsPlaying ? Position + _active.LatencySeconds + 1e-9
+        : UsesAudio ? _player!.PositionSeconds : _clock.PositionSeconds + _active.LatencySeconds;
 
     /// <summary>Changes the show while neither engine renders a frame.</summary>
     private void Edit(Action change)
@@ -554,7 +613,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             double position = Position;
             SetShow();
             if (at > 0 && at < Timelines.Count) SelectedTimeline = Timelines[at];
-            Seek(position);
+            SetPlayhead(position);
         }
         else
         {
@@ -578,8 +637,14 @@ public sealed partial class TimelineViewModel : PageViewModel
 
     private void LoadSelected()
     {
-        if (IsOutputOn) return; // the view must keep matching the frames; Play reads it again
-        try { SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null); }
+        _startFailed = false;
+        if (IsOutputOn) return; // the view must keep matching the frames; the next start reads it
+        _loadedId = null;
+        try
+        {
+            SetInstallation(Selected is { } choice ? _workspace.LoadInstallation(choice.Id) : null);
+            _loadedId = Selected?.Id;
+        }
         catch (Exception e) { Status = e.Message; }
     }
 
@@ -587,11 +652,13 @@ public sealed partial class TimelineViewModel : PageViewModel
     {
         _ctx.Installation = inst;
         var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
+        _leds = geometry; // drawn also when all LEDs are in one place, as before a scan
         _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
         Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
         OnPropertyChanged(nameof(IsFlat));
         BuildEditor();
         UpdateHandles(); // also when no editor was built
+        DrawPlayhead();
     }
 
     // ----- show, timelines -----
@@ -650,7 +717,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         Exposed.Clear();
         foreach (var e in EditingGroup?.Exposed ?? []) Exposed.Add(e);
         Rebuild();
-        Seek(0);
+        SetPlayhead(0);
         if (IsOutputOn && !_connecting && Current is { } current) _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
     }
 
@@ -776,7 +843,7 @@ public sealed partial class TimelineViewModel : PageViewModel
             if (!ReferenceEquals(Analysis, analysis))
             {
                 Analysis = analysis;
-                Seek(Position);
+                SetPlayhead(Position);
             }
             string hash = await Task.Run(() => Hash(path));
             if (timeline.MusicHash is { } made && made != hash)
@@ -1018,7 +1085,15 @@ public sealed partial class TimelineViewModel : PageViewModel
         Edit(() => track.Clips.Add(clip));
         Rebuild();
         Select(Clips.First(c => c.Clip == clip));
+        ShowPlaced(from, duration);
     });
+
+    /// <summary>A clip was put on the lanes: it is shown. A playhead that stands elsewhere goes to its start.</summary>
+    private void ShowPlaced(double start, double duration)
+    {
+        if (!IsPlaying && (Position < start || Position >= start + duration)) SetPlayhead(start);
+        ShowOnLights();
+    }
 
     /// <summary>The show's scenes (made in the scene editor), for <see cref="PlaceSceneCommand"/>.</summary>
     public ObservableCollection<Scene> Scenes { get; } = [];
@@ -1066,6 +1141,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         var placed = tracks.Select(t => t.Clips[0]).ToHashSet();
         foreach (var clip in Clips) clip.IsSelected = placed.Contains(clip.Clip);
         ShowSelected(Clips.Last(c => c.IsSelected));
+        ShowPlaced(from, duration);
         Status = $"Placed '{scene.Name}' as {tracks.Count} clip(s) on tracks of their own. They are copies: later changes to the scene do not reach them.";
     });
 
@@ -1254,7 +1330,9 @@ public sealed partial class TimelineViewModel : PageViewModel
     private void BuildEditor()
     {
         if (_selecting) return;
-        _document.Quiet(BuildEditorCore); // what the editors set while they are built is no undo step
+        _building = true;
+        try { _document.Quiet(BuildEditorCore); } // what the editors set while they are built is no undo step
+        finally { _building = false; }
     }
 
     private void BuildEditorCore()
@@ -1358,7 +1436,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         Rebuild();
         Validate();
         OnPropertyChanged(nameof(MusicName));
-        if (Position > Length) Seek(Length);
+        if (Position > Length) SetPlayhead(Length);
         if (IsOutputOn && !_connecting && Current is { } current) _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
         _ = AttachMusic(); // the music may be part of what came back
     }
@@ -1368,10 +1446,19 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>Starts the output on the selected installation unless this screen already plays, and has it play
     /// <see cref="Current"/> at the playhead.</summary>
     /// <returns>False if it could not start; <see cref="Status"/> says why.</returns>
-    private async Task<bool> EnsureStarted()
+    /// <param name="quiet">Say only what goes wrong.</param>
+    private Task<bool> EnsureStarted(bool quiet = false)
     {
-        if (IsOutputOn) return true;
-        await _stopping; // a stop that is still switching the lights off comes first
+        if (IsOutputOn) return _connecting ? _starting : Task.FromResult(true);
+        return _starting = StartOutput(_starting, quiet);
+    }
+
+    private async Task<bool> StartOutput(Task<bool> before, bool quiet)
+    {
+        int stops = _stops;
+        await before;    // a start that was stopped is still giving up
+        await _stopping; // and a stop that is still switching the lights off comes first
+        if (stops != _stops) return false;
         if (IsOutputOn) return true; // another start got in meanwhile
         IsOutputOn = _connecting = true;
         try
@@ -1379,8 +1466,12 @@ public sealed partial class TimelineViewModel : PageViewModel
             if (!OnLights && !In3D) throw new InvalidOperationException("Tick 'On the real lights' or '3D' to choose where to play.");
             if (Selected is not { } choice) throw new InvalidOperationException("Pick an installation first (create one on the Installations screen).");
             var inst = _workspace.LoadInstallation(choice.Id);
-            SetInstallation(inst);
-            Status = "Connecting…";
+            if (_loadedId != choice.Id) // picked while the output was on. Not otherwise: a slider that is being dragged would be built anew
+            {
+                SetInstallation(inst);
+                _loadedId = choice.Id;
+            }
+            if (!quiet) Status = "Connecting…";
             if (UsesAudio) _music?.Calibration.RefreshDevice(); // the delay of the device the sound comes out of now
             if (OnLights) _active = _output;
             else
@@ -1405,7 +1496,8 @@ public sealed partial class TimelineViewModel : PageViewModel
             }
             _active.Play(current, _engineClock, UsesAudio ? Analysis : null);
             _settings.LastInstallationId = choice.Id;
-            Status = _active.StatusText;
+            _startFailed = false;
+            if (!quiet) Status = _active.StatusText;
             return true;
         }
         catch (OperationCanceledException)
@@ -1418,13 +1510,35 @@ public sealed partial class TimelineViewModel : PageViewModel
         catch (Exception e)
         {
             IsOutputOn = false;
-            Status = e.Message;
+            _startFailed = true;
+            Status = quiet ? $"{e.Message} Press ▶ to try the lights again." : e.Message;
             DropView();
             return false;
         }
         finally
         {
             _connecting = false;
+        }
+    }
+
+    /// <summary>The user moved the playhead, added a clip or changed one: the real lights (if ticked) come on and hold the
+    /// playhead's frame, in place of the effect list's preview if one plays. Lights that did not answer are not tried
+    /// again by this: it comes many times a second while something is dragged.</summary>
+    private void ShowOnLights()
+    {
+        bool listed = _listed != null;
+        _listed = null;
+        if (listed && IsOutputOn)
+        {
+            _active.StopPreview();
+            if (!_connecting) Status = _active == _output ? PausedText : "Paused.";
+        }
+        if (!IsOutputOn && OnLights && !_away && !_startFailed && Selected != null && Current != null && _starting.IsCompleted) _ = Hold();
+
+        async Task Hold()
+        {
+            string said = Status;
+            if (await EnsureStarted(quiet: true) && !IsPlaying && Status == said) Status = PausedText;
         }
     }
 
@@ -1444,14 +1558,15 @@ public sealed partial class TimelineViewModel : PageViewModel
             _active.StopPreview();
         }
         bool wasOn = IsOutputOn;
+        _document.EndStep(); // edits before and after it are not one undo step
         if (Current == null || !await EnsureStarted()) return;
         try
         {
             if (Looping is { } loop)
             {
-                if (Now < loop.From || Now >= loop.To - 0.01) Seek(loop.From);
+                if (Now < loop.From || Now >= loop.To - 0.01) SetPlayhead(loop.From);
             }
-            else if (Now >= Length - 0.01) Seek(0);
+            else if (Now >= Length - 0.01) SetPlayhead(0);
             if (UsesAudio) _player!.Play();
             else _clock.Play();
             IsPlaying = true;
@@ -1519,7 +1634,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     public void StepBeat(int beats) => Step(beats, true, KeyStepSeconds);
 
     /// <summary>Pauses and moves the playhead by whole frames of <see cref="Fps"/>, no further than the ends. With
-    /// the output on the lights hold that frame; it starts no output.</summary>
+    /// the output on the lights hold that frame.</summary>
     public void StepFrame(int frames)
     {
         if (IsPlaying)
@@ -1566,9 +1681,16 @@ public sealed partial class TimelineViewModel : PageViewModel
     /// <summary>One Shift+arrow step without beats to go by.</summary>
     public const double KeyStepSeconds = 1;
 
-    /// <summary>Moves the playhead; the music and the lights follow.</summary>
+    /// <summary>The user moves the playhead: the music follows, and the lights show its frame.</summary>
     [RelayCommand]
     private void Seek(double seconds)
+    {
+        SetPlayhead(seconds);
+        ShowOnLights();
+    }
+
+    /// <summary>Moves the playhead and the music without switching anything on; lights that are on follow.</summary>
+    internal void SetPlayhead(double seconds)
     {
         seconds = double.IsFinite(seconds) ? Math.Clamp(seconds, 0, Length) : 0;
         try
@@ -1598,7 +1720,7 @@ public sealed partial class TimelineViewModel : PageViewModel
         if (Looping is { } loop && (ended || now >= loop.To))
         {
             // Around again: the playhead, the music and (through the clock they read) the lights go back to the start.
-            Seek(loop.From);
+            SetPlayhead(loop.From);
             try
             {
                 if (UsesAudio && !_player!.IsPlaying) _player.Play(); // the song had ended inside the selection
@@ -1619,6 +1741,7 @@ public sealed partial class TimelineViewModel : PageViewModel
     [RelayCommand]
     private async Task Stop()
     {
+        _stops++;
         _listed = null;
         Pause();
         if (IsOutputOn)

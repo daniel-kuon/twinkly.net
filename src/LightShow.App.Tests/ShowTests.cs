@@ -21,7 +21,7 @@ namespace LightShow.App.Tests;
 
 /// <summary>The Show screen: effects, scenes, groups, the music strip, the transport and the lanes on one page, over
 /// the scene editor and the timeline editor as its two parts.</summary>
-public sealed class ShowTests : IDisposable
+public sealed class ShowTests : IAsyncDisposable
 {
     private const int Leds = 8;
 
@@ -111,11 +111,12 @@ public sealed class ShowTests : IDisposable
         _show = new ShowViewModel(effects, timeline, music, _engine);
     }
 
-    public void Dispose()
+    // Awaited, not blocked on: switching the lights off comes back to the UI thread this runs on.
+    public async ValueTask DisposeAsync()
     {
-        _show.LeaveAsync().Wait(TimeSpan.FromSeconds(10));
-        _engine.StopAsync().Wait(TimeSpan.FromSeconds(10));
-        _doc.Writing.Wait(TimeSpan.FromSeconds(10)); // an autosave on its way holds a file in the folder
+        await _show.LeaveAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _doc.Writing.WaitAsync(TimeSpan.FromSeconds(10)); // an autosave on its way holds a file in the folder
         try { Directory.Delete(_root, true); }
         catch (IOException) { }
     }
@@ -261,7 +262,8 @@ public sealed class ShowTests : IDisposable
         Assert.Equal(show.Timeline.FrameSeconds, show.Timeline.Position, 9);
         show.GoToStartCommand.Execute(null);
         Assert.Equal(0, show.Timeline.Position);
-        Assert.False(_engine.IsRunning); // steps start no output
+        await Until(() => _engine.IsRunning, "the lights to come on for the playhead");
+        Assert.False(show.IsPlaying);
 
         show.EditedScene = show.Effects.Scenes[0];
         await Until(() => !show.IsSwitching, "the timeline to be left");
@@ -454,7 +456,7 @@ public sealed class ShowTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void Show_keys_move_the_playhead_only_outside_text_boxes()
+    public async Task Show_keys_move_the_playhead_only_outside_text_boxes()
     {
         var (window, view) = Open(1400);
         var timeline = _show.Timeline;
@@ -478,7 +480,7 @@ public sealed class ShowTests : IDisposable
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(0, timeline.Position);
-        Assert.False(_show.IsPlaying || timeline.IsOutputOn);
+        Assert.False(_show.IsPlaying);
         Assert.NotNull(timeline.LoopRange);
 
         // Esc in the lanes clears the loop selection.
@@ -496,6 +498,7 @@ public sealed class ShowTests : IDisposable
 
         // While a scene is edited there is no playhead to step.
         _show.EditedScene = _show.Effects.Scenes[0];
+        await Until(() => !_show.IsSwitching, "the timeline to be left");
         Dispatcher.UIThread.RunJobs();
         Named<Control>(view, "Transport").GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyEnabled).Focus();
         window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);

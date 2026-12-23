@@ -42,7 +42,8 @@ public static class Units
     public static Vector3 ToMeters(Vector3 v, CoordinateUnit u, LedGeometry g) =>
         u == CoordinateUnit.Meters ? v : FromNormalized(v, CoordinateUnit.Meters, g);
 
-    internal static float LengthToMeters(float length, CoordinateUnit u, LedGeometry g) =>
+    /// <summary>Percent of the longest side of the bounding box to meters; meters as given.</summary>
+    public static float LengthToMeters(float length, CoordinateUnit u, LedGeometry g) =>
         u == CoordinateUnit.Meters ? length : length * Longest(g);
 
     private static float Longest(LedGeometry g)

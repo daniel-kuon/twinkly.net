@@ -1126,6 +1126,111 @@ public sealed class TimelineTests : IDisposable
         Assert.EndsWith("errors 0", report);
     }
 
+    // ---- Without pressing Play ----
+
+    [Fact]
+    public void Without_output_the_rendering_shows_the_playheads_frame_and_follows_every_edit()
+    {
+        _vm.OnLights = false;
+        Solid(2);
+        Assert.Equal(1, _vm.Colors![0].R, 3);
+        Brightness.Value = 0.25;
+        Assert.Equal(0.25, _vm.Colors![0].R, 3);
+        _vm.SeekCommand.Execute(1.0);
+        Assert.Equal(0, _vm.Colors![0].R);
+        _vm.StepFrame(4);
+        Assert.Equal(0.25, _vm.Colors![0].R, 3);
+        _vm.UndoCommand.Execute(null); // the brightness
+        Assert.Equal(1, _vm.Colors![0].R, 3);
+        _vm.UndoCommand.Execute(null); // the clip
+        Assert.Equal(0, _vm.Colors![0].R);
+        Assert.False(_vm.IsOutputOn);
+        Assert.False(_engine.IsRunning);
+    }
+
+    [Fact]
+    public async Task Moving_the_playhead_lights_the_lights_which_hold_its_frame_until_stop()
+    {
+        _vm.OnLights = false;
+        Solid(2);
+        _vm.OnLights = true;
+        _vm.SeekCommand.Execute(3.0);
+        await Until(() => _engine.IsRunning, "the lights to come on");
+        Assert.False(_vm.IsPlaying);
+        Assert.Equal(1, await Step(), 3);
+        await Until(() => _device.SentFrames.Count + _device.SolidColors.Count > 0, "a frame on the device");
+        Assert.Equal(TimelineViewModel.PausedText, _vm.Status);
+        Brightness.Value = 0.25;
+        Assert.Equal(0.25, await Step(), 3);
+
+        await _vm.StopCommand.ExecuteAsync(null);
+        Assert.True(_device.IsOff);
+        Assert.Equal(0.25, _vm.Colors![0].R, 3); // the rendering stays with the playhead
+        _vm.SeekCommand.Execute(0.0);
+        Assert.Equal(0, _vm.Colors![0].R);
+        await _vm.LeaveAsync();
+        _vm.SeekCommand.Execute(3.0); // nothing is lit from a screen that does not show
+        Assert.False(_vm.IsOutputOn);
+    }
+
+    [Fact]
+    public async Task An_effect_dragged_from_the_list_onto_the_lanes_goes_on_lighting_where_it_was_dropped()
+    {
+        await _vm.PreviewEffect(Info("solid")); // the press that began the drag
+        _vm.DropEffect(Info("solid"), 5, 0);
+        Assert.Equal(5, _vm.Position); // where the new clip shows
+        await _vm.PreviewEffect(null);   // the list loses the focus
+        Assert.True(_vm.IsOutputOn);
+        Brightness.Value = 0.5;
+        Assert.Equal(0.5, await Step(), 3);
+        _vm.DropEffect(Info("solid"), 4, 0); // ends where the other starts or lies over it: the playhead is in it or goes there
+        Assert.InRange(_vm.Position, _vm.SelectedClip!.Start, _vm.SelectedClip.End);
+    }
+
+    [Fact]
+    public async Task Lights_that_do_not_answer_are_tried_once_until_Play_is_pressed()
+    {
+        int tries = 0;
+        var engine = new OutputEngine(new DeviceSession((_, _) => { tries++; throw new InvalidOperationException("No answer."); }, _time), _time, a => a());
+        var vm = new TimelineViewModel(_ws, _settings, engine, time: _time, post: a => a(), document: _doc);
+        vm.SeekCommand.Execute(1.0);
+        await Until(() => !vm.IsOutputOn, "the start to fail");
+        Assert.Contains("No answer.", vm.Status);
+        int before = tries;
+        Assert.True(before > 0);
+        for (int i = 0; i < 5; i++) vm.SeekCommand.Execute(i * 1.0);
+        Assert.Equal(before, tries);
+        Assert.NotNull(vm.Colors); // the rendering works without them
+        await vm.PlayPauseCommand.ExecuteAsync(null);
+        Assert.True(tries > before);
+    }
+
+    [Fact]
+    public async Task Paused_the_lights_show_the_playheads_frame_and_not_the_one_the_speaker_delay_puts_before_it()
+    {
+        await Song();
+        _vm.SnapToBeats = false;
+        _engine.LatencySeconds = 0.3;
+        Solid(4);
+        await Until(() => _engine.IsRunning, "the lights to come on");
+        Assert.Equal(1, await At(4), 3); // the clip's very start
+    }
+
+    [Fact]
+    public async Task A_trail_held_while_paused_follows_an_edit_of_the_clip_below_it()
+    {
+        Solid(0);
+        _vm.AddTrackCommand.Execute(null);
+        _vm.SelectedEffect = Info("trail");
+        _vm.AddClipCommand.Execute(null);
+        _vm.SeekCommand.Execute(1.0);
+        await Until(() => _engine.IsRunning, "the lights to come on");
+        float before = await Step();
+        _vm.Select(_vm.Clips.First(c => c.TrackIndex == 0));
+        Brightness.Value = 0.25;
+        Assert.True(await Step() < before);
+    }
+
     // ---- Placing on the view ----
 
     private ClipViewModel Ripples(double start)
@@ -1176,6 +1281,38 @@ public sealed class TimelineTests : IDisposable
         Assert.Equal(new ConstantParam(1f), TheClip.Params["y"]);
         _vm.UndoCommand.Execute(null); // making x keyframes
         Assert.Equal(new ConstantParam(0.5f), TheClip.Params["x"]);
+    }
+
+    [Fact]
+    public void A_balls_circle_has_its_real_size_and_the_leds_it_or_a_mask_can_reach_are_marked()
+    {
+        _vm.OnLights = false;
+        _vm.SelectedEffect = Info("balls");
+        _vm.AddClipCommand.Execute(null);
+        _vm.MoveHandleCommand.Execute(new LightShow.App.Controls.HandleDrag(0, Vector3.Zero, true, true)); // on the first LED of the 1 m cube
+        Assert.Equal(0.2f, Assert.Single(_vm.Handles!).Radius, 4);
+        Assert.Equal([0], Marked());
+        _vm.Editor!.Balls[0].Params.First(p => p.Label == "Radius").Value = 1.1;
+        Assert.Equal(1.1f, _vm.Handles![0].Radius, 4);
+        Assert.Equal([0, 1, 2, 4], Marked()); // and the three beside it
+        Assert.Equal([0, 1, 2, 4], Enumerable.Range(0, Leds).Where(i => _vm.Colors![i].R > 0)); // which are the ones it lights
+        _vm.Editor.Balls[0].Params.First(p => p.Label == "Inner").Value = 0.5;
+        Assert.Equal([1, 2, 4], Marked());
+
+        _vm.SelectedTrack!.Track.Mask = new HeightBandMask(0.5f, 1f);
+        _vm.Select(null);
+        _vm.Select(_vm.Clips.Single());
+        Assert.Equal([2], Marked());
+
+        Solid(0); // on the same track, so only the mask limits it
+        Assert.Equal([2, 3, 6, 7], Marked());
+        _vm.SelectedTrack!.Track.Mask = null;
+        _vm.Select(null);
+        Assert.Null(_vm.Area);
+        _vm.Select(_vm.Clips.Last());
+        Assert.Null(_vm.Area); // everywhere: nothing to mark
+
+        int[] Marked() => [.. Enumerable.Range(0, Leds).Where(i => _vm.Area![i])];
     }
 
     [Fact]
@@ -1426,14 +1563,13 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
-    public void Frame_steps_stop_at_the_ends_and_start_no_output()
+    public void Frame_steps_stop_at_the_ends()
     {
         _vm.StepFrame(-1);
         Assert.Equal(0, _vm.Position);
         _vm.SeekCommand.Execute(_vm.Length - 0.1);
         _vm.StepFrame(1);
         Assert.Equal(_vm.Length, _vm.Position);
-        Assert.False(_vm.IsOutputOn);
     }
 
     [Fact]

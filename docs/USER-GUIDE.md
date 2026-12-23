@@ -595,6 +595,12 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
   lights up.
 - **Double-click** an effect to add it: on the timeline as a clip at the playhead on the selected track, 2 s long
   (**+ Clip** does the same with the picked effect); in a scene as a layer (**Add as layer** does the same).
+- A clip that was just added shows at once, in the view and (with **On the real lights** ticked) on the lights; if
+  the playhead stands outside the clip it goes to the clip's start.
+- **Gravity** makes what is lit below it fall. Put it on a track above, for example above a ball: from the start of
+  the Gravity clip the ball drops as one piece, bounces and comes to rest on the lowest LEDs. It falls anew when all
+  was dark in between. **Threshold** keeps a dim background in place. **Drip** leaves the ball where it is and sheds
+  falling sparks from it (it was called Gravity before; clips made then are now titled Drip).
 - **Drag** an effect onto a track to make a clip where you drop it, 4 s long (start and end snap to beats if
   snapping is on).
 - **Presets**: below the list. Select a layer or a clip, type a name, press **Save as preset**: its effect is
@@ -688,10 +694,11 @@ The row directly above the lanes.
 | **?** | The lanes' mouse actions and the keys below. |
 
 - **A frame** is 1 / fps seconds. A frame step pauses playback and moves the playhead by exactly one frame, never
-  before the start or past the end. If the output to the lights is on, the lights hold that frame; if it is off,
-  stepping lights nothing.
-- While paused the lights hold the playhead's frame and follow it when it is dragged. Playback stops at the end
-  (or starts over at the start of the loop selection).
+  before the start or past the end.
+- While paused the view and the lights show the playhead's frame, and follow it when the playhead or anything in the
+  selected clip changes. Moving the playhead, adding a clip or changing one switches the lights on by itself if
+  **On the real lights** is ticked; ■ or leaving the screen switches them off. If the lights do not answer, only ▶
+  tries them again. Playback stops at the end (or starts over at the start of the loop selection).
 
 Keys, while the lanes or the transport have the focus (click the lanes first). Inside a text box they belong to
 the text box.
@@ -896,6 +903,10 @@ Effects with a place show it in the view as a ring with a label: the **Center** 
 and Sphere, and one ring per ball of Balls (**Ball 1**, **Ball 2**, …, in the ball's color). Select the layer or
 clip, then drag a ring. The view has rings once the installation is scanned.
 
+A ball and a Sphere also have a circle in their real size (a second one for the hole). On a wall it is where the ball
+cuts the wall; a ball too far in front of the wall has none. LEDs that the selected clip or layer can reach but that
+are dark right now are blue: those inside the ball, and inside the masks if there are any.
+
 - In the 3D view the ring moves in the screen plane, at its own depth; turn the view to move it in depth. A drag
   that starts on a ring does not turn the view.
 - On a wall the ring moves on the wall (x and y). With a single ring, a click anywhere on the wall puts it there.
@@ -991,7 +1002,7 @@ Typical use: scan and edit on the desktop, export with music, copy the file to t
 | Bake: "has room for only N" | Shorter stretch, fewer frames per second, or Clear all movies (read the warning). |
 | A red line at the top of the app at start | A workspace file could not be read; the line names it. |
 | Space or the arrow keys do nothing on Show | The focus is in a text box, or outside the lanes: click the lanes. |
-| The lights stay dark when stepping frames | Tick **On the real lights** and press ▶ once: a frame step holds the frame only while the output is on. |
+| The lights stay dark when stepping frames | Tick **On the real lights**. If the lights did not answer before, press ▶ once: only that tries them again. |
 
 ## 9. Known limits
 

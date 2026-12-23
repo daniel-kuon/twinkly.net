@@ -25,7 +25,9 @@ public readonly record struct CameraFrustum(Vector3 Position, Vector3 Forward, V
 public readonly record struct PointDrag(Vector3 Delta, bool Start);
 
 /// <summary>A place to drag in the view (<see cref="PointCloudView.Handles"/>): a ring in that color with a label. Meters.</summary>
-public readonly record struct ViewHandle(Vector3 Position, string Label, Rgb Color);
+/// <param name="Radius">How far what is there reaches: a circle of that size is drawn around the ring. 0 = none.</param>
+/// <param name="Inner">The radius of the hole in its middle, a circle of its own. 0 = none.</param>
+public readonly record struct ViewHandle(Vector3 Position, string Label, Rgb Color, float Radius = 0f, float Inner = 0f);
 
 /// <summary>One step of dragging a handle (<see cref="PointCloudView.HandleDragCommand"/>).</summary>
 /// <param name="Index">The handle's place in <see cref="PointCloudView.Handles"/>.</param>
@@ -62,6 +64,8 @@ public class PointCloudView : Control
         AvaloniaProperty.Register<PointCloudView, bool>(nameof(Flat));
     public static readonly StyledProperty<IReadOnlyList<ViewHandle>?> HandlesProperty =
         AvaloniaProperty.Register<PointCloudView, IReadOnlyList<ViewHandle>?>(nameof(Handles));
+    public static readonly StyledProperty<IReadOnlyList<bool>?> AreaProperty =
+        AvaloniaProperty.Register<PointCloudView, IReadOnlyList<bool>?>(nameof(Area));
     public static readonly StyledProperty<System.Windows.Input.ICommand?> HandleDragCommandProperty =
         AvaloniaProperty.Register<PointCloudView, System.Windows.Input.ICommand?>(nameof(HandleDragCommand));
     public static readonly StyledProperty<double> PointSizeProperty =
@@ -90,6 +94,9 @@ public class PointCloudView : Control
     public bool Flat { get => GetValue(FlatProperty); set => SetValue(FlatProperty, value); }
     /// <summary>Places to drag, drawn as a ring and a label on top of the points.</summary>
     public IReadOnlyList<ViewHandle>? Handles { get => GetValue(HandlesProperty); set => SetValue(HandlesProperty, value); }
+    /// <summary>One entry per position: true for the points that something edited can reach. Those are tinted while they
+    /// are dark. Null tints none.</summary>
+    public IReadOnlyList<bool>? Area { get => GetValue(AreaProperty); set => SetValue(AreaProperty, value); }
     /// <summary>Gets a <see cref="HandleDrag"/> per pointer move of a drag that starts on a handle (such a drag neither
     /// orbits nor selects) and one more when it ends; it is expected to move the handle (a new <see cref="Handles"/> list).
     /// Flat: the handle moves on the plane z = its z; otherwise in the screen plane at its depth. In a flat view with
@@ -109,6 +116,7 @@ public class PointCloudView : Control
     private const int ColorLevels = 32; // per channel, after gamma
 
     private static readonly IBrush OffBrush = new ImmutableSolidColorBrush(Color.FromRgb(0x3A, 0x3E, 0x48));
+    private static readonly IBrush AreaBrush = new ImmutableSolidColorBrush(Color.FromRgb(0x3C, 0x86, 0xAE));
     private static readonly IBrush LabelBrush = new ImmutableSolidColorBrush(Color.FromRgb(0xB0, 0xB6, 0xC2));
     private static readonly IBrush SliceBrush = new ImmutableSolidColorBrush(Color.FromArgb(0x30, 0x4F, 0xC3, 0xF7));
     private static readonly IPen SlicePen = new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(0xC0, 0x4F, 0xC3, 0xF7)), 1);
@@ -145,7 +153,7 @@ public class PointCloudView : Control
     static PointCloudView()
     {
         AffectsRender<PointCloudView>(PositionsProperty, ColorsProperty, SelectedIndexProperty, FrustumsProperty, SlicePlaneProperty,
-            DisplayUnitProperty, CameraProperty, PointSizeProperty, GlowProperty, BackgroundProperty, FlatProperty, HandlesProperty);
+            DisplayUnitProperty, CameraProperty, PointSizeProperty, GlowProperty, BackgroundProperty, FlatProperty, HandlesProperty, AreaProperty);
         ClipToBoundsProperty.OverrideDefaultValue<PointCloudView>(true);
         FocusableProperty.OverrideDefaultValue<PointCloudView>(true);
     }
@@ -224,6 +232,8 @@ public class PointCloudView : Control
             int key = ColorKey(handle.Color);
             if (!_handlePens.TryGetValue(key, out var pen))
                 _handlePens[key] = pen = key == 0 ? DarkHandlePen : new ImmutablePen(new ImmutableSolidColorBrush(KeyColor(key, 0xFF)), 2);
+            foreach (float reach in (ReadOnlySpan<float>)[handle.Radius, handle.Inner])
+                if (PixelRadius(projection, handle.Position, reach) is > 0 and var pixels) context.DrawEllipse(null, pen, center, pixels, pixels);
             context.DrawEllipse(null, HandleOutlinePen, center, HandleRadius, HandleRadius);
             context.DrawEllipse(null, pen, center, HandleRadius, HandleRadius);
             context.DrawLine(pen, new Point(s.X - 3, s.Y), new Point(s.X + 3, s.Y));
@@ -238,6 +248,16 @@ public class PointCloudView : Control
     /// <summary>Where a handle is drawn and hit: on a flat view on the wall itself, so one saved in front of or behind
     /// the wall is not pushed aside by perspective.</summary>
     private Vector3 Shown(Vector3 handle) => Flat && _hasBounds ? handle with { Z = (_min.Z + _max.Z) / 2f } : handle;
+
+    /// <summary>How big a ball of that radius around <paramref name="center"/> is drawn, in pixels; flat: where it cuts the
+    /// wall, 0 if it does not reach the wall.</summary>
+    internal double PixelRadius(in ViewProjection projection, Vector3 center, float radius)
+    {
+        var shown = Shown(center);
+        float away = center.Z - shown.Z, cut = radius * radius - away * away; // away is 0 unless flat
+        return radius > 0f && cut > 0f && float.IsFinite(cut) && projection.Project(shown, out _, out float depth)
+            ? MathF.Sqrt(cut) * projection.FocalLength / depth : 0;
+    }
 
     /// <summary>False for a place behind the camera or one that is not a number.</summary>
     private static bool OnScreen(in ViewProjection projection, Vector3 world, out Vector2 screen) =>
@@ -300,6 +320,7 @@ public class PointCloudView : Control
         Array.Sort(_depth, _order, 0, visible);
 
         var colors = Colors;
+        var area = Area;
         bool glow = Glow;
         float sliceMin = float.NegativeInfinity, sliceMax = float.PositiveInfinity;
         var axis = SliceAxis.X;
@@ -313,7 +334,8 @@ public class PointCloudView : Control
             int key = colors is not null && i < colors.Count ? ColorKey(colors[i]) : _coreBrushes.Length - 1;
             if (key == 0)
             {
-                context.DrawEllipse(OffBrush, null, center, radius * 0.6, radius * 0.6);
+                bool reached = area is not null && i < area.Count && area[i];
+                context.DrawEllipse(reached ? AreaBrush : OffBrush, null, center, radius * (reached ? 1 : 0.6), radius * (reached ? 1 : 0.6));
                 continue;
             }
             float along = Along(points[i], axis);

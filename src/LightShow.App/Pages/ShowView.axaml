@@ -108,7 +108,7 @@
       <!-- Middle: the lights, then the timeline with its music and the transport right above the lanes. -->
       <Grid Grid.Column="1" RowDefinitions="*,Auto,Auto,Auto,Auto,Auto">
         <c:PointCloudView Grid.Row="0" MinHeight="120" Positions="{Binding Positions}" Colors="{Binding Colors}" DisplayUnit="{Binding DisplayUnit}"
-                          Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" HandleDragCommand="{Binding MoveHandleCommand}" />
+                          Background="#101216" Flat="{Binding IsFlat}" Handles="{Binding Handles}" Area="{Binding Area}" HandleDragCommand="{Binding MoveHandleCommand}" />
 
         <StackPanel Grid.Row="1">
           <Border Classes="banner" IsVisible="{Binding Timeline.IsEditingGroup}">

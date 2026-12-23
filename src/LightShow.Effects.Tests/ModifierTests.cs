@@ -76,6 +76,38 @@ public class ModifierTests
         Assert.Equal(0.25f, Run(60).R, 0.02f);
     }
 
+    private static int[] LitIn(Rgb[] frame) => [.. Enumerable.Range(0, frame.Length).Where(i => frame[i].R > 0.3f)];
+
+    [Fact]
+    public void Fall_DropsWhatIsLitAsOnePieceAndItComesToRestOnTheFloor()
+    {
+        // LEDs 26 to 30 (1.3 to 1.5 m) at 3 m/s²: on the floor after 0.93 s, then up to 0.49 × 1.3 m at 1.58 s.
+        Timeline Make() => FlashUnder(new Fall().With(("gravity", 3f), ("bounce", 0.7f)), 26, 30, flash: 100);
+
+        Assert.Equal([26, 27, 28, 29, 30], LitIn(Play(Make(), 0)));
+        foreach (var (time, bottom) in new[] { (0.5, 18), (0.93, 0), (1.58, 13), (15.0, 0) })
+        {
+            var lit = LitIn(Play(Make(), time));
+            Assert.InRange(lit.Length, 4, 6); // the piece itself: no line, no spark, nothing left where it was
+            Assert.Equal(lit.Length - 1, lit[^1] - lit[0]);
+            Assert.InRange(lit[0], bottom - 2, bottom + 2);
+        }
+    }
+
+    [Fact]
+    public void Fall_LeavesADimBackgroundInPlaceAndDropsAgainAfterTheDark()
+    {
+        var ball = Kit.Track(1, Kit.Clip(Kit.Solid(Rgb.White), duration: 2), Kit.Clip(Kit.Solid(Rgb.White), start: 2.5, duration: 2));
+        ball.Mask = new ChainRangeMask("a", 26, 30);
+        var t = Kit.Timeline(Kit.Track(0, Kit.Clip(Kit.Solid(Rgb.White, 0.1f))), ball,
+            Kit.Track(2, Kit.Clip(new Fall().With(("gravity", 3f), ("bounce", 0f), ("threshold", 0.2f)))));
+        var down = Play(t, 1.5);
+        Assert.Equal([0, 1, 2, 3, 4], LitIn(down));
+        Assert.Equal(0.1f, down[15].R, 0.001f);
+        Assert.InRange(LitIn(Play(t, 2.55))[0], 25, 26); // the second one starts at the top
+        Assert.Equal([0, 1, 2, 3, 4], LitIn(Play(t, 4)));
+    }
+
     [Fact]
     public void Gravity_ParticlesFallBounceAndFade()
     {
@@ -155,7 +187,7 @@ public class ModifierTests
     [Fact]
     public void Modifiers_AreInTheRegistry()
     {
-        Assert.Equal(["drift", "gravity", "spread", "trail"],
+        Assert.Equal(["drift", "fall", "gravity", "spread", "trail"],
             EffectRegistry.All.Where(i => i.Family == "Modifier").Select(i => i.TypeName).Order());
         Assert.All(EffectRegistry.All.Where(i => i.Family == "Modifier"), i => Assert.IsAssignableFrom<Modifier>(i.Create()));
     }

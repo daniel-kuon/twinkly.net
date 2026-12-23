@@ -91,7 +91,8 @@ public abstract class ParticleModifier : Modifier
     }
 }
 
-/// <summary>Lit LEDs drip particles that fall and bounce off the floor (the lowest LED).
+/// <summary>Lit LEDs drip particles that fall and bounce off the floor (the lowest LED). Listed as "Drip": the lit LEDs
+/// themselves stay where they are; <see cref="Fall"/> moves them.
 /// Params: gravity (m/s²), bounce (share of the speed kept after hitting the floor, 0..1), plus those of <see cref="ParticleModifier"/>.</summary>
 public sealed class Gravity : ParticleModifier
 {

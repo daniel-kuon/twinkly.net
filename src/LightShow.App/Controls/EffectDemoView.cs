@@ -72,9 +72,16 @@ public class EffectDemoView : Control
     public static Scene DemoScene(EffectInfo info)
     {
         var effect = info.Create();
-        // A modifier changes what is below it: particles need something that lights up here and there, the rest something that moves.
-        LightShow.Effects.Effect? below = effect is ParticleModifier ? new Sparkle() : effect is Modifier ? new Chase() : null;
+        // A modifier changes what is below it: gravity needs a ball to drop (gone for a moment every 3 s, so it drops again), particles need something that lights up here and there, the rest something that moves.
+        LightShow.Effects.Effect? below = effect is Fall ? DroppedBall() : effect is ParticleModifier ? new Sparkle() : effect is Modifier ? new Chase() : null;
         return new Scene { Layers = below == null ? [new Layer { Content = effect }] : [new Layer { Content = below }, new Layer { Content = effect }] };
+
+        static Balls DroppedBall()
+        {
+            var ball = new Balls();
+            (ball.Params["1.y"], ball.Params["1.brightness"]) = (new ConstantParam(0.75f), new ExpressionParam("step(0.03, frac(t / 3))"));
+            return ball;
+        }
     }
 
     /// <summary>The colors of the sheet <paramref name="t"/> seconds into the demo, one per LED of <see cref="Geometry"/>.</summary>

@@ -90,7 +90,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
             case nameof(Notice):
                 JoinNotices();
                 break;
-            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(IsFlat) or nameof(DisplayUnit):
+            case nameof(Positions) or nameof(Colors) or nameof(Handles) or nameof(Area) or nameof(IsFlat) or nameof(DisplayUnit):
                 if (part == Active) OnPropertyChanged(name);
                 break;
             case nameof(Selected):
@@ -144,7 +144,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
                 _heir = part;
             }
             else _ = music.Calibration.StopAsync();
-            Timeline.SeekCommand.Execute(Timeline.Position); // the song goes back into the player, at its start
+            Timeline.SetPlayhead(Timeline.Position); // the song goes back into the player, at its start
         }
     }
 
@@ -152,7 +152,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     {
         foreach (string name in (string[])
                  [
-                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(IsDesignMode), nameof(IsEffectsMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles),
+                     nameof(IsSceneMode), nameof(IsTimelineMode), nameof(IsDesignMode), nameof(IsEffectsMode), nameof(EditedScene), nameof(Library), nameof(Positions), nameof(Colors), nameof(Handles), nameof(Area),
                      nameof(IsFlat), nameof(DisplayUnit), nameof(MoveHandleCommand), nameof(IsPlaying), nameof(PlayGlyph),
                  ])
             OnPropertyChanged(name);
@@ -269,6 +269,7 @@ public sealed partial class ShowViewModel : PageViewModel, IInstallationPage
     public IReadOnlyList<Vector3>? Positions => IsEffectsMode ? Effects.Positions : Timeline.Positions;
     public IReadOnlyList<Rgb>? Colors => IsEffectsMode ? Effects.Colors : Timeline.Colors;
     public IReadOnlyList<ViewHandle>? Handles => IsEffectsMode ? Effects.Handles : Timeline.Handles;
+    public IReadOnlyList<bool>? Area => IsEffectsMode ? Effects.Area : Timeline.Area;
     public bool IsFlat => IsEffectsMode ? Effects.IsFlat : Timeline.IsFlat;
     public CoordinateUnit DisplayUnit => Timeline.DisplayUnit;
     public IRelayCommand<HandleDrag> MoveHandleCommand => IsEffectsMode ? Effects.MoveHandleCommand : Timeline.MoveHandleCommand;

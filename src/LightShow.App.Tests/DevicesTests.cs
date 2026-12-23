@@ -856,7 +856,7 @@ public sealed class DevicesTests : IDisposable
         await test.StopAsync();
     }
 
-    [Fact]
+    [Avalonia.Headless.XUnit.AvaloniaFact]
     public async Task Leaving_the_screen_stops_the_output_and_switches_the_device_off()
     {
         Register(Tree);

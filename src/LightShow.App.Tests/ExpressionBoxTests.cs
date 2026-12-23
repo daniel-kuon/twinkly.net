@@ -25,7 +25,7 @@ using Microsoft.Extensions.Time.Testing;
 namespace LightShow.App.Tests;
 
 /// <summary>The box formulas are typed in: colored names and the list of names to pick from.</summary>
-public sealed class ExpressionBoxTests : IDisposable
+public sealed class ExpressionBoxTests : IAsyncDisposable
 {
     private const int Leds = 8;
 
@@ -74,11 +74,12 @@ public sealed class ExpressionBoxTests : IDisposable
         _show = new ShowViewModel(effects, timeline, music, _engine);
     }
 
-    public void Dispose()
+    // Awaited, not blocked on: switching the lights off comes back to the UI thread this runs on.
+    public async ValueTask DisposeAsync()
     {
-        _show.LeaveAsync().Wait(TimeSpan.FromSeconds(10));
-        _engine.StopAsync().Wait(TimeSpan.FromSeconds(10));
-        _doc.Writing.Wait(TimeSpan.FromSeconds(10));
+        await _show.LeaveAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        await _doc.Writing.WaitAsync(TimeSpan.FromSeconds(10));
         try { Directory.Delete(_root, true); }
         catch (IOException) { }
     }
@@ -555,7 +556,7 @@ public sealed class ExpressionBoxTests : IDisposable
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None); // and closed: Esc is the text box's, not the loop's
         Dispatcher.UIThread.RunJobs();
         Assert.Equal(at, timeline.Position);
-        Assert.False(_show.IsPlaying || timeline.IsOutputOn);
+        Assert.False(_show.IsPlaying);
         Assert.NotNull(timeline.LoopRange);
         await _show.LeaveAsync();
         window.Close();

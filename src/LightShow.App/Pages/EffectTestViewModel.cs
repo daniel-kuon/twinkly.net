@@ -41,6 +41,8 @@ public sealed partial class EffectTestViewModel : PageViewModel
     private OutputEngine _active; // the engine this screen played on last
     private Show _show = new();
     private bool _connecting, _looping, _playingScene;
+    private bool _drawing; // a drawing of the scene's start is on its way
+    private LedGeometry? _leds; // the LEDs it is drawn for
     private EffectInfo? _listed;  // the effect list's preview that plays (or is about to)
     private bool _listedWasOn;    // this screen was playing when that began
     private Task _stopping = Task.CompletedTask; // the last Stop, which may still be switching the lights off
@@ -163,10 +165,45 @@ public sealed partial class EffectTestViewModel : PageViewModel
     /// <summary>The places of the selected layer's effect to drag in the view (<see cref="PositionHandles"/>), where they
     /// are when the effect starts.</summary>
     [ObservableProperty] public partial IReadOnlyList<ViewHandle>? Handles { get; private set; }
+    /// <summary>The LEDs the selected layer can reach when it starts (<see cref="PositionHandles.Area"/>); null for all.</summary>
+    [ObservableProperty] public partial IReadOnlyList<bool>? Area { get; private set; }
 
     // ponytail: this screen keeps no preview time, so handles show and set the start of the effect (local time 0);
     // the Timeline places at the playhead.
-    private void UpdateHandles() => Handles = PositionHandles.Of(SelectedLayer, _ctx.Geometry, 0);
+    private void UpdateHandles()
+    {
+        Handles = PositionHandles.Of(SelectedLayer, _ctx.Geometry, 0);
+        Area = PositionHandles.Area(SelectedLayer, _ctx.Geometry, Handles);
+        DrawStart();
+    }
+
+    partial void OnIsPlayingChanged(bool value) => DrawStart();
+    partial void OnIn3DChanged(bool value) => DrawStart();
+
+    /// <summary>While nothing plays the view shows how the scene (or the designed effect) starts, drawn here without the lights.</summary>
+    private void DrawStart()
+    {
+        if (_drawing || IsPlaying || !In3D) return;
+        _drawing = true; // several changes in a row are one drawing
+        (_post ?? (a => Avalonia.Threading.Dispatcher.UIThread.Post(a)))(() =>
+        {
+            _drawing = false;
+            if (IsPlaying) return;
+            var scene = EditedDesign is { } design ? DesignScene(design) : SelectedScene?.Scene;
+            if (scene == null || _leds is not { } geometry)
+            {
+                Colors = null;
+                return;
+            }
+            var frame = new Rgb[geometry.Count];
+            try
+            {
+                Edit(() => new ShowRenderer(_show, geometry).RenderScene(scene, 0, MusicFrame.Silent, frame));
+                Colors = frame;
+            }
+            catch (Exception e) { Status = e.Message; }
+        });
+    }
 
     /// <summary>A handle was dragged in the view: its position parameters follow. A drag is one undo step.</summary>
     [RelayCommand]
@@ -321,6 +358,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
     {
         _ctx.Installation = inst;
         var geometry = inst is { Leds.Count: > 0 } ? LedGeometry.From(inst) : null;
+        _leds = geometry; // drawn also when all LEDs are in one place, as before a scan
         _ctx.Geometry = geometry != null && geometry.Max != geometry.Min ? geometry : null;
         Positions = inst == null ? null : [.. inst.Leds.Select(l => l.Position)];
         OnPropertyChanged(nameof(IsFlat));
