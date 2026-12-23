@@ -95,7 +95,8 @@ adb install -r src/LightShow.App.Android/bin/Release/net10.0-android/net.lightsh
   `lightshow-<number>.apk` under Artifacts.
 - Android installs an update only if it is signed with the same key as the app on the phone; else uninstall first, which
   deletes the app's data. The Action signs with the key in the repository secret `ANDROID_DEBUG_KEYSTORE` (the
-  `debug.keystore` of the PC that builds the app, as base64); without it every APK has a new key. On that PC, in
+  `debug.keystore` of the PC that builds the app, as base64); without it, and for pull requests that are not the repository owner's, every APK has a new
+  key. On that PC, in
   PowerShell:
 
   ```
