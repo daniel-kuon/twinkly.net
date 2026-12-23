@@ -32,13 +32,14 @@ jobs:
         run: dotnet workload install android
 
       # Android only installs an update that is signed with the same key as the app on the phone. The build runs the
-      # code of the branch, so the key is only there for main, runs started by hand and the owner's own pull requests,
-      # not for those of bots and agents, which have branches in this repository. Without it the build makes a new key.
+      # code of the branch, so the key is only there for main, and for runs the owner starts by hand or by pushing to
+      # a pull request of their own, not for those of bots and agents, which have branches in this repository. Without it the build makes a new key.
       - name: Build the APK
         env:
           KEYSTORE: >-
-            ${{ (github.event_name != 'pull_request'
-            || (github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner))
+            ${{ (github.ref == 'refs/heads/main'
+            || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+            && (github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == github.repository_owner)))
             && secrets.ANDROID_DEBUG_KEYSTORE || '' }}
         run: |
           sign=()
