@@ -1,0 +1,98 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:views="using:LightShow.App.Views"
+             x:Class="LightShow.App.Views.DevicesView"
+             x:DataType="vm:DevicesViewModel">
+  <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Classes="title" Text="{Binding Title}" />
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               Classes="error" Margin="0,0,0,12" />
+    <Panel>
+      <!-- The device list -->
+      <DockPanel IsVisible="{Binding IsListShown}">
+        <WrapPanel DockPanel.Dock="Top">
+          <Button Content="Search the network" Command="{Binding DiscoverCommand}" Margin="0,0,8,8" />
+          <Button Content="Stop search" Command="{Binding DiscoverCancelCommand}" IsVisible="{Binding DiscoverCommand.IsRunning}" Margin="0,0,8,8" />
+          <TextBox Name="AddressBox" Text="{Binding NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="16,0,8,8">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding AddCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <Button Content="Add" Command="{Binding AddCommand}" Margin="0,0,0,8" />
+          <c:Help Margin="4,0,20,8" Text="**Search the network** finds controllers on this network. One that is not found can be added by its **IP address** (the Twinkly app shows it in the device's details)." />
+          <Button Content="Retry reading the device list" Command="{Binding RetryCommand}" IsVisible="{Binding IsReadOnly}" Margin="0,0,8,8" />
+          <Button Name="SetupButton" Content="Set up new lights…" Margin="0,0,8,8" CommandParameter="New lights"
+                  Command="{Binding $parent[views:MainView].((vm:ShellViewModel)DataContext).NavigateCommand}"
+                  ToolTip.Tip="The wizard: from new lights to a checked scan" />
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="hint" Text="{Binding Status}" MaxWidth="Infinity" Margin="0,0,0,8" />
+        <ListBox DockPanel.Dock="Top" MaxHeight="220" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Margin="0,0,0,12">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:DeviceItemViewModel">
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                <TextBlock Classes="hint" Text="{Binding Summary}" MaxWidth="Infinity" />
+                <TextBlock Classes="hint" Text="{Binding Status}" MaxWidth="Infinity" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <ScrollViewer>
+          <ContentControl Content="{Binding Selected}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:DeviceItemViewModel">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Name" />
+                  <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
+                  <TextBlock Text="Address" />
+                  <TextBox Text="{Binding Address, UpdateSourceTrigger=LostFocus}" MinWidth="240" MaxWidth="400" HorizontalAlignment="Left" />
+                  <TextBlock Text="{Binding Status}" />
+                  <TextBlock Text="{Binding Firmware, StringFormat='Firmware {0}'}" IsVisible="{Binding Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <TextBlock Classes="hint warn" Text="{Binding FirmwareNote}"
+                             IsVisible="{Binding FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <StackPanel Orientation="Horizontal">
+                    <ToggleSwitch Content="Uniform frames (strobe, flashes)" IsChecked="{Binding FramesOnly}"
+                                  OnContent="Always sent as frames" OffContent="Sent as solid color when possible" />
+                    <c:Help Text="A frame in which every LED has the **same color** can be sent as one short solid-color command: faster, so strobes stay sharp.&#10;Switch to **always as frames** if this device shows such moments wrong or late." />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Classes="h" Text="Frame timing" />
+                    <c:Help Text="How many frames per second this device shows cleanly, by how many LEDs change. Measured with the **frame-rate test**; the live output then never sends faster than that." />
+                  </StackPanel>
+                  <TextBlock Text="{Binding TimingText}" TextWrapping="Wrap" />
+                  <WrapPanel Margin="0,8,0,0">
+                    <Button Content="Connect" Command="{Binding ConnectCommand}" Margin="0,0,8,8" />
+                    <Button Content="Identify (blink)" Command="{Binding IdentifyCommand}" Margin="0,0,8,8" />
+                    <Button Content="Test colors" Command="{Binding TestColorsCommand}" Margin="0,0,0,8" />
+                    <c:Help Margin="4,0,8,8" Text="Red, green, blue, then white. **Wrong colors**: the LED type is set wrong in the Twinkly app." />
+                    <Button Content="Frame-rate test…" Command="{Binding TestCommand}" Margin="0,0,8,8" />
+                    <Button Content="Remove" Margin="0,0,8,8">
+                      <Button.Flyout>
+                        <Flyout>
+                          <Button Content="Remove this device from the list" Command="{Binding RemoveCommand}" />
+                        </Flyout>
+                      </Button.Flyout>
+                    </Button>
+                  </WrapPanel>
+                </StackPanel>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- The frame-rate test, in place of the list while it is open -->
+      <ScrollViewer IsVisible="{Binding !IsListShown}">
+        <ContentControl Content="{Binding Test}">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:FrameRateTestViewModel">
+              <views:FrameRateTestView CloseCommand="{Binding $parent[views:DevicesView].((vm:DevicesViewModel)DataContext).CloseTestCommand}" />
+            </DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
+      </ScrollViewer>
+    </Panel>
+  </DockPanel>
+</UserControl>

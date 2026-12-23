@@ -1,0 +1,51 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:pages="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="8">
+      <TextBlock Classes="title" Text="{Binding Title}" />
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="Coordinates shown in" />
+        <c:Help Text="How positions and sizes are **shown and typed** on every screen: in **meters**, or in **percent** of the installation's size. Shows store meters either way." />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <RadioButton GroupName="Coordinates" Content="Meters" IsChecked="{Binding !UsePercent, Mode=OneWay}" />
+        <RadioButton GroupName="Coordinates" Content="Percent of the installation" IsChecked="{Binding UsePercent}" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="Workspace folder" />
+        <c:Help Text="Where devices, installations, scans, shows, music analysis and the movie backup are kept on this computer." />
+      </StackPanel>
+      <SelectableTextBlock Text="{Binding WorkspaceFolder}" />
+
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Classes="h" Text="Packages" />
+        <c:Help Text="A package (**.lightshow**) carries installations, shows and music analysis to another device.&#10;Importing **never overwrites**: what clashes comes in under a new name." />
+      </StackPanel>
+      <ItemsControl ItemsSource="{Binding Packages.Choices}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="pages:PackageChoice">
+            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Text}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <StackPanel Orientation="Horizontal">
+        <CheckBox IsChecked="{Binding Packages.IncludeMusic}" Content="Include music files" />
+        <c:Help Text="Export: copies the music files into the package." />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal">
+        <CheckBox IsChecked="{Binding Packages.AddDevices}" Content="Add the package's devices" />
+        <c:Help Text="Import: adds the package's devices and their network addresses to your device list." />
+      </StackPanel>
+      <WrapPanel>
+        <Button Content="Export…" Command="{Binding Packages.ExportCommand}" Margin="0,0,8,8" />
+        <Button Content="Import…" Command="{Binding Packages.ImportCommand}" Margin="0,0,8,8" />
+      </WrapPanel>
+      <TextBlock Text="{Binding Packages.Status}" TextWrapping="Wrap" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

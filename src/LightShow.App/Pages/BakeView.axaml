@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Pages.BakeView"
+             x:DataType="pages:BakeViewModel">
+  <ScrollViewer>
+    <StackPanel Spacing="10">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Classes="title" Text="{Binding Title}" />
+        <c:Help Text="Stores a scene or a stretch of a timeline of the **open show** (top bar) on the devices as a **movie**. It then plays without this app, in a loop and without music.&#10;Baking **stops the live output**. Every movie is saved to the backup before it is uploaded." />
+      </StackPanel>
+
+      <WrapPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Scene or timeline" />
+          <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource}" MinWidth="200" />
+        </StackPanel>
+      </WrapPanel>
+      <WrapPanel>
+        <StackPanel Margin="0,0,12,8">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="From" />
+            <c:Help Text="Where the stretch starts on the timeline. A scene always starts at **0**." />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <TextBox Name="From" Classes="num" Width="90" IsEnabled="{Binding !IsSceneSource}" Text="{Binding From, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+            <TextBlock Classes="unit" Text="s" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="To" />
+            <c:Help Text="Where the stretch ends. For a scene: how long it plays before the movie starts over." />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <TextBox Name="To" Classes="num" Width="90" Text="{Binding To, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+            <TextBlock Classes="unit" Text="s" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Frames per second" />
+            <c:Help Text="At most (1 to 60); the devices may allow fewer." />
+          </StackPanel>
+          <TextBox Name="Fps" Classes="num" Width="90" HorizontalAlignment="Left" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
+        </StackPanel>
+        <StackPanel Margin="0,0,12,8">
+          <TextBlock Text="Movie name" />
+          <TextBox Text="{Binding MovieName}" MinWidth="200" MaxLength="32" />
+        </StackPanel>
+      </WrapPanel>
+
+      <WrapPanel>
+        <Button Content="Check room on the devices" Command="{Binding CheckCommand}" Margin="0,0,8,8" />
+        <Button Content="Bake and play" Command="{Binding BakeCommand}" Classes="accent" Margin="0,0,8,8" />
+        <Button Content="Stop baking" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="0,0,8,8" />
+      </WrapPanel>
+      <WrapPanel Margin="0,12,0,0">
+        <Button Content="Clear all movies on the devices…" Margin="0,0,8,8">
+          <Button.Flyout>
+            <Flyout>
+              <Border Classes="warning" MaxWidth="360">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Deletes every movie on these devices, also ones made in the Twinkly app. Those have no backup and cannot be restored." />
+                  <Button Content="Delete all movies on the devices" Command="{Binding ClearAllMoviesCommand}" Classes="danger" />
+                </StackPanel>
+              </Border>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </WrapPanel>
+      <ProgressBar Value="{Binding Progress}" Maximum="1" IsVisible="{Binding IsBusy}" />
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+      <TextBlock Classes="hint" Text="{Binding Room}" MaxWidth="Infinity" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

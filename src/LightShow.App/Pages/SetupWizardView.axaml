@@ -1,0 +1,177 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:views="using:LightShow.App.Views"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Pages.SetupWizardView"
+             x:DataType="p:SetupWizardViewModel">
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+      <TextBlock Classes="title" Text="Set up new lights" />
+      <c:Help Text="Walks new lights from the network to a checked scan. **Nothing lights** until you press a button that says so." />
+    </StackPanel>
+    <!-- The steps: shows where the wizard is. Moving is Back and Next. -->
+    <ListBox Name="Steps" DockPanel.Dock="Top" Classes="segmented" HorizontalAlignment="Left" Margin="0,0,0,8"
+             ItemsSource="{Binding Steps}" SelectedItem="{Binding Step, Mode=OneWay}" IsHitTestVisible="False" Focusable="False" IsTabStop="False">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="p:SetupStep">
+          <TextBlock Text="{Binding Converter={x:Static p:SetupWizardViewModel.StepLabel}}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <TextBlock Name="Hint" DockPanel.Dock="Top" Classes="hint" MaxWidth="Infinity" Text="{Binding Hint}" />
+    <TextBlock Name="Warning" DockPanel.Dock="Top" Classes="error" Margin="0,4,0,0" Text="{Binding Warning}"
+               IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <Button DockPanel.Dock="Left" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding !IsDone}" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <!-- A way out of the Scan step: beside Back, so that the scan column above keeps its room. -->
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding IsScan}">
+          <Button Name="ScanLaterButton" Content="Scan later" Command="{Binding ScanLaterCommand}" />
+          <c:Help Text="Ends the setup without a scan. The installation is kept and can be scanned on the **Scan** screen." />
+        </StackPanel>
+        <Button Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding !IsDone}" />
+        <Button Content="Next" Classes="accent" IsDefault="True" Command="{Binding NextCommand}" IsVisible="{Binding !IsDone}" />
+      </StackPanel>
+    </DockPanel>
+    <!-- Cancel's question about the installation this run created -->
+    <Border DockPanel.Dock="Bottom" Classes="question" Margin="0,12,0,0"
+            IsVisible="{Binding ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" />
+        <Button Content="Keep it" Command="{Binding KeepCommand}" />
+        <Button Content="Delete it" Command="{Binding DeleteCommand}" />
+        <Button Content="Continue setup" Command="{Binding DismissCommand}" />
+      </StackPanel>
+    </Border>
+
+    <!-- One step shows, so one 3D view is on screen at a time. Not usable before the step that was left has stopped
+         (its lights are off first), nor while a question is open. -->
+    <Panel Margin="0,12,0,0" IsEnabled="{Binding CanUse}">
+      <!-- 1 Lights -->
+      <DockPanel IsVisible="{Binding IsLights}">
+        <!-- Set up earlier, not scanned yet -->
+        <WrapPanel Name="UnfinishedRow" DockPanel.Dock="Top" IsVisible="{Binding !!Unfinished.Count}">
+          <TextBlock Text="Unfinished" VerticalAlignment="Center" Margin="0,0,8,8" />
+          <ComboBox ItemsSource="{Binding Unfinished}" SelectedItem="{Binding UnfinishedChoice}" PlaceholderText="Installation" Width="240" Margin="0,0,8,8" />
+          <Button Content="Continue" Command="{Binding ContinueCommand}" Margin="0,0,8,8" />
+          <Button Content="Not now" Command="{Binding NotNowCommand}" Margin="0,0,0,8" />
+          <c:Help Margin="4,0,0,8" Text="Lights set up earlier but **not scanned yet**. Continue goes straight to the scan.&#10;**Not now** hides the picked one until the app is started again. Delete it on Installations to remove it for good." />
+        </WrapPanel>
+        <WrapPanel DockPanel.Dock="Top">
+          <Button Content="Search the network" Command="{Binding Devices.DiscoverCommand}" Margin="0,0,8,8" />
+          <Button Content="Stop search" Command="{Binding Devices.DiscoverCancelCommand}" IsVisible="{Binding Devices.DiscoverCommand.IsRunning}" Margin="0,0,8,8" />
+          <TextBox Name="AddressBox" Text="{Binding Devices.NewAddress}" PlaceholderText="IP address" MinWidth="160" Margin="16,0,8,8">
+            <TextBox.KeyBindings>
+              <KeyBinding Gesture="Enter" Command="{Binding Devices.AddCommand}" />
+            </TextBox.KeyBindings>
+          </TextBox>
+          <Button Content="Add" Command="{Binding Devices.AddCommand}" Margin="0,0,0,8" />
+          <c:Help Margin="4,0,20,8" Text="The search lights nothing. A controller it does not find can be added by its **IP address** (the Twinkly app shows it in the device's details).&#10;**Test colors** lights that string red, green, blue, then white, then switches it off. **Wrong colors**: the LED type is set wrong in the Twinkly app." />
+          <Button Content="Retry reading the device list" Command="{Binding Devices.RetryCommand}" IsVisible="{Binding Devices.IsReadOnly}" Margin="0,0,8,8" />
+        </WrapPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="hint" MaxWidth="Infinity" Margin="0,0,0,8" Text="{Binding Devices.Status}" />
+        <TextBlock DockPanel.Dock="Top" Classes="error" Margin="0,0,0,8" Text="{Binding Devices.Notice}"
+                   IsVisible="{Binding Devices.Notice, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ScrollViewer>
+          <!-- Rows as wide as their longest, at most 900 px: the buttons stay near the names. -->
+          <ItemsControl ItemsSource="{Binding Lights}" MaxWidth="900" HorizontalAlignment="Left">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="p:SetupDevice">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,10">
+                  <CheckBox IsChecked="{Binding Use}" VerticalAlignment="Top" MinWidth="0" ToolTip.Tip="Set this device up" />
+                  <StackPanel Grid.Column="1" Margin="8,0,12,0">
+                    <!-- The name comes from the network: one line, whatever it holds. -->
+                    <TextBox Text="{Binding Item.Name, UpdateSourceTrigger=LostFocus}" MaxLines="1" MinWidth="140" MaxWidth="240" HorizontalAlignment="Left"
+                             Margin="0,0,0,4" ToolTip.Tip="The name the device is listed under" />
+                    <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Item.Summary}" />
+                    <TextBlock Classes="hint" Text="{Binding Item.Firmware, StringFormat='Firmware {0}'}"
+                               IsVisible="{Binding Item.Firmware, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Classes="hint warn" MaxWidth="Infinity" Text="{Binding Item.FirmwareNote}"
+                               IsVisible="{Binding Item.FirmwareNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Item.Status}" />
+                  </StackPanel>
+                  <Button Grid.Column="2" Content="Test colors" Command="{Binding Item.TestColorsCommand}" VerticalAlignment="Top" />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- 2 Installation -->
+      <ScrollViewer IsVisible="{Binding IsInstallation}">
+        <StackPanel Spacing="8" HorizontalAlignment="Left">
+          <RadioButton GroupName="SetupTarget" Content="A new installation" IsChecked="{Binding IsNew}" />
+          <TextBox Name="NameBox" Text="{Binding Name}" PlaceholderText="Name" Width="320" HorizontalAlignment="Left" Margin="28,0,0,0"
+                   IsVisible="{Binding IsNew}" />
+          <StackPanel Orientation="Horizontal">
+            <RadioButton GroupName="SetupTarget" Content="Add to an installation" IsChecked="{Binding !IsNew, Mode=OneWay}" />
+            <c:Help Text="The lights are added **at its end**. An installation that is scanned must then be scanned again; the LEDs it has keep their place until then.&#10;Its **shape** stays as it is." />
+          </StackPanel>
+          <ComboBox ItemsSource="{Binding Existing}" SelectedItem="{Binding ExistingChoice}" PlaceholderText="Installation" Width="320"
+                    Margin="28,0,0,0" IsVisible="{Binding !IsNew}" />
+          <TextBlock Classes="h" Text="Shape" />
+          <ComboBox SelectedIndex="{Binding ModeIndex}" Width="320" IsEnabled="{Binding CanPickShape}">
+            <ComboBoxItem Content="Tree (3D, walk around it)" />
+            <ComboBoxItem Content="Wall (2D, one picture)" />
+          </ComboBox>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="{Binding SizeLabel}" VerticalAlignment="Center" Width="100" />
+            <TextBox Name="SizeBox" Classes="num" Width="80" IsEnabled="{Binding CanPickShape}"
+                     Text="{Binding Size, Converter={x:Static c:NumberText.Two}, UpdateSourceTrigger=LostFocus}" />
+            <TextBlock Classes="unit" Text="m" />
+            <c:Help Text="Height of the lit part of the tree, or width of the lit area. The scan is scaled to it." />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- 3 Speed: the ticked devices, or the frame-rate test of one of them in their place -->
+      <Panel IsVisible="{Binding IsSpeed}">
+        <ScrollViewer IsVisible="{Binding Devices.IsListShown}">
+          <ItemsControl ItemsSource="{Binding Ticked}" MaxWidth="900" HorizontalAlignment="Left">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:DeviceItemViewModel">
+                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="240" HorizontalAlignment="Left" />
+                    <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding TimingText}" />
+                    <TextBlock Classes="hint" MaxWidth="Infinity" Text="{Binding Status}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="Test…" Command="{Binding TestCommand}" VerticalAlignment="Top"
+                          ToolTip.Tip="Opens the frame-rate test. Nothing lights before its Start." />
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <ScrollViewer IsVisible="{Binding !Devices.IsListShown}">
+          <ContentControl Content="{Binding Devices.Test}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate x:DataType="vm:FrameRateTestViewModel">
+                <views:FrameRateTestView CloseCommand="{Binding $parent[p:SetupWizardView].((p:SetupWizardViewModel)DataContext).Devices.CloseTestCommand}" />
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+        </ScrollViewer>
+      </Panel>
+
+      <!-- 4 Scan: the Scan screen as it is -->
+      <Panel IsVisible="{Binding IsScan}">
+        <p:ScanPageView DataContext="{Binding ScanPage}" />
+      </Panel>
+
+      <!-- 5 Done -->
+      <StackPanel IsVisible="{Binding IsDone}" Spacing="12">
+        <TextBlock Name="Summary" Text="{Binding Summary}" />
+        <WrapPanel>
+          <Button Content="Open Show" Classes="accent" Command="{Binding OpenShowCommand}" Margin="0,0,8,8" />
+          <Button Content="Scan screen" Command="{Binding OpenScanCommand}" Margin="0,0,8,8" />
+          <Button Content="Set up more lights" Command="{Binding RestartCommand}" Margin="0,0,8,8" />
+        </WrapPanel>
+      </StackPanel>
+    </Panel>
+  </DockPanel>
+</UserControl>

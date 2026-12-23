@@ -1,0 +1,400 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:fx="using:LightShow.Effects"
+             x:Class="LightShow.App.App"
+             RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Formulas (c:ExpressionBox): the color of each kind of name. Operators keep the text's color. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="ExprNumberBrush" Color="#B35C00" />
+          <SolidColorBrush x:Key="ExprVariableBrush" Color="#0063B1" />
+          <SolidColorBrush x:Key="ExprMusicBrush" Color="#8E3FB0" />
+          <SolidColorBrush x:Key="ExprFunctionBrush" Color="#00796B" />
+          <SolidColorBrush x:Key="ExprParameterBrush" Color="#C2185B" />
+          <SolidColorBrush x:Key="ExprConstantBrush" Color="#B35C00" />
+          <SolidColorBrush x:Key="ExprErrorBrush" Color="#D32F2F" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ExprNumberBrush" Color="#FFB74D" />
+          <SolidColorBrush x:Key="ExprVariableBrush" Color="#64B5F6" />
+          <SolidColorBrush x:Key="ExprMusicBrush" Color="#CE93D8" />
+          <SolidColorBrush x:Key="ExprFunctionBrush" Color="#4DB6AC" />
+          <SolidColorBrush x:Key="ExprParameterBrush" Color="#F48FB1" />
+          <SolidColorBrush x:Key="ExprConstantBrush" Color="#FFB74D" />
+          <SolidColorBrush x:Key="ExprErrorBrush" Color="#EF5350" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <!-- Sections (Expander) are a plain heading line that folds its fields away, not the theme's card. -->
+      <x:Double x:Key="ExpanderMinHeight">28</x:Double>
+      <Thickness x:Key="ExpanderHeaderPadding">0</Thickness>
+      <Thickness x:Key="ExpanderHeaderBorderThickness">0</Thickness>
+      <Thickness x:Key="ExpanderContentPadding">0,2,0,8</Thickness>
+      <Thickness x:Key="ExpanderContentDownBorderThickness">0</Thickness>
+      <x:Double x:Key="ExpanderChevronButtonSize">24</x:Double>
+      <Thickness x:Key="ExpanderChevronMargin">4,0</Thickness>
+      <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
+      <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
+      <!-- Sliders without the theme's room for tick marks above and below: a row is as high as a text box. -->
+      <GridLength x:Key="SliderPreContentMargin">6</GridLength>
+      <GridLength x:Key="SliderPostContentMargin">6</GridLength>
+
+      <!-- The formula box: the theme's text box (its template is the Fluent 12.2.2 one), with the presenter that colors
+           the names and the list of names to pick from under it. -->
+      <ControlTheme x:Key="{x:Type c:ExpressionBox}" TargetType="c:ExpressionBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+        <Setter Property="Template">
+          <ControlTemplate>
+            <DataValidationErrors>
+              <Panel>
+                <Border Name="PART_BorderElement"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        MinWidth="{TemplateBinding MinWidth}"
+                        MinHeight="{TemplateBinding MinHeight}" />
+                <Border Margin="{TemplateBinding BorderThickness}">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <ContentPresenter Grid.Column="0"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Content="{TemplateBinding InnerLeftContent}" />
+                    <DockPanel x:Name="PART_InnerDockPanel" Grid.Column="1" Margin="{TemplateBinding Padding}">
+                      <TextBlock Name="PART_FloatingPlaceholder"
+                                 Foreground="{TemplateBinding PlaceholderForeground}"
+                                 IsVisible="False"
+                                 Text="{TemplateBinding PlaceholderText}"
+                                 DockPanel.Dock="Top" />
+                      <ScrollViewer Name="PART_ScrollViewer"
+                                    HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                                    VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}"
+                                    IsScrollChainingEnabled="{TemplateBinding (ScrollViewer.IsScrollChainingEnabled)}"
+                                    AllowAutoHide="{TemplateBinding (ScrollViewer.AllowAutoHide)}"
+                                    BringIntoViewOnFocusChange="{TemplateBinding (ScrollViewer.BringIntoViewOnFocusChange)}">
+                        <Panel>
+                          <TextBlock Name="PART_Placeholder"
+                                     Foreground="{TemplateBinding PlaceholderForeground}"
+                                     Opacity="{DynamicResource TextControlPlaceholderOpacity}"
+                                     Text="{TemplateBinding PlaceholderText}"
+                                     TextAlignment="{TemplateBinding TextAlignment}"
+                                     TextWrapping="{TemplateBinding TextWrapping}"
+                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                     VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <TextBlock.IsVisible>
+                              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                                <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                              </MultiBinding>
+                            </TextBlock.IsVisible>
+                          </TextBlock>
+                          <c:ExpressionPresenter Name="PART_TextPresenter"
+                                                 Text="{TemplateBinding Text, Mode=TwoWay}"
+                                                 CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                                 CaretIndex="{TemplateBinding CaretIndex}"
+                                                 SelectionStart="{TemplateBinding SelectionStart}"
+                                                 SelectionEnd="{TemplateBinding SelectionEnd}"
+                                                 TextAlignment="{TemplateBinding TextAlignment}"
+                                                 TextWrapping="{TemplateBinding TextWrapping}"
+                                                 LineHeight="{TemplateBinding LineHeight}"
+                                                 LetterSpacing="{TemplateBinding LetterSpacing}"
+                                                 PasswordChar="{TemplateBinding PasswordChar}"
+                                                 RevealPassword="{TemplateBinding RevealPassword}"
+                                                 SelectionBrush="{TemplateBinding SelectionBrush}"
+                                                 SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                                 CaretBrush="{TemplateBinding CaretBrush}"
+                                                 HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Panel>
+                        <ScrollViewer.Styles>
+                          <Style Selector="ScrollContentPresenter#PART_ContentPresenter">
+                            <Setter Property="Cursor" Value="IBeam" />
+                          </Style>
+                        </ScrollViewer.Styles>
+                      </ScrollViewer>
+                    </DockPanel>
+                    <ContentPresenter Grid.Column="2"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      Content="{TemplateBinding InnerRightContent}" />
+                  </Grid>
+                </Border>
+                <!-- The names to pick from. Nothing in it takes the focus: the typing goes on in the box. -->
+                <Popup Name="PART_Completions" Placement="Bottom" Width="320" MaxHeight="220" IsLightDismissEnabled="False">
+                  <Border Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
+                          BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                          BorderThickness="1" CornerRadius="4">
+                    <ListBox Name="PART_CompletionList" Classes="completions" Focusable="False" Background="Transparent">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="fx:ExpressionName">
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Classes="mono" FontWeight="SemiBold" Margin="0,0,10,0" Text="{Binding Signature}" />
+                            <TextBlock Classes="unit" Margin="0" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                          </DockPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                  </Border>
+                </Popup>
+              </Panel>
+            </DataValidationErrors>
+          </ControlTemplate>
+        </Setter>
+        <!-- The text box theme's clear and reveal buttons are written for TextBox itself (":not(TextBox:empty)") and
+             would show on every box of another type. A formula box has neither. -->
+        <Style Selector="^:not(.clearButton)">
+          <Setter Property="InnerRightContent" Value="{x:Null}" />
+        </Style>
+      </ControlTheme>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+
+    <!-- The app's text and small controls. Views use these classes and keep no copies. -->
+    <!-- Page title -->
+    <Style Selector="TextBlock.title">
+      <Setter Property="FontSize" Value="20" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <!-- Navigation: the name of a group, above its first screen -->
+    <Style Selector="TextBlock.navgroup" x:DataType="vm:PageViewModel">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="Margin" Value="0,2,0,4" />
+      <Setter Property="IsVisible" Value="{Binding GroupHeader, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </Style>
+    <!-- Section heading -->
+    <Style Selector="TextBlock.h">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,12,0,4" />
+    </Style>
+    <!-- A short remark under a field, in the secondary color. Explanations go into a c:Help instead. -->
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxWidth" Value="420" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <!-- A remark that something may go wrong (with .hint) -->
+    <Style Selector="TextBlock.warn">
+      <Setter Property="Foreground" Value="Orange" />
+    </Style>
+    <!-- A section of a panel and the text of its heading -->
+    <Style Selector="Expander">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- A number to type: one line high beside a slider, digits to the right, the unit after it -->
+    <Style Selector="TextBox.num">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="TextAlignment" Value="Right" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="6,4" />
+    </Style>
+    <!-- The unit beside a value box -->
+    <Style Selector="TextBlock.unit">
+      <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="4,0,0,0" />
+    </Style>
+    <Style Selector="TextBlock.error">
+      <Setter Property="Foreground" Value="OrangeRed" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <!-- A button that deletes for good -->
+    <Style Selector="Button.danger">
+      <Setter Property="Foreground" Value="OrangeRed" />
+    </Style>
+    <!-- Safety warnings: the only paragraphs that stay visible -->
+    <Style Selector="Border.warning">
+      <Setter Property="Background" Value="#33FFB000" />
+      <Setter Property="BorderBrush" Value="#FFB000" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="MaxWidth" Value="460" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Border.warning TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <!-- A question with its answers beside it, above or below what it is about -->
+    <Style Selector="Border.question">
+      <Setter Property="Background" Value="#40FFA000" />
+      <Setter Property="Padding" Value="8" />
+    </Style>
+    <!-- Formulas -->
+    <Style Selector="TextBox.mono">
+      <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+    </Style>
+    <Style Selector="TextBlock.mono">
+      <Setter Property="FontFamily" Value="Consolas,Menlo,monospace" />
+    </Style>
+    <!-- The names a formula box offers: short rows that do not take the focus from the typing -->
+    <Style Selector="ListBox.completions ListBoxItem">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <!-- A row of choices side by side, one selected; on a narrow screen (a phone) it goes on in a second line -->
+    <Style Selector="ListBox.segmented">
+      <!-- All choices are always in view: showing the selected one must not scroll the panel around it. -->
+      <Setter Property="AutoScrollToSelectedItem" Value="False" />
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <WrapPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBox.segmented ListBoxItem">
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="MinWidth" Value="28" />
+    </Style>
+    <!-- The keys of a parameter: rows without the list's wide margins -->
+    <Style Selector="ListBox.keys">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.keys ListBoxItem">
+      <Setter Property="Padding" Value="4,3" />
+    </Style>
+    <!-- The mode switch of a parameter: each choice says its name -->
+    <Style Selector="ListBox.modes ListBoxItem" x:DataType="p:ParamKind">
+      <Setter Property="ToolTip.Tip" Value="{Binding Converter={x:Static p:ParamViewModel.KindName}}" />
+    </Style>
+    <!-- The "?" of c:Help -->
+    <Style Selector="Button.help">
+      <Setter Property="Width" Value="18" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Margin" Value="4,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- Show screen: the side panels, effects (.left) and properties (.right). On a narrower screen (container ShowArea,
+         the Show view's root) the left one folds away, below 760 px the right one too; a folded panel opens over the
+         middle with its ToggleButton.panel buttons, which show only then. -->
+    <Style Selector="Border.sidepanel">
+      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+    </Style>
+    <Style Selector="Border.sidepanel.left">
+      <Setter Property="Width" Value="280" />
+    </Style>
+    <Style Selector="Border.sidepanel.right">
+      <Setter Property="Width" Value="360" />
+    </Style>
+    <Style Selector="ToggleButton.panel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <ContainerQuery Name="ShowArea" Query="max-width:1000">
+      <Style Selector="Border.sidepanel.left">
+        <Setter Property="IsVisible" Value="False" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="ZIndex" Value="1" />
+      </Style>
+      <Style Selector="Border.sidepanel.left.open">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="Border.sidepanel.right">
+        <Setter Property="Width" Value="320" />
+      </Style>
+      <Style Selector="ToggleButton.panel.left">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+    <ContainerQuery Name="ShowArea" Query="max-width:760">
+      <Style Selector="Border.sidepanel.right">
+        <Setter Property="IsVisible" Value="False" />
+        <Setter Property="Grid.Column" Value="1" />
+        <Setter Property="ZIndex" Value="1" />
+      </Style>
+      <Style Selector="Border.sidepanel.right.open">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+      <Style Selector="ToggleButton.panel.right">
+        <Setter Property="IsVisible" Value="True" />
+      </Style>
+    </ContainerQuery>
+    <!-- Scan screen steps (container StepArea, the root of the Scan and the Correct/Check step): a side column beside
+         the pictures, all of it in the window. On a phone the step scrolls as one page (ScrollViewer.step): the column
+         on top at its full height, then the pictures (stacked) or the camera picture of placing by camera and the 3D view. -->
+    <Style Selector="ScrollViewer.step">
+      <Setter Property="VerticalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ScrollViewer.side">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="Width" Value="320" />
+      <Setter Property="Margin" Value="0,0,16,0" />
+    </Style>
+    <Style Selector="UniformGrid.pictures">
+      <Setter Property="Columns" Value="2" />
+    </Style>
+    <Style Selector="Border.placing">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="Width" Value="520" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <ContainerQuery Name="StepArea" Query="max-width:700">
+      <Style Selector="ScrollViewer.step">
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+      </Style>
+      <Style Selector="ScrollViewer.side">
+        <Setter Property="DockPanel.Dock" Value="Top" />
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Margin" Value="0,0,0,12" />
+      </Style>
+      <!-- In a page that scrolls the pictures have no height of their own: two of 240 px -->
+      <Style Selector="UniformGrid.pictures">
+        <Setter Property="Columns" Value="1" />
+        <Setter Property="MinHeight" Value="488" />
+      </Style>
+      <Style Selector="Border.placing">
+        <Setter Property="DockPanel.Dock" Value="Top" />
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Height" Value="180" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+      </Style>
+      <Style Selector="c|PointCloudView.stepview">
+        <Setter Property="MinHeight" Value="240" />
+      </Style>
+    </ContainerQuery>
+    <!-- The line that says what is edited in place of the timeline: a group, (scene) a scene or (design) a designed effect -->
+    <Style Selector="Border.banner">
+      <Setter Property="Background" Value="#553377" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="Border.banner.scene">
+      <Setter Property="Background" Value="#335577" />
+    </Style>
+    <Style Selector="Border.banner.design">
+      <Setter Property="Background" Value="#2F6650" />
+    </Style>
+    <!-- Level meters: a name and a bar per row -->
+    <Style Selector="Grid.meters TextBlock">
+      <Setter Property="Margin" Value="0,0,12,4" />
+    </Style>
+    <Style Selector="Grid.meters ProgressBar">
+      <Setter Property="Maximum" Value="1" />
+      <Setter Property="MinWidth" Value="200" />
+      <Setter Property="Margin" Value="0,0,0,4" />
+    </Style>
+    <!-- A button that is one symbol -->
+    <Style Selector="Button.icon">
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="MinWidth" Value="24" />
+    </Style>
+  </Application.Styles>
+</Application>

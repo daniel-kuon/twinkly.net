@@ -1,0 +1,47 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:controls="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Views.MusicView"
+             x:DataType="vm:MusicViewModel">
+  <!-- The panel behind the Show screen's "Music…" button: how the load goes, the volume, the meters at the playhead
+       and the latency calibration. The song itself is chosen for the timeline, and the Show screen starts the calibration. -->
+  <StackPanel Spacing="8">
+    <DockPanel IsVisible="{Binding IsBusy}">
+      <Button DockPanel.Dock="Right" Content="Stop loading" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" Margin="8,0,0,0" />
+      <ProgressBar Value="{Binding Progress}" Maximum="1" IsIndeterminate="{Binding ProgressUnknown}" VerticalAlignment="Center" />
+    </DockPanel>
+    <TextBlock Classes="hint" Text="{Binding Status}" />
+    <controls:MusicVolumeView />
+
+    <!-- Live meters at the playhead -->
+    <Grid Classes="meters" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+      <TextBlock Grid.Row="0" Text="Bass" />
+      <ProgressBar Grid.Row="0" Grid.Column="1" Value="{Binding Bass}" />
+      <TextBlock Grid.Row="1" Text="Mid" />
+      <ProgressBar Grid.Row="1" Grid.Column="1" Value="{Binding Mid}" />
+      <TextBlock Grid.Row="2" Text="Treble" />
+      <ProgressBar Grid.Row="2" Grid.Column="1" Value="{Binding Treble}" />
+      <TextBlock Grid.Row="3" Text="Level" />
+      <ProgressBar Grid.Row="3" Grid.Column="1" Value="{Binding Level}" />
+      <TextBlock Grid.Row="4" Text="Beat" />
+      <ProgressBar Grid.Row="4" Grid.Column="1" Value="{Binding BeatPulse}" />
+    </Grid>
+
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Classes="h" Text="Latency calibration" Margin="0" />
+      <controls:Help Text="The speakers play a **high** and a **low** beep in turn; the lights of the installation go **on** with the high beep and **off** with the low one. Move the slider until light and sound agree, then save. The value is kept for each audio output." />
+    </StackPanel>
+    <StackPanel DataContext="{Binding Calibration}" Spacing="8">
+      <TextBlock Text="{Binding DeviceName, StringFormat='Audio output: {0}'}" />
+      <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static ObjectConverters.IsNotNull}}" Classes="error" />
+      <StackPanel Orientation="Horizontal">
+        <Slider Minimum="-500" Maximum="500" Value="{Binding OffsetMs}" Width="220" Margin="0,0,12,0" />
+        <TextBox Text="{Binding OffsetMs, Converter={x:Static controls:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="64" VerticalAlignment="Center" />
+        <TextBlock Classes="unit" Text="ms" />
+      </StackPanel>
+      <Button Content="Save for this output" Command="{Binding SaveCommand}" />
+      <TextBlock Classes="hint" Text="{Binding Status}" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

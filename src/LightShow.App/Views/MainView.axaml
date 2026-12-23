@@ -1,0 +1,215 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:pages="using:LightShow.App.Pages"
+             xmlns:views="using:LightShow.App.Views"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Views.MainView"
+             x:DataType="vm:ShellViewModel">
+  <UserControl.Styles>
+    <!-- Wide: navigation down the left side. -->
+    <Style Selector="ListBox#Nav">
+      <Setter Property="DockPanel.Dock" Value="Left" />
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Vertical" />
+        </ItemsPanelTemplate>
+      </Setter>
+    </Style>
+    <!-- Narrow (phone): tabs along the bottom, scrolling sideways if they do not fit. -->
+    <ContainerQuery Name="Shell" Query="max-width:700">
+      <Style Selector="ListBox#Nav">
+        <Setter Property="DockPanel.Dock" Value="Bottom" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+        <Setter Property="ItemsPanel">
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </Setter>
+      </Style>
+      <!-- Tabs have no room for the group names. -->
+      <Style Selector="TextBlock.navgroup">
+        <Setter Property="IsVisible" Value="False" />
+      </Style>
+    </ContainerQuery>
+  </UserControl.Styles>
+
+  <DockPanel Container.Name="Shell" Container.Sizing="Width">
+    <!-- Always one selected: set in the code-behind once the shell is in (see there). -->
+    <ListBox Name="Nav" ItemsSource="{Binding Pages}" SelectedItem="{Binding CurrentPage}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:PageViewModel">
+          <StackPanel>
+            <TextBlock Classes="navgroup" Text="{Binding GroupHeader}" />
+            <TextBlock Text="{Binding Title}" />
+          </StackPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+
+    <!-- Above every screen: the installation all screens share, the open show's file, whether the lights are on. -->
+    <Border Name="TopBar" DockPanel.Dock="Top" Padding="12,6,12,2" BorderThickness="0,0,0,1"
+            BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,6,0,0">
+          <TextBlock Name="LightsState" Text="{Binding LightsText}" VerticalAlignment="Center" />
+          <Button Name="TurnOffButton" Content="Turn off" Command="{Binding TurnOffCommand}" IsVisible="{Binding LightsOn}"
+                  Margin="8,0,0,0" VerticalAlignment="Center" ToolTip.Tip="Stops what plays on the lights and switches them off" />
+          <c:Help Text="On while a show, a preview or a check plays on the real lights. Scans and device tests light LEDs on their own." />
+        </StackPanel>
+        <!-- Wraps on a narrow window. Not usable while a question is open or the screen before is still stopping. -->
+        <WrapPanel IsEnabled="{Binding CanInteract}">
+          <ComboBox Name="InstallationPicker" ItemsSource="{Binding Installations}" SelectedItem="{Binding InstallationPage.Selected}"
+                    IsVisible="{Binding InstallationPage, Converter={x:Static ObjectConverters.IsNotNull}}" IsEnabled="{Binding CanPickInstallation}"
+                    PlaceholderText="Installation" MinWidth="180" Margin="0,0,16,4" ToolTip.Tip="The installation every screen works on" />
+          <StackPanel Name="ShowFile" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding HasShowFile}">
+            <TextBox Text="{Binding ShowFile.ShowName}" PlaceholderText="Show name" MinWidth="140" ToolTip.Tip="The name the show is saved under" />
+            <Button Content="Save" Command="{Binding ShowFile.SaveShowCommand}" />
+            <Button Content="New" Command="{Binding ShowFile.NewShowCommand}" IsEnabled="{Binding CanChangeShow}" />
+            <ComboBox ItemsSource="{Binding ShowFile.ShowNames}" SelectedItem="{Binding ShowFile.SelectedShowName}" PlaceholderText="Saved shows" MinWidth="140" />
+            <Button Content="Open" Command="{Binding ShowFile.LoadShowCommand}" IsEnabled="{Binding CanChangeShow}" />
+            <!-- What Save, Open or New did, or why it failed: the screens below do not say it. -->
+            <TextBlock Name="ShowFileStatus" Classes="hint" Text="{Binding ShowFile.ShowFileStatus}" VerticalAlignment="Center"
+                       IsVisible="{Binding ShowFile.ShowFileStatus, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+            <TextBlock Name="ShowFileError" Classes="error" Text="{Binding ShowFile.ShowFileError}" VerticalAlignment="Center" MaxWidth="420"
+                       IsVisible="{Binding ShowFile.ShowFileError, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+          </StackPanel>
+          <StackPanel Name="UndoBar" Orientation="Horizontal" Spacing="6" Margin="0,0,16,4" IsVisible="{Binding IsShowPage}">
+            <Button Content="Undo" Command="{Binding ShowPage.UndoCommand}" IsEnabled="{Binding ShowPage.CanUndo, FallbackValue=False}"
+                    ToolTip.Tip="Undo (Ctrl+Z), up to 50 steps" />
+            <Button Content="Redo" Command="{Binding ShowPage.RedoCommand}" IsEnabled="{Binding ShowPage.CanRedo, FallbackValue=False}"
+                    ToolTip.Tip="Redo (Ctrl+Y)" />
+          </StackPanel>
+        </WrapPanel>
+      </DockPanel>
+    </Border>
+
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               Classes="error" Margin="12,8" />
+
+    <Border DockPanel.Dock="Top" Background="#40FFA000" Padding="8" Margin="12,8"
+            IsVisible="{Binding Document.ConfirmText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="{Binding Document.ConfirmText}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="600" />
+        <Button Content="Yes" Command="{Binding Document.ConfirmCommand}" />
+        <Button Content="No" Command="{Binding Document.DismissCommand}" />
+      </StackPanel>
+    </Border>
+
+    <!-- Not usable while the screen before is still switching its lights off, or while a question is open. -->
+    <ContentControl Content="{Binding CurrentPage}" Margin="16" IsEnabled="{Binding CanInteract}">
+      <ContentControl.DataTemplates>
+        <!-- Order matters: the first template whose type fits is used, so the PageViewModel placeholder (which fits
+             every screen) must stay last. -->
+        <DataTemplate x:DataType="pages:SetupWizardViewModel">
+          <pages:SetupWizardView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:DevicesViewModel">
+          <views:DevicesView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:SettingsViewModel">
+          <views:SettingsView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:InstallationsViewModel">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+              <TextBlock Classes="title" Text="{Binding Title}" />
+              <c:Help Text="An installation is a **set of devices in one place** (a tree, a wall) together with its scan: where every LED is. Shows play on an installation.&#10;The one to work on is picked in the **top bar**." />
+            </StackPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+                       Classes="error" Margin="0,0,0,12" />
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+              <Button Content="New" Command="{Binding CreateCommand}" Margin="0,0,8,8" />
+              <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="0,0,8,8" />
+              <Button Content="Scan" Command="{Binding OpenScanCommand}" Margin="0,0,8,8" />
+              <Button Name="SetupButton" Content="Set up new lights…" Margin="0,0,8,8" CommandParameter="New lights"
+                      Command="{Binding $parent[views:MainView].((vm:ShellViewModel)DataContext).NavigateCommand}"
+                      ToolTip.Tip="The wizard: from new lights to a checked scan" />
+              <Button Content="Delete" IsEnabled="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="0,0,8,8">
+                <Button.Flyout>
+                  <Flyout>
+                    <Button Content="Delete this installation and its scan" Command="{Binding DeleteCommand}" />
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </WrapPanel>
+            <ListBox DockPanel.Dock="Top" MaxHeight="200" ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" Margin="0,0,0,12">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:InstallationItemViewModel">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                    <TextBlock Classes="hint" Text="{Binding ScanStateText}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <ScrollViewer>
+              <ContentControl Content="{Binding Selected}">
+                <ContentControl.ContentTemplate>
+                  <DataTemplate x:DataType="vm:InstallationItemViewModel">
+                    <StackPanel Spacing="8">
+                      <TextBlock Text="Name" />
+                      <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxWidth="400" HorizontalAlignment="Left" MinWidth="240" />
+                      <TextBlock Classes="h" Text="Devices" />
+                      <ItemsControl ItemsSource="{Binding Devices}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:DeviceChoice">
+                            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Device.Name}" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Classes="h" Text="Device groups" />
+                        <c:Help Text="A named set of this installation's devices, e.g. **Tree** and **Window**. A track or layer of a show can be limited to one group." />
+                      </StackPanel>
+                      <ItemsControl ItemsSource="{Binding Groups}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:DeviceGroupViewModel">
+                            <StackPanel Margin="0,0,0,8">
+                              <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MinWidth="200" />
+                                <Button Content="Remove"
+                                        Command="{Binding $parent[ItemsControl].((vm:InstallationItemViewModel)DataContext).RemoveGroupCommand}"
+                                        CommandParameter="{Binding}" />
+                              </StackPanel>
+                              <ItemsControl ItemsSource="{Binding Members}" Margin="16,0,0,0">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:DeviceChoice">
+                                    <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Device.Name}" />
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                      <Button Content="Add group" Command="{Binding AddGroupCommand}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ContentControl.ContentTemplate>
+              </ContentControl>
+            </ScrollViewer>
+          </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:ScanPageViewModel">
+          <pages:ScanPageView />
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:ShowViewModel">
+          <pages:ShowView />
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:BakeViewModel">
+          <pages:BakeView />
+        </DataTemplate>
+        <DataTemplate x:DataType="pages:BackupPageViewModel">
+          <pages:BackupView />
+        </DataTemplate>
+        <DataTemplate x:DataType="vm:PageViewModel">
+          <StackPanel Spacing="12">
+            <TextBlock Classes="title" Text="{Binding Title}" />
+            <TextBlock Text="This screen is not built yet." />
+          </StackPanel>
+        </DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
+  </DockPanel>
+</UserControl>

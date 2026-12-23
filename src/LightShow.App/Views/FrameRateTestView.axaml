@@ -1,0 +1,61 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:views="using:LightShow.App.Views"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Views.FrameRateTestView"
+             x:DataType="vm:FrameRateTestViewModel">
+  <StackPanel Spacing="10">
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Classes="h" Margin="0" Text="{Binding DeviceName, StringFormat='Frame-rate test: {0}'}" />
+      <c:Help Text="**Watch the lights.** Each row blinks a share of the LEDs white. Raise the frame-rate slider until LEDs show colors or the blinking breaks, then press **Issues start here**.&#10;**Fit &amp; save** stores the result with the device.&#10;**Start** lights the string." />
+    </StackPanel>
+    <Border Classes="warning">
+      <TextBlock Text="Patterns flicker fast and the last row flashes the whole string. Skip rows if anyone is sensitive to flashing light." />
+    </Border>
+    <TextBlock Text="{Binding Notice}" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"
+               Classes="error" />
+    <!-- The results line up after the longest label (a shared column), 12 px from it. -->
+    <ItemsControl ItemsSource="{Binding Levels}" Grid.IsSharedSizeScope="True">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:TestLevel">
+          <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" SharedSizeGroup="Label" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Label}" />
+            <TextBlock Grid.Column="1" Text="{Binding Result}" TextWrapping="Wrap" />
+          </Grid>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <TextBlock Text="Saved with the device." IsVisible="{Binding Model, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <StackPanel IsVisible="{Binding IsRunning}" Spacing="6">
+      <TextBlock Classes="h">
+        <TextBlock.Text>
+          <MultiBinding StringFormat="Now: {0} at {1} fps">
+            <Binding Path="Current.Label" />
+            <Binding Path="Fps" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <DockPanel MaxWidth="680" HorizontalAlignment="Stretch">
+        <TextBlock DockPanel.Dock="Right" Classes="unit" Text="fps" />
+        <TextBox DockPanel.Dock="Right" Width="64" Margin="6,0,0,0" Text="{Binding Fps, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" />
+        <Slider Minimum="1" Maximum="60" TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
+                Value="{Binding Fps}" />
+      </DockPanel>
+      <TextBlock Text="{Binding Hint}" TextWrapping="Wrap" />
+    </StackPanel>
+    <WrapPanel>
+      <Button Content="Start" Command="{Binding StartCommand}" Margin="0,0,8,8" />
+      <Button Content="Issues start here" Command="{Binding IssuesStartHereCommand}" Margin="0,0,8,8" />
+      <Button Content="Still fine at 60" Command="{Binding StillFineCommand}" Margin="0,0,8,8" />
+      <Button Content="Skip this row" Command="{Binding SkipLevelCommand}" Margin="0,0,24,8" />
+      <Button Content="Fit &amp; save" Command="{Binding FitAndSaveCommand}" Margin="0,0,24,8" />
+      <Button Content="Close (lights off)" Margin="0,0,8,8"
+              Command="{Binding $parent[views:FrameRateTestView].CloseCommand}" />
+    </WrapPanel>
+  </StackPanel>
+</UserControl>

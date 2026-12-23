@@ -1,0 +1,107 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             xmlns:c="using:LightShow.App.Controls"
+             xmlns:fx="using:LightShow.Effects"
+             x:Class="LightShow.App.Pages.DesignerView"
+             x:DataType="p:DesignerViewModel">
+  <!-- The effect designer's own part: the name of the designed effect and the parameters its uses may set. Its layers
+       are in the properties panel, as for a scene. -->
+  <StackPanel Spacing="6" Margin="0,0,12,0">
+    <DockPanel>
+      <TextBox Name="DesignName" DockPanel.Dock="Left" Width="200" Text="{Binding Name}" PlaceholderText="Effect name" Margin="0,0,6,0" />
+      <TextBox Text="{Binding Description}" PlaceholderText="Description (shown in the effect list)" />
+    </DockPanel>
+    <TextBlock Classes="error" Text="{Binding NameError}" IsVisible="{Binding NameError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Classes="h" Text="Parameters" Margin="0" />
+      <c:Help Text="What a use of the effect can set. The layers read a parameter in their **formulas** by its name; a palette parameter is picked in a layer's **palette** field. At most 64." />
+    </StackPanel>
+    <!-- The heading row and the rows share the widths of the columns whose size follows their content. -->
+    <StackPanel Grid.IsSharedSizeScope="True">
+    <Grid IsVisible="{Binding !!Params.Count}" Margin="0,0,0,4">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="130" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="ParamHelp" />
+        <ColumnDefinition Width="100" />
+        <ColumnDefinition Width="120" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" SharedSizeGroup="ParamRemove" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Classes="hint" Text="Name in formulas" />
+      <TextBlock Grid.Column="2" Classes="hint" Text="Type" />
+      <TextBlock Grid.Column="3" Classes="hint" Text="Label" Margin="6,0" />
+      <TextBlock Grid.Column="4" Classes="hint" Text="Description" />
+    </Grid>
+    <ItemsControl ItemsSource="{Binding Params}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="p:DesignParamViewModel">
+          <StackPanel Spacing="4" Margin="0,0,0,10">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130" />
+                <ColumnDefinition Width="Auto" SharedSizeGroup="ParamHelp" />
+                <ColumnDefinition Width="100" />
+                <ColumnDefinition Width="120" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" SharedSizeGroup="ParamRemove" />
+              </Grid.ColumnDefinitions>
+              <TextBox Name="ParamName" Classes="mono" Text="{Binding Name, UpdateSourceTrigger=LostFocus}" PlaceholderText="name" />
+              <c:Help Grid.Column="1" Margin="4,0,8,0"
+                      Text="Used in formulas: **speed**, or for a color **tint.r**, **tint.g**, **tint.b**. Letters and digits, starting with a letter." />
+              <ComboBox Grid.Column="2" ItemsSource="{Binding Types}" SelectedItem="{Binding Type}" HorizontalAlignment="Stretch" ToolTip.Tip="What kind of value it is" />
+              <TextBox Grid.Column="3" Text="{Binding Label, UpdateSourceTrigger=LostFocus}" PlaceholderText="Label" Margin="6,0" ToolTip.Tip="The name the uses show; empty shows the name" />
+              <TextBox Name="ParamDescription" Grid.Column="4" Text="{Binding Description, UpdateSourceTrigger=LostFocus}" PlaceholderText="Description"
+                       ToolTip.Tip="Shown as the help of the parameter on the uses, and beside its name in the list of a formula box" />
+              <Button Grid.Column="5" Classes="icon" Content="✕" Margin="6,0,0,0" ToolTip.Tip="Remove the parameter"
+                      Command="{Binding $parent[ItemsControl].((p:DesignerViewModel)DataContext).RemoveParamCommand}" CommandParameter="{Binding}" />
+            </Grid>
+            <TextBlock Classes="error" Text="{Binding NameError}" IsVisible="{Binding NameError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+            <WrapPanel IsVisible="{Binding IsNumber}">
+              <TextBlock Text="Default" VerticalAlignment="Center" Margin="0,0,6,4" />
+              <TextBox Name="DefaultBox" Classes="num" Width="70" Margin="0,0,12,4" Text="{Binding Default, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+              <TextBlock Text="Min" VerticalAlignment="Center" Margin="0,0,6,4" />
+              <TextBox Name="MinBox" Classes="num" Width="70" Margin="0,0,12,4" Text="{Binding Min, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+              <TextBlock Text="Max" VerticalAlignment="Center" Margin="0,0,6,4" />
+              <TextBox Name="MaxBox" Classes="num" Width="70" Margin="0,0,12,4" Text="{Binding Max, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+              <TextBlock Text="Step" VerticalAlignment="Center" Margin="0,0,6,4" />
+              <TextBox Name="StepBox" Classes="num" Width="70" Margin="0,0,0,4" Text="{Binding Step, Converter={x:Static c:NumberText.Five}, UpdateSourceTrigger=LostFocus}" />
+              <c:Help Margin="4,0,12,4" Text="How far the slider moves per step on the uses." />
+              <TextBlock Text="Unit" VerticalAlignment="Center" Margin="0,0,6,4" />
+              <TextBox Width="80" Margin="0,0,0,4" Text="{Binding Unit}" PlaceholderText="e.g. s" ToolTip.Tip="Shown beside the value" />
+            </WrapPanel>
+            <TextBlock Classes="error" Text="{Binding RangeError}" IsVisible="{Binding RangeError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsColor}">
+              <TextBlock Text="Default" VerticalAlignment="Center" />
+              <Border Width="28" Height="20" CornerRadius="3" BorderBrush="Gray" BorderThickness="1"
+                      Background="{Binding ColorHex, Converter={x:Static p:ColorText.ToBrush}}" />
+              <TextBox Classes="mono" Width="100" Text="{Binding ColorHex, UpdateSourceTrigger=LostFocus}" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsPalette}">
+              <TextBlock Text="Default" VerticalAlignment="Center" />
+              <ComboBox ItemsSource="{Binding Palettes}" SelectedItem="{Binding DefaultPalette}" MinWidth="220">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="p:PaletteChoice">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Border Width="72" Height="14" CornerRadius="2" BorderBrush="Gray" BorderThickness="1" Background="{Binding Swatch}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    </StackPanel>
+    <WrapPanel>
+      <Button Content="+ Number" Command="{Binding AddParamCommand}" CommandParameter="{x:Static fx:DesignParamType.Number}" Margin="0,0,6,6" />
+      <Button Content="+ Color" Command="{Binding AddParamCommand}" CommandParameter="{x:Static fx:DesignParamType.Color}" Margin="0,0,6,6" />
+      <Button Content="+ Palette" Command="{Binding AddParamCommand}" CommandParameter="{x:Static fx:DesignParamType.Palette}" Margin="0,0,6,6" />
+    </WrapPanel>
+  </StackPanel>
+</UserControl>

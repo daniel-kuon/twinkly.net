@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="using:LightShow.App.Pages"
+             x:Class="LightShow.App.Pages.ScanPageView"
+             x:DataType="p:ScanPageViewModel">
+  <DockPanel>
+    <CheckBox Name="AdvancedBox" DockPanel.Dock="Bottom" Content="Advanced: single steps, 3D view, positions as numbers" Margin="0,8,0,0"
+              IsChecked="{Binding IsAdvanced}" IsEnabled="{Binding !IsSwitching}" />
+    <Panel DockPanel.Dock="Top" IsVisible="{Binding IsAdvanced}">
+    <!-- The steps. Not while the step that was left is still switching its lights off. Always one selected: set in
+         the code-behind once the view model is in (see there). -->
+    <ListBox Name="Steps" Classes="segmented" HorizontalAlignment="Left" Margin="0,0,0,8"
+             ItemsSource="{Binding Steps}" SelectedItem="{Binding Step}" IsEnabled="{Binding !IsSwitching}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="p:ScanStep">
+          <TextBlock Text="{Binding Converter={x:Static p:ScanPageViewModel.StepLabel}}" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    </Panel>
+    <!-- One of the two shows, so one 3D view is on screen at a time. Not usable before the step that was left has
+         stopped: its lights are off first. -->
+    <Panel IsEnabled="{Binding !IsSwitching}">
+      <Panel IsVisible="{Binding !IsAdvanced}">
+        <p:GuidedScanView DataContext="{Binding Guided}" />
+      </Panel>
+      <Panel IsVisible="{Binding IsAdvanced}">
+        <Panel IsVisible="{Binding IsScanStep}">
+          <p:ScanView DataContext="{Binding Scan}" />
+        </Panel>
+        <Panel IsVisible="{Binding !IsScanStep}">
+          <p:CorrectionView DataContext="{Binding Correction}" />
+        </Panel>
+      </Panel>
+    </Panel>
+  </DockPanel>
+</UserControl>

@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LightShow.App.ViewModels"
+             xmlns:c="using:LightShow.App.Controls"
+             x:Class="LightShow.App.Controls.MusicVolumeView"
+             x:DataType="vm:MusicViewModel">
+  <!-- The music volume, wherever music plays. DataContext: the MusicViewModel; nothing shows without one. -->
+  <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}"
+              ToolTip.Tip="How loud the music plays. Does not change the analysis.">
+    <TextBlock Text="Volume" VerticalAlignment="Center" />
+    <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" Width="120" VerticalAlignment="Center" />
+    <TextBox Text="{Binding Volume, Converter={x:Static c:NumberText.Whole}, UpdateSourceTrigger=LostFocus}" Width="56" VerticalAlignment="Center" />
+    <TextBlock Text="%" VerticalAlignment="Center" />
+  </StackPanel>
+</UserControl>
