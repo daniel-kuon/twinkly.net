@@ -183,6 +183,9 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
         });
     }
 
+    /// <summary>How many modifiers with <see cref="Clip.AppliesTo"/> may build on one another.</summary>
+    internal const int MaxStackedModifiers = 16;
+
     private sealed record Part(Layer Layer, double Local, Clip Clip, Track Track);
 
     /// <summary>The layers of some tracks and the modifier that changes only those, as one picture.</summary>
@@ -196,16 +199,22 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
     /// tracks. The result takes the place of the topmost of these tracks, so what lies over them still does.</summary>
     // ponytail: tracks one modifier has put together are one picture for the next: another modifier on just one of them
     // changes them all. Render such a track twice if that is ever wanted.
-    private static List<(Layer, double)> Stacked(Timeline t, IEnumerable<Part> active)
+    private List<(Layer, double)> Stacked(Timeline t, IEnumerable<Part> active)
     {
         // The place of each track, bottom to top: by priority, then by list order.
         var order = t.Tracks.OrderBy(track => track.Priority).ToList();
-        List<(int Place, HashSet<string?> Tracks, Layer Layer, double Local, Clip? Clip)> parts =
-            [.. active.Select(p => (order.IndexOf(p.Track), new HashSet<string?> { p.Track.Id }, p.Layer, p.Local, (Clip?)p.Clip)).OrderBy(p => p.Item1)];
+        List<(int Place, HashSet<string?> Tracks, Layer Layer, double Local, Clip? Clip, int Depth)> parts =
+            [.. active.Select(p => (order.IndexOf(p.Track), new HashSet<string?> { p.Track.Id }, p.Layer, p.Local, (Clip?)p.Clip, 0)).OrderBy(p => p.Item1)];
         foreach (var modifier in parts.Where(p => p.Clip is { AppliesTo: not null, Content: Modifier }).ToList())
         {
             if (!parts.Remove(modifier)) continue; // another modifier has already taken it in
             var changed = parts.Where(p => p.Tracks.Overlaps(modifier.Clip!.AppliesTo!)).ToList();
+            int depth = changed.Select(p => p.Depth).DefaultIfEmpty().Max() + 1;
+            if (depth > MaxStackedModifiers) // each one is rendered inside the next: a show from elsewhere must not overflow the stack
+            {
+                Warn($"More than {MaxStackedModifiers} modifiers change the same tracks; the rest change nothing.");
+                continue;
+            }
             parts.RemoveAll(changed.Contains);
             int place = order.FindLastIndex(track => modifier.Clip!.AppliesTo!.Contains(track.Id)); // also while they show nothing
             var layers = changed.Append(modifier).Select((p, i) =>
@@ -214,7 +223,7 @@ public sealed class ShowRenderer(Show show, LedGeometry geo, int seed = 1)
                 return (p.Layer, p.Local);
             }).ToList();
             var joined = (place < 0 ? modifier.Place : place, changed.Append(modifier).SelectMany(p => p.Tracks).ToHashSet(),
-                new Layer { Content = new StackEffect(layers) }, 0.0, (Clip?)null);
+                new Layer { Content = new StackEffect(layers) }, 0.0, (Clip?)null, depth);
             int at = parts.FindIndex(p => p.Place > joined.Item1);
             parts.Insert(at < 0 ? parts.Count : at, joined);
         }

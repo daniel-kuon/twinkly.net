@@ -381,6 +381,7 @@ public sealed class UndoAndPreviewTests : IDisposable
             Add("ripples");
             var x = _vm.Params.First(p => p.Name == "x");
             x.Kind = ParamKind.Keyframes;
+            x.KeysOpen = true;
             var window = new Window { Width = 500, Height = 300, Content = new ParamEditorView { DataContext = x } };
             window.Show();
             Dispatcher.UIThread.RunJobs();

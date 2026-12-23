@@ -6,11 +6,12 @@ using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Media;
 using LightShow.App.Pages;
+using LightShow.Effects;
 
 namespace LightShow.App.Controls;
 
-/// <summary>A parameter's keys as diamonds on a line from the clip's start to its end (half a diamond in from either
-/// edge). A press selects the key under the pointer, a drag moves it in time, and a press beside the keys adds one there.</summary>
+/// <summary>A parameter's keys as diamonds on the curve of its value from the clip's start to its end (half a diamond in from
+/// either edge; the lowest key at the bottom, the highest at the top). A press selects the key under the pointer, a drag moves it in time, and a press beside the keys adds one there.</summary>
 public sealed class KeyStrip : Control
 {
     public static readonly StyledProperty<IList<KeyframeViewModel>?> KeysProperty =
@@ -165,19 +166,35 @@ public sealed class KeyStrip : Control
         InvalidateVisual();
     }
 
+    /// <summary>Where a value is between the lowest and the highest key; in the middle if all are the same.</summary>
+    private double Y(double value, double low, double high) =>
+        double.IsFinite(value) && high > low ? Radius + (high - value) / (high - low) * (Bounds.Height - 2 * Radius) : Bounds.Height / 2;
+
+    /// <summary>The value over time, a point per pixel, as the effect plays it.</summary>
+    internal IReadOnlyList<Point> Curve(double seconds)
+    {
+        var played = new KeyframeParam([.. (Keys ?? []).Select(k => new Keyframe(k.Time, (float)k.Value, k.Easing))]);
+        if (played.Keys.Count == 0) return [];
+        var context = new EffectContext { Geometry = null! };
+        double w = Bounds.Width - 2 * Radius, low = played.Keys.Min(k => k.Value), high = played.Keys.Max(k => k.Value);
+        return [.. Enumerable.Range(0, Math.Max(0, (int)w) + 1).Select(i => new Point(Radius + i, Y(played.Eval(context, i / Math.Max(1, w) * seconds), low, high)))];
+    }
+
     public override void Render(DrawingContext context)
     {
         // The line starts and ends half a diamond inside, so the first and the last key are whole and can be pressed.
-        double r = Radius, w = Bounds.Width - 2 * r, mid = Bounds.Height / 2;
+        double r = Radius, w = Bounds.Width - 2 * r;
         context.DrawRectangle(Track, null, new Rect(Bounds.Size), 3, 3); // also what a press lands on
         if (Keys is not { Count: > 0 } keys) return;
         var accent = this.TryFindResource("SystemAccentColor", ActualThemeVariant, out object? found) && found is Color c ? c : Colors.DodgerBlue;
         IBrush fill = new SolidColorBrush(accent);
         var selected = new Pen(this.TryFindResource("SystemControlForegroundBaseHighBrush", ActualThemeVariant, out found) && found is IBrush b ? b : Brushes.White, 2);
         double seconds = _dragged != null ? _scale : Seconds([.. keys.Select(k => k.Time)], Span); // a drag does not stretch the strip
+        context.DrawGeometry(null, new Pen(fill, 1.5), new PolylineGeometry(Curve(seconds), false));
+        double low = keys.Min(k => k.Value), high = keys.Max(k => k.Value);
         foreach (var key in keys)
         {
-            double x = r + key.Time / seconds * w;
+            double x = r + key.Time / seconds * w, mid = Y(key.Value, low, high);
             var diamond = new PolylineGeometry([new Point(x, mid - r), new Point(x + r, mid), new Point(x, mid + r), new Point(x - r, mid)], true);
             context.DrawGeometry(fill, ReferenceEquals(key, SelectedKey) ? selected : null, diamond);
         }

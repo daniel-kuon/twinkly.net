@@ -18,6 +18,21 @@ public partial class ShowView : UserControl
             {
                 if (DataContext is ShowViewModel { IsSceneMode: true } vm) vm.EnterTimelineCommand.Execute(null);
             }, RoutingStrategies.Tunnel);
+        // A scene and an effect of one's own have no lanes: an effect is dropped on their layers, or on the lights above.
+        foreach (Control area in (Control[])[RightPanel, Lights])
+        {
+            DragDrop.SetAllowDrop(area, true);
+            area.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+            {
+                e.DragEffects = DataContext is ShowViewModel { IsEffectsMode: true } && e.DataTransfer.Contains(EffectLibraryViewModel.DragFormat) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            });
+            area.AddHandler(DragDrop.DropEvent, (_, e) =>
+            {
+                if (DataContext is ShowViewModel { IsEffectsMode: true } vm && e.DataTransfer.TryGetValue(EffectLibraryViewModel.DragFormat) is { } effect) vm.Effects.DropEffect(effect);
+                e.Handled = true;
+            });
+        }
     }
 
     /// <summary>The music panel opens: it shows the audio output the sound comes out of now. Not read before, so that

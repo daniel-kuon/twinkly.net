@@ -75,11 +75,7 @@ public sealed partial class EffectTestViewModel : PageViewModel
             OnPropertyChanged(nameof(DisplayUnit));
             RebuildLayers();
         };
-        Library = new EffectLibraryViewModel(info => SelectedEffect = info, info =>
-        {
-            SelectedEffect = info;
-            AddLayer();
-        }, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info),
+        Library = new EffectLibraryViewModel(info => SelectedEffect = info, DropEffect, workspace.Presets, () => SelectedLayer?.Layer.Content, info => _ = PreviewEffect(info),
             () => EditedDesign == null ? _show.Designs : [], () => _show); // the designer lists no designed effects: one cannot hold another
         Library.Seconds = () => _ctx.ClipSeconds;
         SelectedEffect = Effects.FirstOrDefault(e => e.TypeName == "chase") ?? Effects[0];
@@ -551,6 +547,13 @@ public sealed partial class EffectTestViewModel : PageViewModel
         });
         SelectedLayer = Layers[^1];
         Validate();
+    }
+
+    /// <summary>An effect double-clicked in the list, or dragged from it, becomes the topmost layer.</summary>
+    public void DropEffect(EffectInfo info)
+    {
+        SelectedEffect = info;
+        AddLayer();
     }
 
     [RelayCommand]

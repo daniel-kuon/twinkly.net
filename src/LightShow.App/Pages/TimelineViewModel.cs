@@ -178,7 +178,7 @@ public sealed partial class OverrideViewModel : ObservableObject
     }
 
     // ponytail: numbers are shown as stored; a sphere's coordinates on a copy are not converted to the display unit.
-    private ParamViewModel Editor(ParamValue value) => new(Name, value, v => _edit(() => _copy.Overrides[Name] = v), hasLength: true) { Span = _seconds, StretchNewKeys = true };
+    private ParamViewModel Editor(ParamValue value) => new(Name, value, v => _edit(() => _copy.Overrides[Name] = v), clipSeconds: _seconds) { Span = _seconds };
 }
 
 /// <summary>The timeline editor: tracks and clips of a show's timeline against its music (waveform, beats, snapping),
@@ -923,7 +923,14 @@ public sealed partial class TimelineViewModel : PageViewModel
         var clip = vm.Clip;
         static double Number(double v, double min) => double.IsFinite(v) ? Math.Max(v, min) : min;
         var (start, duration) = Fit(Number(vm.Start, 0), Number(vm.Duration, MinClipSeconds), moved: vm.Start != clip.Start);
-        Edit(() => (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) = (start, duration, Number(vm.FadeIn, 0), Number(vm.FadeOut, 0)));
+        Edit(() =>
+        {
+            // Keys from before they stretched with their clip: from now on they do.
+            if (duration != clip.Duration)
+                foreach (var (name, keys) in clip.Content.Params.Where(p => p.Value is KeyframeParam { Length: null }).ToList())
+                    clip.Content.Params[name] = (KeyframeParam)keys with { Length = clip.Duration };
+            (clip.Start, clip.Duration, clip.FadeIn, clip.FadeOut) = (start, duration, Number(vm.FadeIn, 0), Number(vm.FadeOut, 0));
+        });
         vm.Load(vm.TrackIndex, vm.Title); // what was out of range shows as it was stored
         if (vm == SelectedClip && Editor is { } editor) // its key strips span the clip
         {
@@ -1433,7 +1440,6 @@ public sealed partial class TimelineViewModel : PageViewModel
             Content = clip?.Content ?? new TrackSettings(), Blend = track.Blend, Opacity = track.Opacity, Mask = track.Mask, Priority = track.Priority, WhiteLight = track.WhiteLight,
         };
         _ctx.ClipSeconds = clip?.Duration ?? Length;
-        _ctx.StretchNewKeys = EditingGroup != null; // its copies are stretched
         Editor = _proxy == null ? null : new LayerViewModel(_proxy, _ctx);
 
         IsModifierSelected = clip?.Content is Modifier;

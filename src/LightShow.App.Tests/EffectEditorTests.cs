@@ -877,6 +877,7 @@ public sealed class EffectEditorTests : IDisposable
         x.Kind = ParamKind.Keyframes;
         x.AddKeyCommand.Execute(null);
         x.Keys[0].Easing = Easing.EaseOut;
+        x.KeysOpen = true;
         layer.Balls[1].Params[1].Kind = ParamKind.Formula;
         layer.Balls[1].Params[1].Formula = "1 +";
         string before = System.Text.Json.JsonSerializer.Serialize(layer.Layer.Content, EffectJson.Options);
@@ -898,6 +899,7 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(2, buttons.Count(b => b == "Remove ball"));
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(vm.SelectedLayer!.Layer.Content, EffectJson.Options)); // showing it stores nothing
         Assert.Equal(Easing.EaseOut, x.Keys[0].Easing);
+        SectionMemory.Forget();
     }
 
     // ---- Placing on the view ----
@@ -1425,6 +1427,14 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(3, added.Time);
         Release(3);
 
+        // The curve: high at the start, low at the end, and flat before a hard cut.
+        var curve = strip.Curve(4);
+        Assert.Equal((6, strip.Bounds.Height - 6), (curve[0].Y, curve[^1].Y));
+        Assert.True(curve[curve.Count / 4].Y > curve[0].Y);
+        x.Keys[0].Easing = Easing.Hold;
+        Assert.Equal(6, strip.Curve(4)[curve.Count / 2].Y);
+        x.Keys[0].Easing = Easing.Linear;
+
         // Past the last key and off the end: it stops at the end, the strip keeps its scale, and the list is in time order again.
         var first = x.Keys[0];
         Press(0);
@@ -1524,6 +1534,7 @@ public sealed class EffectEditorTests : IDisposable
         x.Kind = ParamKind.Keyframes;
         x.AddKeyCommand.Execute(null);
         x.Keys[1].Time = 3;
+        x.KeysOpen = true;
         var view = new ParamEditorView { DataContext = x };
         var window = Shown(view, 330, 400);
 
@@ -1537,6 +1548,7 @@ public sealed class EffectEditorTests : IDisposable
         Assert.Equal(2, rows.Count);
         var boxes = rows[0].GetVisualDescendants().OfType<Avalonia.Controls.TextBox>().Where(b => b.Classes.Contains("num")).ToList();
         var easing = Assert.Single(rows[0].GetVisualDescendants().OfType<Avalonia.Controls.ComboBox>());
+        Assert.DoesNotContain(rows[1].GetVisualDescendants().OfType<Avalonia.Controls.ComboBox>(), c => c.IsEffectivelyVisible); // nothing after the last
         Assert.Equal(2, boxes.Count);
         Assert.True(easing.TranslatePoint(default, view)!.Value.Y >= boxes[0].TranslatePoint(new Point(0, boxes[0].Bounds.Height), view)!.Value.Y);
 
@@ -1566,6 +1578,16 @@ public sealed class EffectEditorTests : IDisposable
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Same(x.Keys[1], x.SelectedKey);
         Assert.True(boxes[0].IsFocused);
+
+        // The arrow puts the rows away; the strip stays, and the parameter remembers.
+        x.ToggleKeysCommand.Execute(null);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.False(rows[0].IsEffectivelyVisible);
+        Assert.True(strip.IsEffectivelyVisible);
+        Assert.False(new ParamViewModel("radius", null, _ => { }).KeysOpen);
+        x.KeysOpen = true;
+        Assert.True(new ParamViewModel("radius", null, _ => { }).KeysOpen);
+        SectionMemory.Forget();
 
         // The strip follows the length of what plays.
         _vm.PreviewSeconds = 8;

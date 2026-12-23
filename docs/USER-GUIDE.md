@@ -605,8 +605,7 @@ A third thing it can edit is a **designed effect** (green line "Editing effect '
   snapping is on).
 - **Presets**: below the list. Select a layer or a clip, type a name, press **Save as preset**: its effect is
   saved with all its settings (palette, color, parameters, keys, music links, expressions). Presets are listed
-  first, under **My presets**, for every show, with a live demo. The keys of a preset stand at percent of the clip,
-  so they stretch with every clip made of it. Use them like any effect. Each use is a copy;
+  first, under **My presets**, for every show, with a live demo. Use them like any effect. Each use is a copy;
   changing it does not change the preset. Saving under a name that is taken updates that preset (picking a preset
   fills in its name). **Delete preset** removes the selected preset after a second press; layers and clips made from it
   stay. Blend, opacity and masks belong to the layer or track and are not part of a preset. A group copy cannot be
@@ -752,7 +751,8 @@ scene or another screen switch the lights off.
 - Top line: the effect's **name** (two effects cannot have the same one) and its **description**, shown in the
   effect list.
 - **Layers (bottom first)** and the properties of the selected layer are in the right panel, exactly as for a
-  scene. **Add as layer** adds the picked effect. Group copies and other designed effects cannot go inside one.
+  scene: there are no lanes here. **Double-click** an effect in the list on the left, drag it onto the layers or the
+  view, or press **Add as layer** to add it. For a piece of timeline to reuse, make a **clip group** instead. Group copies and other designed effects cannot go inside one.
 - **Parameters**: a heading row (**Name in formulas**, **Type**, **Label**, **Description**) sits above them.
   **+ Number**, **+ Color**, **+ Palette** add one (at most 64); **✕** removes it. Each has a
   **name** (letters and digits, starting with a letter; it is what formulas use, so names the formula language
@@ -832,7 +832,7 @@ One row: the name with its **?**, the value box with its unit, and the **mode sw
 | Mode | Symbol | The value is |
 | --- | --- | --- |
 | **Fixed** | = | One number: slider and box (the box takes values outside the slider's range; the slider then grows to reach them). |
-| **Keys** | ◆ | Keyframes. The **key strip** shows the keys as diamonds from the start to the end of the clip; click one to pick its row, **drag** one to move it in time, click an **empty place** to add one there (it starts with the value there is at that moment). A row is the time ("at N s"), the value with its unit and **✕** to remove it; on its second line, how the value gets from this key to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. The choice on the last key does nothing. **Add key** adds one. On a clip, times count from the clip's start. With **Stretch with clip** ticked they are percent of the clip's length ("at N %"), so a longer clip plays the keys slower; unticked they are seconds. It starts ticked for keys made while editing a clip group and for clips made of a preset. |
+| **Keys** | ◆ | Keyframes. The **curve** shows how the value changes from the start to the end of the clip (lowest key at the bottom, highest at the top), with the keys as diamonds on it. **Drag** a key to move it in time, click an **empty place** to add one there (it starts with the value there is at that moment). **▾** beside it opens the keys' fields, **▴** puts them away: each key's time ("at N %"), its value with its unit and **✕** to remove it; between two keys, after **then**, how the value gets from one to the next: **Hard cut** (stays, then jumps), **Linear**, **Ease in** (starts slowly), **Ease out** (ends slowly) or **Ease in-out**. **Add key** adds one at the end, or between the last two. On a clip the times are percent of its length: resize the clip and the keys stretch with it. In a scene or in an effect of your own, which have no length, they are seconds. |
 | **Music** | ♫ | An input (Bass, Mid, Treble, Level, BeatPulse) mapped from the value at **Silent** to the value at **Full**. |
 | **Formula** | f(x) | One formula using `t` (seconds since the layer or clip started) and `bass mid treble level beat`, with the functions listed under Expression below, e.g. `0.5 + 0.3 * sin(t)`. Switching from Fixed starts with the fixed value as the formula. A broken formula is kept, says what is wrong in red and gives 0. The unit beside the box says what the result is counted in: for positions and sizes it is the value as it is saved, not as it is shown: 0 to 1 across the installation (0.5 is the middle), or meters if the effect is saved in meters. |
 

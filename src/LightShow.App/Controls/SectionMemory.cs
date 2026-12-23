@@ -26,6 +26,10 @@ public static class SectionMemory
         });
     }
 
+    /// <summary>Whether the user left what has that key open; null if it was not touched yet.</summary>
+    public static bool? IsOpen(string key) => Open.TryGetValue(key, out bool open) ? open : null;
+    public static void Remember(string key, bool open) => Open[key] = open;
+
     public static string? GetKey(Expander section) => section.GetValue(KeyProperty);
     public static void SetKey(Expander section, string? value) => section.SetValue(KeyProperty, value);
 

@@ -340,43 +340,51 @@ public sealed class TimelineTests : IDisposable
     }
 
     [Fact]
-    public async Task Keys_of_a_group_or_a_preset_stretch_with_the_clip()
+    public async Task Keys_stretch_with_the_clip()
     {
-        // A plain clip's keys stay at their seconds, unless they are told to stretch.
-        var clip = Solid(0);
-        Assert.False(Keys(1).StretchKeys);
-        clip.Duration = 4;
-        await Start();
-        Assert.Equal(1, await At(3), 3);
-        Brightness.StretchKeys = true;
-        Assert.Equal([0.0, 25], Brightness.Keys.Select(k => k.Time)); // percent of 4 s
+        var clip = Solid(0); // 2 s
+        Assert.Equal("%", Keys(1).KeyUnit);
         clip.Duration = 8;
-        Assert.Equal([0.0, 25], Brightness.Keys.Select(k => k.Time));
+        Assert.Equal([0.0, 50], Brightness.Keys.Select(k => k.Time));
+        await Start();
+        Assert.Equal(0.5, await At(2), 3);
+        Assert.Equal(1, await At(4), 3);
+
+        // Keys from a show made before they did: they stay where they are, and stretch from the first change of the length.
+        clip.Duration = 2;
+        clip.Clip.Content.Params["brightness"] = new KeyframeParam([new Keyframe(0, 0f), new Keyframe(1, 1f)]);
+        _vm.Select(null);
+        _vm.Select(clip);
+        Assert.Equal([0.0, 50], Brightness.Keys.Select(k => k.Time));
+        clip.Duration = 4;
+        Assert.Equal([0.0, 50], Brightness.Keys.Select(k => k.Time));
         Assert.Equal(0.5, await At(1), 3);
         Assert.Equal(1, await At(2), 3);
-
-        // A preset's keys always do.
         clip.Duration = 2;
-        Brightness.StretchKeys = false;
-        Assert.Equal([0.0, 0.5], Brightness.Keys.Select(k => k.Time));
+
+        // "Add key": at the end, then between the last two.
+        Brightness.AddKeyCommand.Execute(null);
+        Brightness.AddKeyCommand.Execute(null);
+        Assert.Equal([0.0, 50, 75, 100], Brightness.Keys.Select(k => k.Time));
+        Assert.Equal([true, true, true, false], Brightness.Keys.Select(k => k.HasNext));
+
+        // A preset takes them along.
         _vm.Library.PresetName = "rise";
         _vm.Library.SavePresetCommand.Execute(null);
         _vm.SeekCommand.Execute(10.0);
         _vm.AddClipCommand.Execute(null);
-        Assert.True(Brightness.StretchKeys);
         _vm.SelectedClip!.Duration = 4;
-        Assert.Equal(0.5, await At(10.5), 3);
-        Assert.Equal(1, await At(11), 3);
+        Assert.Equal(0.5, await At(11), 3);
+        Assert.Equal(1, await At(12), 3);
 
-        // So do those made in a group, and its copies stretch as a whole.
+        // The copies of a group stretch as a whole.
         Solid(20);
         _vm.GroupSelectionCommand.Execute(null);
         Assert.Equal(GroupTimeMode.Stretch, _vm.CopyTimeMode);
         _vm.OpenGroup(_vm.SelectedClip!);
         Assert.True(_vm.IsEditingGroup);
         _vm.Select(_vm.Clips.Single());
-        Assert.True(Keys(1).StretchKeys);
-        Assert.Equal([0.0, 50], Brightness.Keys.Select(k => k.Time));
+        Assert.Equal([0.0, 50], Keys(1).Keys.Select(k => k.Time));
         _vm.CloseGroupCommand.Execute(null);
         _vm.Select(_vm.Clips.Single(c => c.IsGroupCopy));
         _vm.SelectedClip!.Duration = 4;
@@ -390,7 +398,7 @@ public sealed class TimelineTests : IDisposable
             Brightness.Kind = ParamKind.Keyframes;
             Brightness.AddKeyCommand.Execute(null);
             var key = Brightness.Keys[1];
-            (key.Time, key.Value) = (Brightness.StretchKeys ? until / Brightness.Span * 100 : until, 1);
+            (key.Time, key.Value) = (until / Brightness.Span * 100, 1);
             return Brightness;
         }
     }

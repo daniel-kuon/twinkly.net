@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -686,6 +687,40 @@ public sealed class DesignerTests : IAsyncDisposable
     }
 
     [AvaloniaFact]
+    public async Task An_empty_design_says_how_to_fill_it_and_takes_dropped_effects()
+    {
+        _show.Entered();
+        var view = new ShowView { DataContext = _show };
+        var window = new Window { Width = 1400, Height = 900, Content = view };
+        window.Show();
+        await _show.NewDesignCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+        var hint = view.FindControl<TextBlock>("NoLayers")!;
+        Assert.True(hint.IsEffectivelyVisible);
+
+        Drop(hint, "sparkle");
+        Assert.False(hint.IsEffectivelyVisible);
+        Drop(view.FindControl<LightShow.App.Controls.PointCloudView>("Lights")!, "fire");
+        Assert.Equal(["Sparkle", "Fire"], _show.Effects.Layers.Select(l => l.Layer.Content.GetType().Name));
+
+        // The timeline has its lanes for that: the lights take nothing there.
+        await _show.CloseDesignCommand.ExecuteAsync(null);
+        Drop(view.FindControl<LightShow.App.Controls.PointCloudView>("Lights")!, "fire");
+        Assert.Equal(2, Assert.Single(_doc.Show.Designs!).Layers.Count);
+        window.Close();
+
+        void Drop(Control on, string effect)
+        {
+            var data = new Avalonia.Input.DataTransfer();
+            data.Add(Avalonia.Input.DataTransferItem.Create(EffectLibraryViewModel.DragFormat, _show.Effects.Effects.First(e => e.TypeName == effect)));
+            var at = on.TranslatePoint(new Point(on.Bounds.Width / 2, on.Bounds.Height / 2), window)!.Value;
+            foreach (var step in new[] { Avalonia.Input.Raw.RawDragEventType.DragEnter, Avalonia.Input.Raw.RawDragEventType.DragOver, Avalonia.Input.Raw.RawDragEventType.Drop })
+                window.DragDrop(at, step, data, Avalonia.Input.DragDropEffects.Copy);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
     public void A_stored_value_outside_the_range_is_shown_inside_it_and_left_as_stored()
     {
         var design = GlowDesign();
@@ -700,7 +735,7 @@ public sealed class DesignerTests : IAsyncDisposable
         _show.Timeline.Select(_show.Timeline.Clips.Single());
         var shown = _show.Timeline.Editor!.Params;
         Assert.Equal((4d, 0d, 4d), (shown[0].Value, shown[0].Min, shown[0].Max));
-        Assert.Equal([(0d, 0d, Easing.Linear), (1d, 4d, Easing.Hold)], shown[1].Keys.Select(k => (k.Time, k.Value, k.Easing)));
+        Assert.Equal([(0d, 0d, Easing.Linear), (50d, 4d, Easing.Hold)], shown[1].Keys.Select(k => (k.Time, k.Value, k.Easing)));
         Assert.Equal((MusicInput.Bass, 1d, 4d), (shown[2].Input, shown[2].MusicMin, shown[2].MusicMax));
 
         // Looking at it changed nothing: the show holds what it held, and there is nothing to undo or save.

@@ -174,6 +174,16 @@ public class ModifierTests
     }
 
     [Fact]
+    public void ModifiersPiledOnOneTrack_AreLimited()
+    {
+        var (b, m, f) = BallAndSky(new Trail(), "ball");
+        m.Clips = [.. Enumerable.Range(0, 5000).Select(_ => new Clip { Content = new Trail(), Duration = 8, AppliesTo = [b.Id] })];
+        var renderer = new ShowRenderer(new Show(), Line);
+        renderer.At(Kit.Timeline(b, m, f), 0, Line); // no stack overflow
+        Assert.Contains(renderer.Warnings, w => w.Contains("modifiers change the same tracks"));
+    }
+
+    [Fact]
     public void KeysWithALength_StretchWithTheClip()
     {
         // Made for 2 s: full after 1 s.
