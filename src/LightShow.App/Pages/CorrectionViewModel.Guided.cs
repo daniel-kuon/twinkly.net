@@ -79,17 +79,48 @@ public sealed partial class CorrectionViewModel
         return _undo.Count > before;
     }
 
-    /// <summary>Another scan of a wall from any place: the LEDs it saw that had no measured position get one, the
-    /// others stay where they are.</summary>
-    /// <returns>How many were placed.</returns>
-    internal int PlaceSeen(CameraFix fix, IReadOnlyDictionary<int, Observation> seen)
+    /// <summary>Another scan of a wall from any place: every LED it saw is put where it was seen. The others go along
+    /// with their neighbours; where the neighbours moved visibly they are not measured any more, so that
+    /// <see cref="FindMissingAsync"/> looks for them. An LED placed by hand stays by hand unless it was seen close by.</summary>
+    /// <returns>How many it measured, how many of those had no measured position before, and how many are in doubt now.</returns>
+    internal (int Seen, int New, int InDoubt) MeasureAgain(CameraFix fix, IReadOnlyDictionary<int, Observation> seen)
     {
-        if (_inst is not { } inst) return 0;
-        var at = GapFillService.Gaps(inst.Leds).Where(seen.ContainsKey).ToDictionary(i => i, i => fix.Ray(seen[i].Pixel).Origin);
-        foreach (int off in GapFillService.AwayFromNeighbours(inst.Leds, [.. at.Keys], GapFill.NeighbourFitFactor, i => at.TryGetValue(i, out var p) ? p : null))
+        if (_inst is not { } inst) return default;
+        var leds = inst.Leds;
+        var gaps = GapFillService.Gaps(leds).ToHashSet();
+        var at = seen.Where(s => s.Key >= 0 && s.Key < leds.Count).ToDictionary(s => s.Key, s => fix.Ray(s.Value.Pixel).Origin);
+        foreach (int off in GapFillService.AwayFromNeighbours(leds, at.Keys.Where(gaps.Contains).ToArray(), GapFill.NeighbourFitFactor, i => at.TryGetValue(i, out var p) ? p : null))
             at.Remove(off); // a reflection
-        var to = at.ToDictionary(a => inst.Leds[a.Key], a => a.Value);
-        Apply([.. at.Keys], led => GapFillService.Apply(led, new GapPlacement(to[led], true, 1)));
-        return at.Count;
+
+        var moved = at.Where(a => leds[a.Key].Status == LedStatus.Measured).Select(a => (From: leds[a.Key].Position, By: a.Value - leds[a.Key].Position)).ToArray();
+        Vector3 Along(Vector3 from) // the median of the nearest five: one that was wrong before does not pull
+        {
+            var near = moved.OrderBy(m => Vector3.DistanceSquared(m.From, from)).Take(5).ToArray();
+            return near.Length == 0 ? from : from + new Vector3(near.Select(m => m.By.X).Order().ElementAt(near.Length / 2), near.Select(m => m.By.Y).Order().ElementAt(near.Length / 2), 0);
+        }
+        float Pixels(Vector3 a, Vector3 b) => fix.PixelOf(a) is { } p && fix.PixelOf(b) is { } q ? Vector2.Distance(p, q) : 0;
+
+        var to = new Dictionary<Led, (Vector3 Position, bool Seen, bool InDoubt)>();
+        for (int i = 0; i < leds.Count; i++)
+        {
+            var along = Along(leds[i].Position);
+            bool byHand = leds[i].Status == LedStatus.Manual;
+            bool take = at.TryGetValue(i, out var place) && (!byHand || Pixels(place, along) <= AgainPixels);
+            to[leds[i]] = (take ? place : along, take, !take && leds[i].Status == LedStatus.Measured && Pixels(along, leds[i].Position) > CameraFix.AgreePixels);
+        }
+        var counts = (to.Values.Count(t => t.Seen), Enumerable.Range(0, leds.Count).Count(i => gaps.Contains(i) && to[leds[i]].Seen), to.Values.Count(t => t.InDoubt));
+        if (counts.Item1 > 0)
+            Apply([.. Enumerable.Range(0, leds.Count)], led =>
+            {
+                var (position, taken, inDoubt) = to[led];
+                if (taken || inDoubt) GapFillService.Apply(led, new GapPlacement(position, taken, 1));
+                else led.Position = position;
+            });
+        return counts;
     }
+
+    /// <summary>Another scan of a wall fits the one before when its LEDs are seen within this many pixels of there: the
+    /// lights may hang differently by now, or the camera may look from another angle.</summary>
+    // ponytail: enough for a net that was moved by hand (24 pixels in the test); one that was hung up anew needs Start over.
+    internal const float AgainPixels = 30;
 }

@@ -228,13 +228,45 @@ public sealed class GuidedScanTests : IAsyncDisposable
 
         await guide.Press("Scan again");
 
-        Assert.Equal("This scan found 20 more LEDs. Saved.", guide.Note);
+        Assert.Equal("120 LEDs measured, 20 of them new. Saved.", guide.Note);
         Assert.Equal(GuidePhase.Check, guide.Phase);
         var after = Saved.Leds;
-        Assert.All(Enumerable.Range(0, 120).Except(rig.Gaps), i => Assert.Equal(before[i], after[i].Position));
+        Assert.All(Enumerable.Range(0, 120).Except(rig.Gaps), i => Assert.True(Vector3.Distance(before[i], after[i].Position) <= rig.PixelSize));
         Assert.All(rig.Gaps, g => Assert.True(Vector3.Distance(after[g].Position, rig.Truth[g]) <= 2 * rig.PixelSize));
         Assert.True(Vector2.Distance(guide.Lights![0].Pixel, rig.Pixels[0][0]!.Value + rig.Shift) < 2); // the circles follow
         await guide.Press("Stop camera");
+        AssertAllOff(rig, camera);
+    }
+
+    [AvaloniaFact]
+    public async Task Scanning_a_wall_again_moves_every_circle_to_where_its_light_is_now()
+    {
+        // The net hangs differently than at the first scan: nothing at the top, up to 24 pixels off at the bottom.
+        var rig = GapRig.Wall();
+        float top = rig.Pixels[0].Min(p => p!.Value.Y), bottom = rig.Pixels[0].Max(p => p!.Value.Y);
+        rig.Pixels[0] = [.. rig.Pixels[0].Select(p => p + new Vector2(-10, 22) * MathF.Pow((p!.Value.Y - top) / (bottom - top), 2))];
+        int[] hidden = [.. Enumerable.Range(0, 120).Except(rig.Gaps).GroupBy(i => (int)(rig.Pixels[0][i]!.Value.Y - top) / 60).Select(row => row.ElementAt(2))];
+        foreach (int led in hidden) rig.Odd[led] = [];
+        int byHand = hidden[^1];
+        rig.Inst.Leds[byHand].Status = LedStatus.Manual;
+        var camera = rig.Camera();
+        var (_, guide) = await Open(rig, camera);
+        await guide.Press("Start camera");
+        float Off(int led) => Vector2.Distance(guide.Lights!.Single(l => l.Index == led).Pixel, rig.Pixels[0][led]!.Value);
+
+        await guide.Press("Scan again");
+
+        Assert.True(guide.Phase == GuidePhase.Check, $"{guide.Phase}: {guide.Note}");
+        Assert.All(Enumerable.Range(0, 120).Except(hidden), i => Assert.True(Off(i) < 1.5f, $"LED {i}: {Off(i)} px"));
+        Assert.All(Enumerable.Range(0, 120).Except(hidden), i => Assert.Equal(LedStatus.Measured, Saved.Leds[i].Status));
+        // Those it did not see go along with their neighbours, and are not called measured where the net moved.
+        Assert.All(hidden, i => Assert.True(Off(i) < 8, $"hidden LED {i}: {Off(i)} px"));
+        Assert.Contains(hidden, i => Saved.Leds[i].Status == LedStatus.Uncertain);
+        Assert.Equal(LedStatus.Manual, Saved.Leds[byHand].Status);
+
+        foreach (int led in hidden) rig.Odd.Remove(led);
+        await guide.Press("Find the missing LEDs");
+        Assert.All(hidden.Where(i => i != byHand), i => Assert.Equal(LedStatus.Measured, Saved.Leds[i].Status));
         AssertAllOff(rig, camera);
     }
 

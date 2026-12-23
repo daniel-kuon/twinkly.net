@@ -320,11 +320,13 @@ mouse wheel (two fingers) makes them bigger or smaller, **Smaller**, **Larger**,
 it in small steps. Then **They fit**. **Move the circles** starts the same by hand. For a tree this only works from about where a view was
 scanned: circles that are moved in the picture do not turn around the tree.
 
-- **Scan again** (wall): keeps every position there is and adds the LEDs that were missing, from wherever the camera
-  stands now. **Add a side** (tree): one more view; all positions are then computed again, and LEDs placed by hand
+- **Scan again** (wall): press it when many circles sit beside their lights, e.g. because the net was moved or the camera
+  looks from another angle. Every LED the camera sees is measured anew. One it does not see goes along with its
+  neighbours; if they moved it turns orange and **Find the missing LEDs** looks for it. LEDs placed by hand stay by
+  hand unless they are seen close by. For a net that was hung up completely anew use **Start over**. **Add a side** (tree): one more view; all positions are then computed again, and LEDs placed by hand
   are lost (the app warns).
 - **Start over**: a new scan from nothing. What is saved stays until the new scan is saved.
-- **Undo** takes the last search or click back.
+- **Undo** takes the last scan, search or click back.
 
 **Advanced: single steps, 3D view, positions as numbers** (below the picture) shows the three steps this is made of,
 with everything there is to set.

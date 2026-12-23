@@ -133,7 +133,7 @@ public sealed partial class GuidedScanViewModel : ObservableObject
             GuidePhase.Scanning => "Scanning. Hold the camera still.",
             GuidePhase.LineUp => "Drag the circles onto the lights. The mouse wheel or two fingers make them bigger or smaller.",
             GuidePhase.Check when _fix == null && !IsFresh => "The camera's place is not known yet.",
-            GuidePhase.Check => $"Does every circle sit on a light? {found}. Click a circle that is wrong.",
+            GuidePhase.Check => $"Does every circle sit on a light? {found}. Click a circle that is wrong" + (tree || IsFresh ? "." : "; if many are, scan again."),
             GuidePhase.Searching => _fix == null ? "Finding the camera's place…" : "Looking for the missing LEDs…",
             _ when Correction.Current is { } inst && _at < _queue.Count => $"{CorrectionViewModel.LedName(inst, inst.Leds[_queue[_at]].Ref)} is blinking. Click it in the picture.",
             _ => "",
@@ -148,7 +148,7 @@ public sealed partial class GuidedScanViewModel : ObservableObject
                     : tree && Scan.Stops.Count > 0 ? [new("Remove last view", RemoveViewCommand), stop] : (IReadOnlyList<GuideAction>)[stop]),
             GuidePhase.Scanning => (null, [new("Stop scan", StopCommand)]),
             GuidePhase.LineUp => (new GuideAction("They fit", FitsCommand),
-                [new("Try again", LocateCommand), new("Smaller", SmallerCommand), new("Larger", LargerCommand), new("Turn left", TurnLeftCommand), new("Turn right", TurnRightCommand), new("Scan from here", StartOverCommand), stop]),
+                [new("Try again", LocateCommand), new("Smaller", SmallerCommand), new("Larger", LargerCommand), new("Turn left", TurnLeftCommand), new("Turn right", TurnRightCommand), .. tree ? [] : new GuideAction[] { new("Scan again", AgainCommand) }, new("Start over", StartOverCommand), stop]),
             GuidePhase.Check => (_fix == null && !IsFresh ? new GuideAction("Find the camera's place", LocateCommand)
                     : missing > 0 ? new GuideAction("Find the missing LEDs", GoOnCommand) : new GuideAction("Done", GoOnCommand),
                 (IReadOnlyList<GuideAction>)[.. _fix == null ? [] : new GuideAction[] { new("Move the circles", LineUpCommand) },
@@ -230,8 +230,9 @@ public sealed partial class GuidedScanViewModel : ObservableObject
     /// <summary>Where the camera stood for the view captured last, from the LEDs it identified.</summary>
     private CameraFix? FixOfLastView() => Scan is { LastView: { } view, Solution: { } s } ? Fix(view, s.Leds, s.Mode, s.Calibration, out _) : null;
 
-    private static CameraFix? Fix(StopObservations view, IReadOnlyList<Led> leds, ScanMode mode, ScanCalibration? calibration, out string error) =>
-        CameraFix.From(leds, mode, calibration, view.ById.ToDictionary(o => o.Key, o => o.Value.Pixel), view.Width, view.Height, out error);
+    private static CameraFix? Fix(StopObservations view, IReadOnlyList<Led> leds, ScanMode mode, ScanCalibration? calibration, out string error,
+        float agreePixels = CameraFix.AgreePixels) =>
+        CameraFix.From(leds, mode, calibration, view.ById.ToDictionary(o => o.Key, o => o.Value.Pixel), view.Width, view.Height, out error, agreePixels);
 
     /// <summary>The app finds the camera's place itself; if it cannot, the user lines the lights up.</summary>
     private async Task FindCameraAsync(CancellationToken ct)
@@ -348,8 +349,8 @@ public sealed partial class GuidedScanViewModel : ObservableObject
         Show();
     }
 
-    /// <summary>Scans once more. A wall that is saved keeps every LED it has and only gets those that were missing, from
-    /// wherever the camera stands now; a tree gets another view.</summary>
+    /// <summary>Scans once more. A wall that is saved gets every LED measured anew, from wherever the camera stands now,
+    /// and keeps those that are not seen; a tree gets another view.</summary>
     [RelayCommand]
     private Task Again() => Run(async ct =>
     {
@@ -369,12 +370,13 @@ public sealed partial class GuidedScanViewModel : ObservableObject
         }
         async Task Take(CancellationToken _)
         {
-            int n = Correction.PlaceSeen(_fix!, view.ById);
+            var (seen, added, inDoubt) = Correction.MeasureAgain(_fix!, view.ById);
             Correction.SaveCommand.Execute(null);
-            Note = n == 0 ? "This scan found no more LEDs." : $"This scan found {n} more LEDs. Saved.";
+            Note = seen == 0 ? "This scan saw no LED." : $"{seen} LEDs measured" + (added > 0 ? $", {added} of them new" : "")
+                + (inDoubt > 0 ? $"; {inDoubt} were not seen and may have moved (orange)" : "") + ". Saved.";
             await SettleAsync();
         }
-        if (Fix(view, inst.Leds, inst.Mode, inst.Calibration, out string error) is { } fix)
+        if (Fix(view, inst.Leds, inst.Mode, inst.Calibration, out string error, CorrectionViewModel.AgainPixels) is { } fix)
         {
             _fix = fix;
             await Take(ct);

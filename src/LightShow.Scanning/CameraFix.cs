@@ -56,9 +56,11 @@ public sealed class CameraFix
     /// that do not fit left out). Tree: the camera's pose (RANSAC PnP) with the scan's focal length and distortion.</summary>
     /// <param name="leds">In chain order; only <see cref="LedStatus.Measured"/> and <see cref="LedStatus.Manual"/> ones are used.</param>
     /// <param name="seen">LED index → pixel in a picture of <paramref name="width"/> x <paramref name="height"/>.</param>
+    /// <param name="agreePixels">Wall: how far off a known LED may be seen and still agree. More than usual is for lights
+    /// that hang differently by now: the fix is then the best one for all of them.</param>
     /// <returns>Null if it cannot be worked out; <paramref name="error"/> then says why.</returns>
     public static CameraFix? From(IReadOnlyList<Led> leds, ScanMode mode, ScanCalibration? calibration, IReadOnlyDictionary<int, Vector2> seen,
-        int width, int height, out string error)
+        int width, int height, out string error, float agreePixels = AgreePixels)
     {
         int[] ids = [.. seen.Keys.Where(i => i >= 0 && i < leds.Count && leds[i].Status is LedStatus.Measured or LedStatus.Manual).Order()];
         error = $"Only {ids.Length} LEDs with a known position were seen; {MinLeds(mode)} are needed. Point the camera so that more of the lights are in the picture.";
@@ -72,10 +74,10 @@ public sealed class CameraFix
             var all = Fit(ids);
             // An LED seen at its reflection must not pull the fit: fit again on those that agree roughly, then keep those that agree.
             float[] off = [.. ids.Select(i => Off(all, i)).Order()];
-            int[] rough = [.. ids.Where(i => Off(all, i) <= Math.Max(AgreePixels, 3 * off[off.Length / 2]))];
+            int[] rough = [.. ids.Where(i => Off(all, i) <= Math.Max(agreePixels, 3 * off[off.Length / 2]))];
             if (rough.Length < 3) return null;
             var fit = Fit(rough);
-            int[] agreeing = [.. ids.Where(i => Off(fit, i) <= AgreePixels)];
+            int[] agreeing = [.. ids.Where(i => Off(fit, i) <= agreePixels)];
             if (!(fit.Scale > 0) || !float.IsFinite(fit.Scale) || agreeing.Length < 3 || 2 * agreeing.Length < ids.Length)
             {
                 error = "The known LEDs are not seen where the scan has them. Check that the camera sees the lights as it did for the scan.";
