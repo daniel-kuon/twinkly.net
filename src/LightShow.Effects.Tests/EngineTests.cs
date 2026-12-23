@@ -275,9 +275,9 @@ public class EngineTests
         var table = big.Neighbors;
         watch.Stop();
         Assert.Equal(5000, table.Length);
-        // The plan's bound, kept: beside the rest of the project (a Debug build) this took 232 to 249 ms in three runs,
-        // 2582 ms before the fix. Should it prove flaky, the rule is 4 x the median measured that way.
-        Assert.True(watch.ElapsedMilliseconds < 400, $"{watch.ElapsedMilliseconds} ms");
+        // 4 x the median: beside the rest of the project (a Debug build) this took 232 to 249 ms in three runs, 2582 ms
+        // before the fix. The plan's 400 ms failed on a busy machine (440 ms).
+        Assert.True(watch.ElapsedMilliseconds < 960, $"{watch.ElapsedMilliseconds} ms");
     }
 
     [Fact]
